@@ -424,7 +424,7 @@ function drawFinish(lv, camX, camY, time) {
   }
 }
 
-function drawCat(px, py, size, rot, mood) {
+function drawCat(px, py, size, rot, mood, hat = nyHat) {
   ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
   const s = size, h = s / 2;
   ctx.fillStyle = '#e07b00';
@@ -447,7 +447,20 @@ function drawCat(px, py, size, rot, mood) {
   ctx.beginPath();
   for (const d of [-1, 1]) { ctx.moveTo(d * s * 0.25, s * 0.12); ctx.lineTo(d * s * 0.62, s * 0.06); ctx.moveTo(d * s * 0.25, s * 0.2); ctx.lineTo(d * s * 0.62, s * 0.24); }
   ctx.stroke();
+  if (hat) drawSantaHat(s, h);
   ctx.restore();
+}
+
+// Новогодняя награда: шапка Деда Мороза (shared/newyear.js).
+let nyHat = false;
+function drawSantaHat(s, h) {
+  ctx.fillStyle = '#e11d2e'; ctx.strokeStyle = '#8f0c18'; ctx.lineWidth = Math.max(1.5, s * 0.04);
+  ctx.beginPath(); ctx.moveTo(-h * 0.82, -h * 0.98);
+  ctx.quadraticCurveTo(-h * 0.35, -h * 2.05, h * 0.55, -h * 2.05);
+  ctx.quadraticCurveTo(h * 0.62, -h * 1.5, h * 0.82, -h * 0.98); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#d5dbe8';
+  roundRect(-h * 0.95, -h * 1.12, h * 1.9, h * 0.32, h * 0.16); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.arc(h * 0.62, -h * 2.02, h * 0.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 }
 
 function roundRect(x, y, w, h, r) {
@@ -634,7 +647,7 @@ function drawGhosts(camX, camY) {
     if (s.st !== 'play' || s.lv !== game.lid || s.dead) continue;
     const x = sx(s.x + P / 2, camX), y = sy(s.y + P / 2, camY);
     if (x < -TS * 2 || x > W + TS * 2) continue;
-    ctx.save(); ctx.globalAlpha = 0.45; drawCat(x, y, P * TS, s.rot, 'ok'); ctx.restore();
+    ctx.save(); ctx.globalAlpha = 0.45; drawCat(x, y, P * TS, s.rot, 'ok', false); ctx.restore();
     ctx.font = `800 ${Math.max(12, TS * 0.38)}px "Segoe UI", Arial, sans-serif`; ctx.textAlign = 'center';
     ctx.lineWidth = Math.max(3, TS * 0.08); ctx.strokeStyle = 'rgba(20,8,42,.8)'; ctx.strokeText(p.name, x, y - TS * 0.85);
     ctx.fillStyle = p.color; ctx.fillText(p.name, x, y - TS * 0.85);
@@ -1033,6 +1046,15 @@ window.solveLevel = function (lv) {
   }
   return { ok: false, farthest: +farthest.toFixed(1) };
 };
+</script>
+<script src="../shared/newyear.js"></script>
+<script>
+FreasyNewYear({
+  game: 'memecat', corner: 'br',
+  active: () => mode === 'play' || mode === 'editor',
+  reward: { icon: '🎅', ru: 'Шапка Деда Мороза', en: 'Santa Hat', ruDesc: 'Мемный Кот прыгает в красной шапке с помпоном.', enDesc: 'Meme Cat jumps in a red hat with a pom-pom.' },
+  onChange: (on) => { nyHat = on; },
+});
 </script>
 <script src="../shared/back.js"></script>
 <script src="../shared/chat-boot.js?v=6"></script>

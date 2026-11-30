@@ -96,6 +96,7 @@
     p.tpitch = typeof msg.pi === 'number' ? msg.pi : 0;
     const h = typeof msg.h === 'number' && KM.def(msg.h) ? msg.h : 0; KM.setCharHeld(p.ch, h);
     if (Array.isArray(msg.a) && msg.a.length === 4) KM.setCharArmor(p.ch, msg.a.map((t) => (t === 0 || t === 1 || t === 2 ? t : -1)));
+    KM.setCharHat(p.ch, msg.ny === 1);
     if (typeof msg.s === 'number' && msg.s !== p.swn) { p.swn = msg.s; p.sw = 1; }
   }
   function dropPeer(id) { const p = peers.get(id); if (!p) return; G.scene.remove(p.obj); p.tag.remove(); peers.delete(id); }
@@ -107,7 +108,7 @@
     if (status === 'online' && ch) {
       sendT -= dt; flushT -= dt;
       // шлём положение, когда в комнате есть кто-то ещё (по присутствию), — иначе новички друг друга не увидят
-      if (sendT <= 0 && (peers.size || Object.keys(presence).some((k) => k !== myId))) { sendT = 0.16; dbg.sent++; const hs = G.held(); ch.send({ type: 'broadcast', event: 'p', payload: { id: myId, n: G.myName(), d: me.d, x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), yaw: +me.yaw.toFixed(2), pi: +me.pitch.toFixed(2), h: hs ? hs[0] : 0, a: G.armorTiers(), s: G.swingState().n } }); }
+      if (sendT <= 0 && (peers.size || Object.keys(presence).some((k) => k !== myId))) { sendT = 0.16; dbg.sent++; const hs = G.held(); ch.send({ type: 'broadcast', event: 'p', payload: { id: myId, n: G.myName(), d: me.d, x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), yaw: +me.yaw.toFixed(2), pi: +me.pitch.toFixed(2), h: hs ? hs[0] : 0, a: G.armorTiers(), s: G.swingState().n, ny: G.nyHat ? 1 : 0 } }); }
       if (flushT <= 0 && outEdits.length) { flushT = 0.15; const l = outEdits.splice(0, 300); ch.send({ type: 'broadcast', event: 'e', payload: { l } }); }
     }
     for (const p of peers.values()) {

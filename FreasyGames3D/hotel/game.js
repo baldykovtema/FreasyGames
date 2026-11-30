@@ -410,6 +410,34 @@ function buildLobby(room) {
   rug.rotation.x = -Math.PI / 2;
 }
 
+/* ---------- новогодняя награда (shared/newyear.js): ёлка в лобби и праздничный фонарик ---------- */
+let nyTree = null;
+const NY_BULBS = [0xff3344, 0xffd23f, 0x33dd77, 0x44aaff];
+function buildNyTree(room) {
+  const x = room.cx - room.W / 2 + .9, z = room.z0 - 1.0;
+  nyTree = group(world, x, 0, z);
+  mesh(new THREE.CylinderGeometry(.12, .14, .4, 8), mat(0x4a2a12), 0, .2, 0, nyTree);
+  [[.75, .9, .75], [.58, .8, 1.3], [.4, .7, 1.8]].forEach(([r, h, y]) => mesh(new THREE.ConeGeometry(r, h, 10), mat(0x1d6b34, {emissive: 0x041a0a}), 0, y, 0, nyTree));
+  mesh(new THREE.OctahedronGeometry(.13), new THREE.MeshBasicMaterial({color: 0xffe27a}), 0, 2.25, 0, nyTree);
+  nyTree.userData.bulbs = [];
+  for (let i = 0; i < 18; i++) {
+    const y = .55 + (i / 18) * 1.55, r = .72 - (i / 18) * .5, a = i * 2.4;
+    const b = mesh(new THREE.SphereGeometry(.045, 8, 6), new THREE.MeshBasicMaterial({color: NY_BULBS[i % 4]}), Math.cos(a) * r, y, Math.sin(a) * r, nyTree);
+    nyTree.userData.bulbs.push(b);
+  }
+  addCollider(x - .6, x + .6, z - .6, z + .6);
+  nyTree.visible = !!window.nyHotel;
+}
+const nyColor = new THREE.Color();
+function updateNy(now) {
+  if (nyTree) {
+    nyTree.visible = !!window.nyHotel;
+    if (nyTree.visible) nyTree.userData.bulbs.forEach((b, i) => { b.visible = Math.sin(now / 300 + i * 1.7) > -.4; });
+  }
+  if (window.nyHotel) { nyColor.setHSL(((now / 4000) % 1), .55, .78); flashlight.color.copy(nyColor); }
+  else flashlight.color.setHex(0xfff0d0);
+}
+
 function build(seed) {
   if (world) scene.remove(world);
   world = new THREE.Group(); scene.add(world);
@@ -452,7 +480,7 @@ function build(seed) {
     const fix = mesh(new THREE.CylinderGeometry(.35, .25, .12, 14), mat(0xf6e6c0, {emissive: r.dark ? 0x000000 : 0xb08a4a}), r.cx, H - .08, (r.z0 + r.z1) / 2, world);
     fix.userData.fixture = r; r.fixture = fix;
     buildDoor(r, r.i === ROOMS);
-    if (r.i === 0) buildLobby(r);
+    if (r.i === 0) { buildLobby(r); buildNyTree(r); }
     else if (r.i < ROOMS) { furnish(r); fillDrawers(r); }
     else {
       // холл с выходом: колонны и зелёный свет
@@ -1036,6 +1064,7 @@ let last = performance.now(), flick = 1;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(.05, (now - last) / 1000); last = now;
+  updateNy(now);
   if (S.playing && !S.paused) {
     const sec = Math.floor(S.time);
     S.time += dt;

@@ -898,6 +898,24 @@ if (/iPhone|iPod|Android.*Mobile|Windows Phone|IEMobile|Opera Mini/i.test(naviga
 <script src="js/guest.js"></script>
 <script src="js/main.js"></script>
 
+<style>
+/* Новогодняя награда «Снежная лужайка» (shared/newyear.js) */
+body.ny-winter .lawn { filter: saturate(.75) brightness(1.08); }
+body.ny-winter .lawn::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
+  background: radial-gradient(circle at 12% 30%, #fff9 0 2px, transparent 3px) 0 0 / 46px 46px, radial-gradient(circle at 70% 70%, #fff8 0 1.5px, transparent 2.5px) 0 0 / 31px 31px, linear-gradient(#ffffff26, #dff3ff33); }
+body.ny-winter .plant-on-board::before { content: ""; position: absolute; left: 50%; top: 50%; width: .62em; height: .52em; margin-top: -.66em;
+  transform: translateX(-42%) rotate(-10deg); background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 50'><path d='M6 40 C14 14 30 4 52 10 C46 18 44 28 46 40 Z' fill='%23e11d2e' stroke='%238f0c18' stroke-width='2'/><rect x='2' y='36' width='50' height='11' rx='5.5' fill='%23fff' stroke='%23d5dbe8' stroke-width='1.5'/><circle cx='52' cy='10' r='6.5' fill='%23fff' stroke='%23d5dbe8' stroke-width='1.5'/></svg>") center / contain no-repeat; pointer-events: none; z-index: 1; }
+body.ny-winter .my-plant::after { content: " 🎄"; }
+</style>
+<script src="../shared/newyear.js"></script>
+<script>
+FreasyNewYear({
+  game: 'pvz', corner: 'bl',
+  active: () => !!document.querySelector('#gameScreen.active'),
+  reward: { icon: '☃️', ru: 'Снежная лужайка', en: 'Snowy Lawn', ruDesc: 'Лужайку засыпает снегом, а все растения на поле носят шапки Деда Мороза.', enDesc: 'The lawn gets covered in snow and every plant on the field wears a Santa hat.' },
+  onChange: (on) => document.body.classList.toggle('ny-winter', on),
+});
+</script>
 <script src="../shared/back.js" data-href="../"></script>
 </body>
 </html>

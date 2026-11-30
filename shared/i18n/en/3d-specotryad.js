@@ -125,6 +125,8 @@ FreasyI18n.add({
 "Фараон": "Pharaoh",
 "Барханы": "Dunes",
 "Лёд": "Ice",
+"Новогодний леденец": "Holiday Candy Cane",
+"Эксклюзив": "Exclusive",
 "Кейс «Гавань»": "“Harbour” case",
 "Кейс «Неон»": "“Neon” case",
 "Кейс «Барханы»": "“Dunes” case",

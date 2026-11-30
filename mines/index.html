@@ -217,17 +217,36 @@
       const i = idx(x, y), [px, py] = toScreen(x, y), showMine = (state === 'over' || state === 'won') && mines[i];
       ctx.beginPath(); ctx.roundRect ? ctx.roundRect(px + pad, py + pad, cell - pad * 2, cell - pad * 2, rr) : ctx.rect(px + pad, py + pad, cell - pad * 2, cell - pad * 2);
       if (open[i]) ctx.fillStyle = '#16172b';
-      else { const tg = ctx.createLinearGradient(px, py, px, py + cell); tg.addColorStop(0, '#3a3466'); tg.addColorStop(1, '#2a2650'); ctx.fillStyle = tg; }
+      else { const tg = ctx.createLinearGradient(px, py, px, py + cell); if (window.nyWinter) { tg.addColorStop(0, '#6fb6e8'); tg.addColorStop(1, '#2f6fa8'); } else { tg.addColorStop(0, '#3a3466'); tg.addColorStop(1, '#2a2650'); } ctx.fillStyle = tg; }
       if (boom && boom.x === x && boom.y === y) ctx.fillStyle = '#c8343b';
       ctx.fill();
       if (!open[i]) { ctx.strokeStyle = '#ffffff14'; ctx.lineWidth = 1; ctx.stroke(); }
+      if (!open[i] && window.nyWinter) { // snow cap on closed ice cells
+        ctx.fillStyle = '#f4fbff'; ctx.beginPath(); const sx = px + pad, sw = cell - pad * 2, sy = py + pad;
+        ctx.moveTo(sx + rr, sy); ctx.lineTo(sx + sw - rr, sy); ctx.quadraticCurveTo(sx + sw, sy, sx + sw, sy + rr);
+        ctx.quadraticCurveTo(sx + sw * 0.75, sy + cell * 0.26, sx + sw * 0.55, sy + cell * 0.16); ctx.quadraticCurveTo(sx + sw * 0.3, sy + cell * 0.28, sx, sy + rr);
+        ctx.quadraticCurveTo(sx, sy, sx + rr, sy); ctx.fill();
+      }
       if (open[i] && nums[i]) { ctx.fillStyle = COLORS[nums[i]]; ctx.font = `800 ${Math.round(cell * 0.55)}px Manrope`; ctx.fillText(nums[i], px + cell / 2, py + cell / 2 + 1); }
-      if (flag[i]) {
+      if (flag[i] && window.nyWinter) {
+        // winter flag: a little fir tree
+        const cx = px + cell / 2, top = py + cell * 0.16;
+        ctx.fillStyle = state === 'over' && !mines[i] ? '#ff7a8a' : '#1faa59';
+        for (let k = 0; k < 3; k++) { const w = cell * (0.16 + k * 0.08), y0 = top + k * cell * 0.17; ctx.beginPath(); ctx.moveTo(cx, y0); ctx.lineTo(cx + w, y0 + cell * 0.24); ctx.lineTo(cx - w, y0 + cell * 0.24); ctx.fill(); }
+        ctx.fillStyle = '#7a4a22'; ctx.fillRect(cx - cell * 0.04, top + cell * 0.58, cell * 0.08, cell * 0.12);
+        ctx.fillStyle = '#ffe27a'; ctx.beginPath(); ctx.arc(cx, top, cell * 0.06, 0, 7); ctx.fill();
+      } else if (flag[i]) {
         // flag: a pole and a yellow cloth
         const fx = px + cell * 0.42, fy = py + cell * 0.22;
         ctx.fillStyle = '#d1cde5'; ctx.fillRect(fx, fy, Math.max(2, cell * 0.06), cell * 0.56);
         ctx.fillStyle = state === 'over' && !mines[i] ? '#ff7a8a' : '#ffd23f';
         ctx.beginPath(); ctx.moveTo(fx + cell * 0.06, fy); ctx.lineTo(fx + cell * 0.38, fy + cell * 0.14); ctx.lineTo(fx + cell * 0.06, fy + cell * 0.28); ctx.fill();
+      } else if (showMine && window.nyWinter) {
+        // winter mine: a red Christmas ornament
+        const cx = px + cell / 2, cy = py + cell * 0.55;
+        ctx.fillStyle = '#e11d2e'; ctx.beginPath(); ctx.arc(cx, cy, cell * 0.25, 0, 7); ctx.fill();
+        ctx.fillStyle = '#ffd23f'; ctx.fillRect(cx - cell * 0.08, cy - cell * 0.34, cell * 0.16, cell * 0.1);
+        ctx.fillStyle = '#ffffffaa'; ctx.beginPath(); ctx.arc(cx - cell * 0.08, cy - cell * 0.08, cell * 0.06, 0, 7); ctx.fill();
       } else if (showMine) {
         ctx.fillStyle = '#0b0b14'; ctx.beginPath(); ctx.arc(px + cell / 2, py + cell / 2, cell * 0.22, 0, 7); ctx.fill();
         ctx.strokeStyle = '#0b0b14'; ctx.lineWidth = Math.max(2, cell * 0.06);
@@ -296,6 +315,15 @@
   if (new URLSearchParams(location.search).get('test') === '1') window.__mines = { get: () => ({ state, mines, open, flag, nums, C, R }), press, toggleFlag };
   requestAnimationFrame(frame);
 })();
+</script>
+<script src="../shared/newyear.js"></script>
+<script>
+FreasyNewYear({
+  game: 'mines', style: 'top:58px;left:12px',
+  active: () => document.getElementById('start').hidden && document.getElementById('over').hidden,
+  reward: { icon: '🌲', ru: 'Зимнее минное поле', en: 'Winter Minefield', ruDesc: 'Клетки покрыты льдом и снегом, флажки становятся ёлочками, а мины — ёлочными шарами.', enDesc: 'Cells turn to snowy ice, flags become little fir trees and mines become Christmas ornaments.' },
+  onChange: (on) => { window.nyWinter = on; },
+});
 </script>
 <script src="../shared/chat-boot.js?v=6"></script>
 </body>

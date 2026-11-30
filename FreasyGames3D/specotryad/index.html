@@ -422,6 +422,8 @@
     ['grom-farao', 'grom', 'Фараон', 3, 'gold', ['#ffd34d', '#1a4aa8'], 2],
     ['knife-dyuna', 'knife', 'Барханы', 4, 'tiger', ['#e8c070', '#5a3a10'], 2],
     ['knife-led', 'knife', 'Лёд', 4, 'marble', ['#e6fbff', '#7fd6ff', '#2a7ab8'], 2],
+    // Эксклюзив новогодней обновы 2027: только за новогодний квест (shared/newyear.js), нет в кейсах, не продаётся.
+    ['knife-ny27', 'knife', 'Новогодний леденец', 4, 'candy', ['#ffffff', '#e11d2e', '#1faa59'], -1],
   ];
   const SKINS = {};
   for (const [id, w, name, r, p, c, cs] of SKIN_LIST) SKINS[id] = { id, w, name, r, p, c, cs };
@@ -441,6 +443,8 @@
   const saveInv = () => { store.set('spec-inv', JSON.stringify(inv)); store.set('spec-equip', JSON.stringify(equip)); };
   function addCoins(n) { coins = Math.max(0, Math.round(coins + n)); store.set('spec-coins', coins); document.querySelectorAll('[data-coins]').forEach((e) => { e.textContent = coins; }); }
   addCoins(0);
+  const NY_SKIN = 'knife-ny27';
+  window.specNewYear = () => { if (!(inv[NY_SKIN] > 0)) { inv[NY_SKIN] = 1; equip.knife = NY_SKIN; saveInv(); if (!$('sArsenal').hidden) renderArsenal(); } };
   const skinOf = (wid) => (equip[wid] && inv[equip[wid]] > 0 ? equip[wid] : null);
 
   // ——— Textures ———
@@ -481,6 +485,10 @@
       } else if (s.p === 'marble') {
         for (let i = 0; i < 18; i++) { g.strokeStyle = c[1 + Math.floor(R() * (c.length - 1))]; g.globalAlpha = 0.5 + R() * 0.5; g.lineWidth = 1 + R() * 4; g.beginPath(); let x = R() * n, y = R() * n; g.moveTo(x, y); for (let k = 0; k < 6; k++) { x += R() * 50 - 25; y += R() * 50 - 25; g.quadraticCurveTo(x + R() * 20, y - R() * 20, x, y); } g.stroke(); }
         g.globalAlpha = 1;
+      } else if (s.p === 'candy') {
+        g.strokeStyle = c[1]; g.lineWidth = 12; for (let i = -n; i < n * 2; i += 28) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + n, n); g.stroke(); }
+        g.strokeStyle = c[2]; g.lineWidth = 3; for (let i = -n + 14; i < n * 2; i += 28) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + n, n); g.stroke(); }
+        g.fillStyle = '#ffffff'; g.font = '16px sans-serif'; g.textAlign = 'center'; for (let k = 0; k < 6; k++) g.fillText('❄', R() * n, R() * n);
       } else if (s.p === 'gold') {
         const gr = g.createLinearGradient(0, 0, n, n); gr.addColorStop(0, '#fff3b0'); gr.addColorStop(0.35, c[0]); gr.addColorStop(0.7, '#a06a08'); gr.addColorStop(1, '#ffe68a'); g.fillStyle = gr; g.fillRect(0, 0, n, n);
         if (c[1] !== '#b8860b') { g.fillStyle = c[1]; for (let y = 0; y < n; y += 32) g.fillRect(0, y + 12, n, 8); }
@@ -1384,7 +1392,7 @@
     for (let i = 0; i < 9; i++) {
       const team = i < 4 ? G.side : G.side === 'T' ? 'K' : 'T';
       const b = newChar({ name: names[i], team, bot: true, seed: Math.random() * 10 });
-      if (Math.random() < 0.3) { const sk = pick(SKIN_LIST); b.skins[sk[1]] = sk[0]; }
+      if (Math.random() < 0.3) { const sk = pick(SKIN_LIST.filter((x) => x[6] >= 0)); b.skins[sk[1]] = sk[0]; }
       chars.push(b);
     }
     if (!bombMesh) bombMesh = makeBombMesh(); scene.add(bombMesh);
@@ -2164,7 +2172,7 @@
     $('arsTabs').innerHTML = GUN_IDS.map((id) => { const n = SKIN_LIST.filter((s) => s[1] === id && inv[s[0]] > 0).length; return `<button class="chip${arsTab === id ? ' on' : ''}" type="button" data-tab="${id}">${WEAPONS[id].short}${n ? ' · ' + n : ''}</button>`; }).join('');
     const own = SKIN_LIST.filter((s) => s[1] === arsTab && inv[s[0]] > 0).sort((a, b) => b[3] - a[3]);
     const std = `<div class="sk"><img alt="" src="${stdPreview(arsTab)}"><div class="bar" style="background:#666"></div><div class="tx"><b>Стандартный</b><small>${esc(WEAPONS[arsTab].name)}</small></div><div class="acts"><button type="button" class="${!skinOf(arsTab) ? 'eq' : ''}" data-eq="">${!skinOf(arsTab) ? '✓ Надет' : 'Надеть'}</button></div></div>`;
-    $('arsList').innerHTML = std + own.map(([id, w, name, r]) => `<div class="sk"><img alt="" src="${skinPreview(id)}"><div class="bar" style="background:${RARITY[r].color}"></div>${inv[id] > 1 ? `<span class="cnt">×${inv[id]}</span>` : ''}<div class="tx"><b>${esc(name)}</b><small style="color:${RARITY[r].color}">${RARITY[r].name}</small></div><div class="acts"><button type="button" class="${equip[w] === id ? 'eq' : ''}" data-eq="${id}">${equip[w] === id ? '✓ Надет' : 'Надеть'}</button><button type="button" data-sell="${id}">🪙 ${RARITY[r].sell}</button></div></div>`).join('')
+    $('arsList').innerHTML = std + own.map(([id, w, name, r]) => `<div class="sk"><img alt="" src="${skinPreview(id)}"><div class="bar" style="background:${RARITY[r].color}"></div>${inv[id] > 1 ? `<span class="cnt">×${inv[id]}</span>` : ''}<div class="tx"><b>${esc(name)}</b><small style="color:${RARITY[r].color}">${RARITY[r].name}</small></div><div class="acts"><button type="button" class="${equip[w] === id ? 'eq' : ''}" data-eq="${id}">${equip[w] === id ? '✓ Надет' : 'Надеть'}</button>${SKINS[id].cs < 0 ? '<button type="button" disabled title="Эксклюзив">🎁</button>' : `<button type="button" data-sell="${id}">🪙 ${RARITY[r].sell}</button>`}</div></div>`).join('')
       + (own.length ? '' : `<p class="note" style="grid-column: 1 / -1">Скинов для этого оружия пока нет — открой кейс.</p>`);
   }
   const stdCache = {};
@@ -2182,7 +2190,7 @@
     if (sl) sellSkin(sl.dataset.sell);
   });
   function sellSkin(id) {
-    if (!(inv[id] > 0)) return;
+    if (!(inv[id] > 0) || SKINS[id].cs < 0) return;
     inv[id]--; if (!inv[id]) { delete inv[id]; if (equip[SKINS[id].w] === id) delete equip[SKINS[id].w]; }
     saveInv(); addCoins(RARITY[SKINS[id].r].sell); sound('buy'); if (!$('sArsenal').hidden) renderArsenal();
   }
@@ -2303,6 +2311,16 @@
   }
   requestAnimationFrame(frame);
 })();
+</script>
+<script src="../../shared/newyear.js"></script>
+<script>
+FreasyNewYear({
+  game: '3d-specotryad', corner: 'bl',
+  active: () => !document.querySelector('.scr:not([hidden])'),
+  reward: { icon: '🍭', ru: 'Нож «Новогодний леденец»', en: 'Holiday Candy Cane Knife', ruDesc: 'Легендарный скин ножа в красно-белую полоску со снежинками. Его нет в кейсах и его нельзя продать.', enDesc: 'A legendary red-and-white striped knife skin with snowflakes. It is not in any case and cannot be sold.' },
+  manage: { ru: 'Нож уже в Арсенале — там его можно надеть или снять.', en: 'The knife is in your Arsenal, where you can equip or unequip it.' },
+  onOwned: () => window.specNewYear && window.specNewYear(),
+});
 </script>
 <script src="../../shared/chat-boot.js?v=6"></script>
 </body>

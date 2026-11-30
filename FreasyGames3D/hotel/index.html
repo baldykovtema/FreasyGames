@@ -151,8 +151,17 @@
 <script src="../shared/leaderboard.js"></script>
 <script src="../shared/multiplayer.js"></script>
 <script src="../../shared/rewards.js"></script>
-<script src="game.js?v=5"></script>
+<script src="game.js?v=7"></script>
 
+<script src="../../shared/newyear.js"></script>
+<script>
+FreasyNewYear({
+  game: '3d-hotel', corner: 'br',
+  active: () => S.playing && !S.paused,
+  reward: { icon: '🎄', ru: 'Новогодний отель', en: 'Holiday Hotel', ruDesc: 'В лобби появляется ёлка с мигающими огоньками, а фонарик светит переливами всех цветов.', enDesc: 'A Christmas tree with twinkling lights appears in the lobby, and your flashlight shimmers in every colour.' },
+  onChange: (on) => { window.nyHotel = on; },
+});
+</script>
 <script src="../shared/back.js" data-href="../"></script>
 <script src="../../shared/chat-boot.js?v=6"></script>
 </body>

@@ -248,11 +248,12 @@
     const i0 = Math.floor((vy0 - scroll) / 80) - 1, i1 = Math.ceil((vy1 - scroll) / 80) + 1;
     g.save();
     // Grass with rows of trees and lamps along the road, out to the screen edges.
-    g.fillStyle = '#16301f'; g.fillRect(vx0, vy0, vx1 - vx0, vy1 - vy0);
+    const nyW = !!window.nyTrassa;
+    g.fillStyle = nyW ? '#c9d7e6' : '#16301f'; g.fillRect(vx0, vy0, vx1 - vx0, vy1 - vy0);
     const cols = []; for (let x = 24; x > vx0 - 40; x -= 62) cols.push(x); for (let x = FW - 24; x < vx1 + 40; x += 62) cols.push(x);
     for (let i = i0; i < i1; i++) {
       const y = i * 80 + scroll;
-      cols.forEach((sx, k) => { const far = Math.abs(sx - FW / 2) > FW / 2; g.fillStyle = far ? '#1a3f26' : '#1f4a2c'; g.beginPath(); g.arc(sx + (((i + k) * 37) % 9) - 4, y + (far ? ((k * 29) % 40) : 0), 18 + ((i + k) % 3 + 3) % 3 * 3, 0, 7); g.fill(); });
+      cols.forEach((sx, k) => { const far = Math.abs(sx - FW / 2) > FW / 2; const tx = sx + (((i + k) * 37) % 9) - 4, ty = y + (far ? ((k * 29) % 40) : 0), tr = 18 + ((i + k) % 3 + 3) % 3 * 3; g.fillStyle = nyW ? (far ? '#2c6446' : '#347552') : far ? '#1a3f26' : '#1f4a2c'; g.beginPath(); g.arc(tx, ty, tr, 0, 7); g.fill(); if (nyW) { g.fillStyle = '#f4f9ff'; g.beginPath(); g.arc(tx - tr * 0.25, ty - tr * 0.3, tr * 0.6, 0, 7); g.fill(); } });
       if (i % 2 === 0) { g.fillStyle = '#ffe9a8'; g.globalAlpha = 0.25; g.beginPath(); g.arc(ROAD_L - 4, y + 40, 26, 0, 7); g.arc(ROAD_L + ROAD_W + 4, y + 40, 26, 0, 7); g.fill(); g.globalAlpha = 1; }
     }
     // Road.
@@ -288,7 +289,15 @@
       // Headlight beams.
       const beam = g.createLinearGradient(0, player.y - 60, 0, player.y - 260); beam.addColorStop(0, '#fff6c455'); beam.addColorStop(1, '#fff6c400');
       g.fillStyle = beam; g.beginPath(); g.moveTo(player.x - 20, player.y - 46); g.lineTo(player.x - 70, player.y - 260); g.lineTo(player.x + 70, player.y - 260); g.lineTo(player.x + 20, player.y - 46); g.fill();
-      drawCar(player.x, player.y, CAR_W, CAR_H, '#bca0ff', player.tilt, true);
+      drawCar(player.x, player.y, CAR_W, CAR_H, nyW ? '#e11d2e' : '#bca0ff', player.tilt, true);
+      if (nyW) { // Santa's sleigh: gold stripes and a present on the roof
+        g.save(); g.translate(player.x, player.y); g.rotate(player.tilt);
+        g.fillStyle = '#ffd23f'; g.fillRect(-CAR_W / 2 + 2, -CAR_H / 2 + 42, CAR_W - 4, 4); g.fillRect(-CAR_W / 2 + 2, CAR_H / 2 - 12, CAR_W - 4, 4);
+        g.fillStyle = '#1faa59'; round(-11, -4, 22, 18, 3); g.fill();
+        g.fillStyle = '#ffe27a'; g.fillRect(-2, -4, 4, 18); g.fillRect(-11, 3, 22, 4);
+        g.beginPath(); g.arc(-4, -6, 4, 0, 7); g.arc(4, -6, 4, 0, 7); g.fill();
+        g.restore();
+      }
     }
     for (const p of parts) { g.globalAlpha = Math.max(0, p.life); g.fillStyle = p.col; g.fillRect(p.x, p.y, p.r, p.r); } g.globalAlpha = 1;
     for (const p of popups) { g.globalAlpha = Math.max(0, p.life); g.fillStyle = p.col; g.font = '800 20px Manrope, system-ui'; g.textAlign = 'center'; g.fillText(p.text, p.x, p.y); } g.globalAlpha = 1;
@@ -394,6 +403,15 @@
   }
   requestAnimationFrame(frame);
 })();
+</script>
+<script src="../shared/newyear.js"></script>
+<script>
+FreasyNewYear({
+  game: 'trassa', corner: 'bl',
+  active: () => document.getElementById('start').hidden && document.getElementById('over').hidden,
+  reward: { icon: '🛷', ru: 'Сани Деда Мороза', en: "Santa's Sleigh", ruDesc: 'Красная машина с золотыми полосами и подарком на крыше мчится по заснеженной трассе.', enDesc: 'A red car with gold stripes and a present on the roof races down a snowy highway.' },
+  onChange: (on) => { window.nyTrassa = on; },
+});
 </script>
 <script src="../shared/chat-boot.js?v=6"></script>
 </body>

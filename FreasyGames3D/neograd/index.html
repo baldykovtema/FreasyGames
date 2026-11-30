@@ -230,6 +230,15 @@
 <script src="js/net.js"></script>
 <script src="js/main.js"></script>
 <script>(() => { const map = { crash: 'hit', boom: 'boom', cash: 'coin', hurt: 'bad', mission: 'win', fail: 'over', check: 'good' }; const f = G.sfx; if (!f || !window.FX) return; G.sfx = (k, ...a) => { const t = map[k]; if (t) FX.on(t, 0, ...FX.mid()); return f(k, ...a); }; })();</script>
+<script src="../../shared/newyear.js"></script>
+<script>
+FreasyNewYear({
+  game: '3d-neograd', style: 'left:max(10px,env(safe-area-inset-left));bottom:196px',
+  active: () => G.state === 'play' && !G.paused,
+  reward: { icon: '🎅', ru: 'Костюм Деда Мороза', en: 'Santa Outfit', ruDesc: 'Шапка с помпоном и белая борода для твоего героя. Их видят и другие игроки в городе.', enDesc: 'A pom-pom hat and a white beard for your hero. Other players in the city see them too.' },
+  onChange: (on) => { G.nyHat = on; },
+});
+</script>
 <script src="../../shared/chat-boot.js?v=6"></script>
 </body>
 </html>

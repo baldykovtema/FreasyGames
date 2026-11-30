@@ -294,6 +294,19 @@
   });
   const smile = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.04, 6, 16, Math.PI), eyeB); smile.position.set(0.15, -0.18, 0.75); smile.rotation.z = Math.PI; body.add(smile);
   const heroLight = new THREE.PointLight('#bca0ff', 0.8, 10); hero.add(heroLight);
+  // новогодняя награда (shared/newyear.js): шапка Деда Мороза и праздничная верёвка
+  const nyHat = new THREE.Group(); nyHat.visible = false; body.add(nyHat);
+  { const red = new THREE.MeshStandardMaterial({ color: '#e11d2e', roughness: 0.6 }), white = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 });
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.58, 1.15, 20), red); cone.position.set(-0.1, 0.55, 0); cone.rotation.z = 0.45; nyHat.add(cone);
+    const brim = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.14, 10, 24), white); brim.rotation.x = Math.PI / 2; nyHat.add(brim);
+    const pom = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 8), white); pom.position.set(-0.36, 1.06, 0); nyHat.add(pom);
+    nyHat.position.set(0, 0.62, 0); nyHat.rotation.z = 0.12; }
+  window.lianaNewYear = (on) => {
+    nyHat.visible = on;
+    ropeMesh.material.color.set(on ? '#e11d2e' : '#c9a26b');
+    ropeMesh.material.emissive = new THREE.Color(on ? '#5a0a10' : '#000000');
+    heroLight.color.set(on ? '#ffd9a0' : '#bca0ff');
+  };
 
   // столбики каждые 50 м с подписью
   function signTexture(text) {
@@ -431,6 +444,15 @@
   if (best > 0 && lb.signedIn()) lb.submit({ new_distance: best, new_hooks: bestHooks });
   requestAnimationFrame(frame);
 })();
+</script>
+<script src="../../shared/newyear.js"></script>
+<script>
+FreasyNewYear({
+  game: '3d-liana', corner: 'bl',
+  active: () => document.getElementById('start').hidden && document.getElementById('over').hidden,
+  reward: { icon: '🎅', ru: 'Новогодний колобок', en: 'Holiday Hero', ruDesc: 'Колобок летит в шапке Деда Мороза на красной праздничной верёвке.', enDesc: 'Your hero swings in a Santa hat on a festive red rope.' },
+  onChange: (on) => window.lianaNewYear && window.lianaNewYear(on),
+});
 </script>
 <script src="../../shared/chat-boot.js?v=6"></script>
 </body>

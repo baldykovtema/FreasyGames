@@ -97,6 +97,18 @@
     const h = KM.makeHeld(id); ch.held = h ? h.mesh : null;
     if (h) { const s = h.cube ? 0.28 : 0.5; h.mesh.scale.set(s, s, s); if (h.cube) h.mesh.position.set(0, -0.05, -0.12); else { h.mesh.position.set(0, 0.05, -0.2); h.mesh.rotation.set(0, Math.PI / 2, Math.PI * 0.25); } ch.hand.add(h.mesh); }
   };
+  // новогодняя награда (shared/newyear.js): блочная шапка Деда Мороза
+  KM.setCharHat = function (ch, on) {
+    on = !!on; if (ch.hatOn === on) return; ch.hatOn = on;
+    if (!ch.hat) {
+      const red = lam('#e11d2e'), white = lam('#ffffff'), hat = new THREE.Group();
+      const box = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(boxGeo, m); o.scale.set(w, h, d); o.position.set(x, y, z); hat.add(o); };
+      box(0.52, 0.1, 0.52, white, 0, 0.55, 0); box(0.42, 0.18, 0.42, red, 0, 0.69, 0.01);
+      box(0.3, 0.14, 0.3, red, 0, 0.84, 0.05); box(0.18, 0.12, 0.18, red, 0, 0.92, 0.17); box(0.13, 0.13, 0.13, white, 0, 0.9, 0.29);
+      ch.hat = hat; ch.head.add(hat);
+    }
+    ch.hat.visible = on;
+  };
   KM.tintChar = function (ch, br) { const k = 0.35 + br * 0.85; for (const m of ch.mats) if (m.userData.base) m.color.copy(m.userData.base).multiplyScalar(k); };
   // speed — скорость по земле (м/с), swing — фаза удара 0..1 (0 — не бьёт)
   KM.animChar = function (ch, dt, speed, pitch, swing) {
@@ -170,7 +182,7 @@
     if (G.view === 1 && G.state === 'play') {
       if (!self) { self = KM.makeCharacter({ color: '#4a8fe0' }); G.scene.add(self.g); }
       self.g.visible = true; self.g.position.set(p.x, p.y, p.z); self.g.rotation.y = p.yaw;
-      KM.setCharHeld(self, id); KM.setCharArmor(self, tiers); KM.tintChar(self, br);
+      KM.setCharHeld(self, id); KM.setCharArmor(self, tiers); KM.tintChar(self, br); KM.setCharHat(self, G.nyHat);
       KM.animChar(self, G.paused ? 0 : dt, walking ? sp : 0, p.pitch, swingT > 0 ? 1 - swingT : 0);
     } else if (self) self.g.visible = false;
     // рука

@@ -576,6 +576,7 @@
       // модель игрока
       if (P.mode === 'foot') {
         P.model.position.set(P.x, G.dead ? P.y + 0.2 : P.y, P.z); P.model.rotation.y = P.yaw;
+        N.setSanta(P.model, G.nyHat);
         if (!G.dead) N.animHuman(P.model, P.anim, P.speed / 4.6, (G.inp.aim || G.inp.fire) && !G.WEAP[G.cur].melee, G.cam.pitch);
         P.model.userData.gun.visible = !G.WEAP[G.cur].melee;
         if (P.punch > 0) { P.punch -= dt; P.model.userData.armR.rotation.x = -Math.PI / 2; }

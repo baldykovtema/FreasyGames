@@ -299,6 +299,15 @@
 <script src="js/net.js"></script>
 <script src="js/main.js"></script>
 <script>(() => { const map = { break: 'soft', hurt: 'bad', eat: 'good', craft: 'coin', boom: 'boom', boss: 'big', win: 'win', portal: 'big', pop: 'tap' }; const f = G.sfx; if (!f || !window.FX) return; G.sfx = (k, ...a) => { const t = map[k]; if (t) FX.on(t, 0, ...FX.mid()); return f(k, ...a); }; })();</script>
+<script src="../../shared/newyear.js"></script>
+<script>
+FreasyNewYear({
+  game: '3d-kubomir', corner: 'bl',
+  active: () => G.state === 'play',
+  reward: { icon: '🎅', ru: 'Блочная шапка Деда Мороза', en: 'Blocky Santa Hat', ruDesc: 'Твой герой носит шапку Деда Мороза — её видно в виде от третьего лица (V) и другим игрокам по сети.', enDesc: 'Your hero wears a Santa hat. You can see it in third-person view (V), and so can other players online.' },
+  onChange: (on) => { G.nyHat = on; },
+});
+</script>
 <script src="../../shared/chat-boot.js?v=6"></script>
 </body>
 </html>

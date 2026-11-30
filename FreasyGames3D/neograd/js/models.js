@@ -10,6 +10,20 @@
   const cube = (parent, w, h, d, c, x = 0, y = 0, z = 0, e) => { const m = new THREE.Mesh(BOX, mat(c, e)); m.scale.set(w, h, d); m.position.set(x, y, z); parent.add(m); return m; };
   N.cube = cube;
 
+  // новогодняя награда (shared/newyear.js): шапка и борода Деда Мороза
+  N.setSanta = function (model, on) {
+    const u = model && model.userData; if (!u || !u.head) return;
+    on = !!on; if (u.santaOn === on) return; u.santaOn = on;
+    if (!u.santa) {
+      const s = new THREE.Group();
+      cube(s, 0.48, 0.1, 0.48, '#ffffff', 0, 0.5, 0); cube(s, 0.4, 0.16, 0.4, '#e11d2e', 0, 0.6, -0.01);
+      cube(s, 0.28, 0.14, 0.28, '#e11d2e', 0, 0.74, -0.06); cube(s, 0.16, 0.12, 0.16, '#e11d2e', 0, 0.84, -0.17); cube(s, 0.13, 0.13, 0.13, '#ffffff', 0, 0.8, -0.28);
+      cube(s, 0.42, 0.2, 0.06, '#f4f4f4', 0, 0.0, 0.215); cube(s, 0.28, 0.1, 0.06, '#f4f4f4', 0, -0.08, 0.215); cube(s, 0.2, 0.05, 0.04, '#ffffff', 0, 0.16, 0.225);
+      u.santa = s; u.head.add(s);
+    }
+    u.santa.visible = on;
+  };
+
   // ---------- человек ----------
   const SKINS = ['#f2c79b', '#d9a066', '#8d5a3a', '#f5d5b8', '#a8774f'];
   const SHIRTS = ['#e8443a', '#3a7be8', '#f2c230', '#3ab06a', '#ffffff', '#8a4ae8', '#ff8a2a', '#2a2d3a', '#e86ab0'];
