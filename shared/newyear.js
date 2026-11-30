@@ -24,6 +24,12 @@
 // Конец события (через 14 дней после выхода). После него квест и эффекты пропадают сами,
 // а полученные награды остаются. Тот же срок показывает таймер на страницах каталога (shared/newyear-timer.js).
 window.FREASY_NY_END = new Date('2026-12-14T18:00:00+01:00').getTime();
+// Все игры с квестом. Супер-награда «Новогодний уют» (shared/newyear-cozy.js) — за квест во всех них.
+window.FREASY_NY_GAMES = ['memecat', 'chelovechki', 'mines', 'pvz', 'trassa', '3d-neograd', '3d-kubomir', '3d-specotryad', '3d-hotel', '3d-liana'];
+window.FreasyNYDone = () => window.FREASY_NY_GAMES.filter((g) => {
+  try { return JSON.parse(localStorage.getItem('freasy-ny27-' + g) || '{}').owned === true; } catch { return false; }
+}).length;
+const FREASY_NY_BASE = (document.currentScript && document.currentScript.src || '').replace(/[^/]*$/, '');
 window.FreasyNewYear = (opts) => {
   const END = window.FREASY_NY_END;
   const GOAL = 600, SNOW_AT = 120, GARLAND_AT = 300;
@@ -85,6 +91,11 @@ window.FreasyNewYear = (opts) => {
   .ny-reward .ny-big { font-size: 44px; line-height: 1.1; } .ny-reward h3 { margin: 6px 0 2px; font-size: 17px; } .ny-reward p { margin: 0; font-size: 13px; color: #d4dbf3; }
   .ny-tag { display: inline-block; margin-top: 8px; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: #2b1600; background: #ffcf4a; border-radius: 6px; padding: 3px 7px; }
   .ny-locked .ny-big { filter: grayscale(1) brightness(.7); }
+  .ny-super { margin: 12px 0 4px; border-radius: 14px; overflow: hidden; border: 1px solid #ffcf4a55; background: #1e0f16; }
+  .ny-super canvas { display: block; width: 100%; height: 200px; }
+  .ny-super div { padding: 10px 12px 12px; } .ny-super b { font-size: 14px; } .ny-super p { margin: 3px 0 8px; font-size: 12.5px; color: #e8d6c8; line-height: 1.4; }
+  .ny-super .ny-sbar { height: 8px; border-radius: 99px; background: #ffffff1c; overflow: hidden; } .ny-super .ny-sbar i { display: block; height: 100%; background: linear-gradient(90deg, #ff8a3d, #ffcf4a); }
+  .ny-super .ny-scnt { display: block; margin-top: 5px; font-size: 12px; font-weight: 800; color: #ffcf4a; }
   .ny-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
   .ny-back button.ny-btn { text-align: center; flex: 1 1 120px; font: 800 14px Manrope, system-ui, sans-serif; border: 0; border-radius: 12px; padding: 12px; cursor: pointer; color: #1b1405; background: linear-gradient(135deg, #ffe27a, #ffb84a); }
   .ny-back button.ny-btn.ny-alt { color: #e7ecff; background: #ffffff17; border: 1px solid #ffffff26; }
@@ -127,6 +138,10 @@ window.FreasyNewYear = (opts) => {
     <div class="ny-step" data-at="${GARLAND_AT}"><span class="ny-ic">💡</span>${T('Новогодняя гирлянда', 'Holiday garland')}<b></b></div>
     <div class="ny-step" data-at="${GOAL}"><span class="ny-ic">🎁</span>${T('Эксклюзивная награда', 'Exclusive reward')}<b></b></div>
     <div class="ny-reward"><div class="ny-big">${R.icon}</div><h3>${rName}</h3><p>${rDesc}</p><span class="ny-tag">${T('Эксклюзив 2027', 'Exclusive 2027')}</span></div>
+    <div class="ny-super"><canvas></canvas><div><b>🏆 ${T('Супер-награда: «Новогодний уют»', 'Super reward: “Cozy New Year”')}</b>
+      <p>${T('Пройди квест во всех 10 новогодних играх (2D и 3D) — и на главной странице FreasyGames появится вот такой анимированный фон.',
+        'Complete the quest in all 10 New Year games (2D and 3D) to get this animated background on the FreasyGames home page.')}</p>
+      <div class="ny-sbar"><i></i></div><span class="ny-scnt"></span></div></div>
     <p class="ny-man" hidden style="margin:10px 0 0;text-align:center;color:#ffe27a;font-size:13px;font-weight:700">${opts.manage ? T(opts.manage.ru, opts.manage.en) : ''}</p>
     <div class="ny-row">
       <button class="ny-btn ny-eq" type="button"></button>
@@ -212,6 +227,9 @@ window.FreasyNewYear = (opts) => {
       el.querySelector('b').textContent = ok ? '✓ ' + T('получено', 'unlocked') : fmt(at);
     });
     $('.ny-reward').classList.toggle('ny-locked', !st.owned);
+    const nd = window.FreasyNYDone(), nt = window.FREASY_NY_GAMES.length;
+    $('.ny-sbar i').style.width = (nd / nt) * 100 + '%';
+    $('.ny-scnt').textContent = nd >= nt ? '✓ ' + T('Получено! Смотри на главной странице', 'Unlocked! See the home page') : T('Пройдено игр: ', 'Games done: ') + nd + ' / ' + nt;
     const eq = $('.ny-eq');
     eq.hidden = !st.owned || !!opts.manage;
     $('.ny-man').hidden = !st.owned || !opts.manage;
@@ -225,8 +243,17 @@ window.FreasyNewYear = (opts) => {
   const owned = () => { try { opts.onOwned && opts.onOwned(); } catch (e) { console.error(e); } };
   const changed = () => { try { opts.onChange && opts.onChange(!!(st.owned && st.eq)); } catch (e) { console.error(e); } };
 
-  const open = () => { render(); back.hidden = false; if (document.pointerLockElement) document.exitPointerLock(); };
-  const close = () => { back.hidden = true; pill.blur(); };
+  // живое превью фона-награды, пока окно открыто
+  let cozyPrev = null, cozyLoad = null;
+  const cozy = () => cozyLoad || (cozyLoad = new Promise((ok) => {
+    if (window.FreasyCozy) return ok();
+    const s = document.createElement('script'); s.src = FREASY_NY_BASE + 'newyear-cozy.js?v=1'; s.onload = ok; s.onerror = ok; document.head.appendChild(s);
+  }));
+  const open = () => {
+    render(); back.hidden = false; if (document.pointerLockElement) document.exitPointerLock();
+    cozy().then(() => { if (!back.hidden && !cozyPrev && window.FreasyCozy) cozyPrev = FreasyCozy.scene($('.ny-super canvas'), { maxDpr: 2 }); });
+  };
+  const close = () => { back.hidden = true; pill.blur(); if (cozyPrev) { cozyPrev.stop(); cozyPrev = null; } };
   pill.addEventListener('click', open);
   $('.ny-x').addEventListener('click', close);
   $('.ny-close').addEventListener('click', close);
@@ -258,6 +285,7 @@ window.FreasyNewYear = (opts) => {
       say(`🎁 ${T('Квест выполнен! Эксклюзив', 'Quest complete! Exclusive')}: ${R.icon} ${rName}`);
       pill.classList.add('ny-pulse');
       owned(); changed();
+      if (window.FreasyNYDone() >= window.FREASY_NY_GAMES.length) setTimeout(() => say('🏆 ' + T('Все 10 квестов пройдены! На главной FreasyGames тебя ждёт уютный новогодний фон', 'All 10 quests done! A cozy New Year background awaits on the FreasyGames home page')), 4600);
     }
     saveAcc += dt;
     if (saveAcc > 4 || st.owned) { saveAcc = 0; save(); }

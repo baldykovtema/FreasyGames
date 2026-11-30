@@ -1,6 +1,6 @@
 'use strict';
 // Баннер новогоднего события на страницах каталога (2D и 3D) с живым таймером до конца события.
-// <script src="shared/newyear.js?v=2"></script><script src="shared/newyear-timer.js?v=1" data-3d></script>
+// <script src="shared/newyear.js?v=2"></script><script src="shared/newyear-timer.js?v=2" data-3d></script>
 // После окончания события баннер не показывается.
 (() => {
   const END = window.FREASY_NY_END;
@@ -12,6 +12,8 @@
     ? [['neograd', 'Неоград'], ['kubomir', 'Кубомир'], ['specotryad', 'Спецотряд'], ['hotel', 'Отель «Полночь»'], ['liana', 'Лиана 3D']]
     : [['memecat', 'Мемный Кот: Прыг'], ['chelovechki', 'Кликер Человечков'], ['mines', 'Минное поле'], ['pvz', 'Растения против Зомби'], ['trassa', 'Трасса']];
 
+  const nd = window.FreasyNYDone ? FreasyNYDone() : 0, nt = (window.FREASY_NY_GAMES || []).length || 10;
+  const done = (k) => { try { return JSON.parse(localStorage.getItem('freasy-ny27-' + (is3d ? '3d-' : '') + k) || '{}').owned === true; } catch { return false; } };
   const css = document.createElement('style');
   css.textContent = `
   .nyb { margin: 0 auto 26px; position: relative; overflow: hidden; border-radius: 22px; padding: 18px 20px; color: #fff;
@@ -24,6 +26,10 @@
   .nyb-games { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
   .nyb-games a { color: #fff; text-decoration: none; font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 99px; background: #ffffff1f; border: 1px solid #ffffff30; }
   .nyb-games a:hover { background: #ffffff33; }
+  .nyb-games a.ok { background: #2fbf7140; border-color: #6ff0a688; }
+  .nyb-super { margin-top: 11px; padding: 9px 11px; border-radius: 12px; background: #00000033; border: 1px dashed #ffcf4a88; font-size: 12.5px; line-height: 1.4; }
+  .nyb-super b { color: #ffe27a; }
+  .nyb-sbar { height: 7px; border-radius: 99px; background: #ffffff22; overflow: hidden; margin-top: 6px; } .nyb-sbar i { display: block; height: 100%; background: linear-gradient(90deg, #ff8a3d, #ffcf4a); }
   .nyb-clock { flex: 0 0 auto; text-align: center; }
   .nyb-lbl { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #ffe27a; margin-bottom: 6px; }
   .nyb-cells { display: flex; gap: 6px; }
@@ -41,7 +47,12 @@
       <h2>🎄 ${T('Новогоднее событие', 'New Year event')}</h2>
       <p>${T('Поиграй 10 минут в любой из этих игр — получишь снегопад, гирлянду и эксклюзивную награду. Успей, пока событие не закончилось!',
         'Play any of these games for 10 minutes to unlock snowfall, a garland and an exclusive reward. Hurry before the event ends!')}</p>
-      <div class="nyb-games">${games.map(([k, n]) => `<a href="${k}/" target="_blank" rel="noopener">${n}</a>`).join('')}</div>
+      <div class="nyb-games">${games.map(([k, n]) => `<a href="${k}/" target="_blank" rel="noopener"${done(k) ? ' class="ok"' : ''}>${done(k) ? '✓ ' : ''}${n}</a>`).join('')}</div>
+      <div class="nyb-super">🏆 <b>${T('Супер-награда', 'Super reward')}:</b> ${nd >= nt
+        ? T('все 10 квестов пройдены — уютный новогодний фон уже твой!', 'all 10 quests done, the cozy New Year background is yours!')
+        : T(`пройди квест во всех 10 играх 2D и 3D — получишь анимированный фон с камином, ёлкой, снеговиком и праздничным столом. Пройдено: ${nd} / ${nt}`,
+            `complete the quest in all 10 games (2D and 3D) to get an animated background with a fireplace, a tree, a snowman and a festive table. Done: ${nd} / ${nt}`)}
+        <div class="nyb-sbar"><i style="width:${(nd / nt) * 100}%"></i></div></div>
     </div>
     <div class="nyb-clock" role="timer" aria-live="off">
       <div class="nyb-lbl">${T('До конца события', 'Event ends in')}</div>
@@ -53,7 +64,7 @@
       </div>
     </div>`;
   if (en) { // английские названия игр берём из словаря, если он есть
-    for (const a of box.querySelectorAll('.nyb-games a')) a.textContent = (window.FreasyI18n && FreasyI18n.t) ? FreasyI18n.t(a.textContent) : a.textContent;
+    for (const a of box.querySelectorAll('.nyb-games a')) { const ok = a.textContent.startsWith('✓ '), n = a.textContent.replace('✓ ', ''); a.textContent = (ok ? '✓ ' : '') + ((window.FreasyI18n && FreasyI18n.t) ? FreasyI18n.t(n) : n); }
   }
   const cells = {}; for (const b of box.querySelectorAll('[data-u]')) cells[b.dataset.u] = b;
   const pad = (n) => String(n).padStart(2, '0');
