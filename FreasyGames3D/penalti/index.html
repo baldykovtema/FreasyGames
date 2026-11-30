@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=2"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-penalti"></script>
+<script src="../../shared/fx.js" data-mute="penalti-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Пенальти 3D — FreasyGames 3D</title>
+<meta name="description" content="Пенальти 3D на FreasyGames: настоящий стадион под прожекторами, объёмный вратарь в прыжке и сетка, которая прогибается от гола. Смахни мяч — те же правила и рекорды, что в обычном Пенальти.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>#c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Пенальти <span>3D</span></h1>
+    <p>Смахни мяч в ворота. Куда ведёшь пальцем — туда и полетит, быстрее смахнул — выше удар, дугой — мяч закрутится. Слишком сильно — над перекладиной.</p>
+    <p>Гол в угол — 2 очка, в девятку — 3, в мишень — вдвое больше. Вратарь с каждым ударом угадывает всё чаще, а потом поднимается ветер. Три промаха — и серия окончена.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · голов за серию: <b id="goalsStart">0</b></p>
+    <button class="play" id="go" type="button">На поле ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Смахни мяч пальцем или мышью · или стрелки — прицел, пробел — удар · рекорды общие с обычным Пенальти</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Три промаха</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Голов: <b id="goalsOver">0</b> · ударов: <b id="shotsOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · голов за серию: <b id="bestGoalsOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё серия ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script src="../../shared/rewards.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  const MISSES = 3;
+  // Goal units: x from -1 (left post) to 1 (right post), y from 0 (grass) to 1 (crossbar).
+  // In the world the goal is 7.32 × 2.44 m on the line z = 0 and the ball sits on the spot 11 m out.
+  const GX = 3.66, GY = 2.44, SPOT = 11, BALL_R = 0.11;
+
+  let best = +store.get('penalti-best', 0) || 0, bestGoals = +store.get('penalti-best-goals', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('penalti-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('penalti-muted', '0') === '1';
+  FX.muted = () => muted || state !== 'play';
+  let W = 0, H = 0, dpr = 1, ballX = 0, ballY = 0, gy = 0, GW = 400;
+  let state = 'start', score = 0, goals = 0, shots = 0, misses = 0, streak = 0, time = 0, shot = null, keeper, wind = 0, bonus = null, swipe = null, aim = { x: 0, y: 0.5, on: false }, msg = null, netWave = 0, cheer = 0;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, slide = 1, delay = 0) {
+    if (muted || state !== 'play' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f * slide, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function roar(d, v) { if (muted || !ac || state !== 'play') return; const b = ac.createBuffer(1, ac.sampleRate * d, ac.sampleRate), a = b.getChannelData(0); for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * i / a.length); const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 0.6; gn.gain.value = v; s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(); }
+  const sfx = {
+    kick: () => { tone(90, 0.12, 'sine', 0.2, 0.5); tone(400, 0.04, 'square', 0.03); },
+    goal: () => { roar(1.6, 0.5); [0, 4, 7, 12].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.16, 'triangle', 0.06, 1, i * 0.08)); },
+    save: () => { tone(160, 0.15, 'square', 0.07, 0.6); roar(0.7, 0.2); },
+    post: () => { tone(1200, 0.4, 'triangle', 0.06, 0.98); tone(1810, 0.3, 'sine', 0.03); },
+    miss: () => { tone(300, 0.3, 'sawtooth', 0.04, 0.5); roar(0.5, 0.15); },
+    whistle: () => { tone(2400, 0.25, 'sine', 0.04); tone(2500, 0.25, 'sine', 0.03); },
+  };
+
+  // ——— Game (the same rules as the 2D Penalty) ———
+  function newKeeper() { keeper = { x: 0, y: 0, tx: 0, ty: 0, t: 0, delay: 0, dive: 0, side: 0 }; }
+  function setup() {
+    shot = null; newKeeper(); msg = null;
+    wind = shots >= 8 ? (Math.random() - 0.5) * Math.min(0.5, 0.1 + (shots - 8) * 0.03) : 0;
+    bonus = shots >= 2 && Math.random() < 0.55 ? { x: (Math.random() < 0.5 ? -1 : 1) * (0.35 + Math.random() * 0.5), y: 0.2 + Math.random() * 0.65, r: 0.16 } : null;
+  }
+  function reset() { score = 0; goals = 0; shots = 0; misses = 0; streak = 0; setup(); }
+  function kick(tx, ty, curve, power) {
+    if (state !== 'play' || shot) return;
+    tx += wind * 0.8 + curve * 0.35;
+    const dur = Math.max(0.42, 0.85 - power * 0.25);
+    shot = { tx, ty, curve, t: 0, dur, result: null, power };
+    shots++; sfx.kick(); FX.on('hit', 0, ballX, ballY);
+    const read = Math.min(0.72, 0.22 + shots * 0.035), guess = Math.random() < read;
+    keeper.tx = guess ? tx + (Math.random() - 0.5) * 0.3 : (Math.random() * 2 - 1) * 0.9;
+    keeper.ty = guess ? ty + (Math.random() - 0.5) * 0.3 : 0.15 + Math.random() * 0.7;
+    keeper.tx = Math.max(-0.95, Math.min(0.95, keeper.tx)); keeper.ty = Math.max(0, Math.min(0.95, keeper.ty));
+    keeper.delay = Math.max(0.05, 0.22 - shots * 0.006); keeper.t = 0;
+  }
+  function resolve() {
+    const { tx, ty } = shot;
+    const kx = keeper.x, ky = keeper.y, reach = 0.3 - Math.max(0, Math.abs(tx) - 0.7) * 0.4 - Math.max(0, ty - 0.7) * 0.25;
+    const saved = Math.abs(tx - kx) < reach && Math.abs(ty - ky) < 0.42 && ty <= 1.05 && Math.abs(tx) <= 1.02;
+    let result;
+    if (Math.abs(tx) > 0.97 && Math.abs(tx) < 1.06 && ty < 1.06) result = 'post';
+    else if (ty > 0.96 && ty < 1.06 && Math.abs(tx) < 1) result = 'post';
+    else if (Math.abs(tx) > 1 || ty > 1) result = 'wide';
+    else if (saved) result = 'save';
+    else result = 'goal';
+    shot.from = ballWorld(); shot.result = result;
+    const [bx, by] = toScreen(tx * GX, ty * GY, 0);
+    if (result === 'goal') {
+      let pts = Math.abs(tx) > 0.6 && ty > 0.6 ? 3 : Math.abs(tx) > 0.55 ? 2 : 1;
+      const inTarget = bonus && Math.hypot(tx - bonus.x, (ty - bonus.y) * 0.7) < bonus.r + 0.05;
+      if (inTarget) pts *= 2;
+      streak++; goals++; if (streak >= 3) pts += Math.min(3, streak - 2);
+      score += pts; netWave = 1; cheer = 2.5;
+      sfx.goal(); FX.on(pts >= 4 ? 'big' : 'combo', Math.max(2, pts), bx, by);
+      say(pts >= 6 ? 'Невероятно!' : inTarget ? 'В мишень!' : pts >= 3 ? 'В девятку!' : 'Гол!', `+${pts}`, '#5df2a5');
+    } else {
+      streak = 0; misses++;
+      if (result === 'save') { sfx.save(); FX.on('hit', 0, bx, by); say('Вратарь взял!', '', '#ff9a9a'); }
+      else if (result === 'post') { sfx.post(); FX.on('hit', 0, bx, by); say('Штанга!', '', '#ffd23f'); }
+      else { sfx.miss(); say(ty > 1 ? 'Выше ворот' : 'Мимо', '', '#ff9a9a'); }
+      if (misses >= MISSES) { setTimeout(over, 1300); return; }
+    }
+    setTimeout(() => { if (state === 'play') { setup(); sfx.whistle(); } }, 1300);
+  }
+  function say(text, sub, color) { msg = { text, sub, color, t: 0 }; }
+  function over() {
+    if (state !== 'play') return;
+    state = 'over'; FX.over();
+    const run = { new_score: score, new_goals: goals }, record = score > best;
+    if (record) { best = score; store.set('penalti-best', best); runs.score = run; if (score) setTimeout(() => FX.record(), 400); }
+    if (goals > bestGoals) { bestGoals = goals; store.set('penalti-best-goals', bestGoals); runs.goals = run; }
+    store.set('penalti-runs', JSON.stringify(runs));
+    if (score) lb.submit(run);
+    $('final').textContent = score;
+    $('overText').innerHTML = (record && score ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('goalsOver').textContent = goals; $('shotsOver').textContent = shots;
+    showBests(); $('over').hidden = false;
+    if (!chanceUsed && goals >= 5) chance.show();
+  }
+  let chanceUsed = false;
+  const chance = FreasyRewards.offer({ host: '#over .box', name: 'penalti3d-continue', label: '🎬 Ещё попытка за рекламу', onReward: () => {
+    chanceUsed = true; misses = MISSES - 1; state = 'play'; $('over').hidden = true; setup();
+  } });
+  function start() { unlockAudio(); reset(); state = 'play'; chanceUsed = false; chance.hide(); $('start').hidden = true; $('over').hidden = true; sfx.whistle(); }
+
+  function update(dt) {
+    time += dt; netWave = Math.max(0, netWave - dt * 1.2); cheer = Math.max(0, cheer - dt);
+    if (msg) msg.t += dt;
+    if (!shot) { keeper.x = Math.sin(time * 1.6) * 0.12; keeper.y = 0; keeper.dive = 0; return; }
+    shot.t += dt;
+    if (shot.t > keeper.delay) {
+      keeper.t = Math.min(1, keeper.t + dt / (shot.dur * 0.75));
+      const e = 1 - Math.pow(1 - keeper.t, 2);
+      keeper.x = keeper.tx * e; keeper.y = keeper.ty * e; keeper.dive = e;
+    }
+    if (shot.t >= shot.dur && !shot.result) resolve();
+  }
+
+  // ——— 3D ———
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Сыграй в обычное Пенальти.</p><a class="play" style="text-decoration:none;display:block" href="../../penalti/">Обычное Пенальти ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene(); scene.background = new THREE.Color('#0f1226'); scene.fog = new THREE.Fog('#0f1226', 40, 90);
+  const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 200);
+  scene.add(new THREE.HemisphereLight('#b8c4ff', '#1d3a22', 0.65));
+  const sun = new THREE.DirectionalLight('#fff4e0', 0.9); sun.position.set(-8, 18, 14); sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024); Object.assign(sun.shadow.camera, { left: -10, right: 10, top: 10, bottom: -6, near: 1, far: 50 }); scene.add(sun);
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  // the pitch in mown stripes with the box lines painted on
+  const grassTex = canvasTex(512, 512, (c, w, h) => {
+    for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? '#2f9a4a' : '#36aa54'; c.fillRect(0, i * h / 8, w, h / 8); }
+    for (let i = 0; i < 4000; i++) { c.fillStyle = Math.random() < 0.5 ? '#ffffff08' : '#00000010'; c.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+  });
+  grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping; grassTex.repeat.set(3, 3);
+  const pitch = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshLambertMaterial({ map: grassTex })); pitch.rotation.x = -Math.PI / 2; pitch.position.z = 8; pitch.receiveShadow = true; scene.add(pitch);
+  const lineM = new THREE.MeshBasicMaterial({ color: '#f4f4f8' });
+  const line = (x, z, w, d) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), lineM); m.rotation.x = -Math.PI / 2; m.position.set(x, 0.01, z); scene.add(m); };
+  line(0, 0, 40, 0.12); line(0, 5.5, 18.32, 0.12); line(-9.16, 2.75, 0.12, 5.5); line(9.16, 2.75, 0.12, 5.5);
+  line(0, 16.5, 40.3, 0.12); line(-20.16, 8.25, 0.12, 16.5); line(20.16, 8.25, 0.12, 16.5);
+  { const spot = new THREE.Mesh(new THREE.CircleGeometry(0.14, 20), lineM); spot.rotation.x = -Math.PI / 2; spot.position.set(0, 0.012, SPOT); scene.add(spot); }
+  // the goal: round white posts, a crossbar and a net that bulges when the ball hits it
+  const postM = new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#333333' });
+  for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, GY + 0.06, 16), postM); p.position.set(s * (GX + 0.06), GY / 2, 0); p.castShadow = true; scene.add(p); }
+  { const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, GX * 2 + 0.24, 16), postM); bar.rotation.z = Math.PI / 2; bar.position.set(0, GY + 0.03, 0); bar.castShadow = true; scene.add(bar); }
+  const netM = new THREE.MeshBasicMaterial({ color: '#ffffff', wireframe: true, transparent: true, opacity: 0.45 });
+  const backNet = new THREE.Mesh(new THREE.PlaneGeometry(GX * 2, GY, 30, 10), netM); backNet.position.set(0, GY / 2, -1.8); scene.add(backNet);
+  const backBase = Float32Array.from(backNet.geometry.attributes.position.array);
+  { const top = new THREE.Mesh(new THREE.PlaneGeometry(GX * 2, 1.8, 30, 7), netM); top.rotation.x = Math.PI / 2; top.position.set(0, GY, -0.9); scene.add(top);
+    for (const s of [-1, 1]) { const side = new THREE.Mesh(new THREE.PlaneGeometry(1.8, GY, 7, 10), netM); side.rotation.y = Math.PI / 2; side.position.set(s * GX, GY / 2, -0.9); scene.add(side); } }
+  // stands behind the goal, ad boards and four floodlights
+  const adTex = canvasTex(1024, 64, (c, w, h) => { c.fillStyle = '#1b2a4a'; c.fillRect(0, 0, w, h); c.fillStyle = '#ffd23f'; c.font = '800 40px Manrope, system-ui'; c.textBaseline = 'middle'; for (let i = 0; i < 3; i++) c.fillText('FREASYGAMES', 24 + i * 341, h / 2 + 2); });
+  adTex.wrapS = THREE.RepeatWrapping; adTex.repeat.set(3, 1);
+  const ads = new THREE.Mesh(new THREE.BoxGeometry(44, 0.9, 0.2), [null, null, null, null, new THREE.MeshBasicMaterial({ map: adTex }), null].map((m) => m || new THREE.MeshLambertMaterial({ color: '#141d33' }))); ads.position.set(0, 0.45, -4); scene.add(ads);
+  const standM = new THREE.MeshLambertMaterial({ color: '#252a4a' });
+  for (let r = 0; r < 9; r++) { const step = new THREE.Mesh(new THREE.BoxGeometry(64, 0.8, 1.2), standM); step.position.set(0, 1.4 + r * 0.8, -6 - r * 1.2); scene.add(step); }
+  const FANS = 900, fans = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 0.5, 0.3), new THREE.MeshLambertMaterial(), FANS), fanData = [];
+  { const cols = ['#ff5d5d', '#ffd23f', '#6fe3ff', '#ffffff', '#bca0ff', '#5df2a5'].map((c) => new THREE.Color(c));
+    for (let i = 0; i < FANS; i++) { const r = i % 9, x = (Math.random() - 0.5) * 60; fanData.push({ x, y: 2.05 + r * 0.8, z: -6.1 - r * 1.2, p: Math.random() * 6 }); fans.setColorAt(i, cols[i % cols.length]); }
+    fans.instanceColor.needsUpdate = true; scene.add(fans); }
+  const fanMat = new THREE.Object3D();
+  for (const s of [-1, 1]) {
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.35, 22, 8), new THREE.MeshLambertMaterial({ color: '#3a3f60' })); mast.position.set(s * 26, 11, -14); scene.add(mast);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(4, 2, 0.5), new THREE.MeshBasicMaterial({ color: '#fffbe0' })); lamp.position.set(s * 26, 22, -13.6); lamp.lookAt(0, 0, 8); scene.add(lamp);
+  }
+  // the target ring on the goal plane
+  const targetTex = canvasTex(128, 128, (c) => { for (let k = 3; k >= 1; k--) { c.fillStyle = k % 2 ? '#ff5d5d' : '#ffffff'; c.beginPath(); c.arc(64, 64, 62 * k / 3, 0, 7); c.fill(); } c.fillStyle = '#1c1a2b'; c.font = '800 34px Manrope, system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('×2', 64, 66); });
+  const target = new THREE.Mesh(new THREE.CircleGeometry(1, 32), new THREE.MeshBasicMaterial({ map: targetTex, transparent: true, opacity: 0.92 })); scene.add(target);
+  // the keeper: bright yellow kit with a number, green gloves; the whole body tilts into the dive
+  const keeperG = new THREE.Group(), kPivot = new THREE.Group(); keeperG.add(kPivot); scene.add(keeperG);
+  const kitTex = canvasTex(128, 128, (c) => { c.fillStyle = '#ffd23f'; c.fillRect(0, 0, 128, 128); c.fillStyle = '#1c1a2b'; c.font = '800 80px Manrope, system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('1', 64, 70); });
+  const kitM = new THREE.MeshLambertMaterial({ color: '#ffd23f' }), skinM = new THREE.MeshLambertMaterial({ color: '#e8b48a' }), shortsM = new THREE.MeshLambertMaterial({ color: '#1c2340' }), gloveM = new THREE.MeshLambertMaterial({ color: '#5df2a5' });
+  const part = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; kPivot.add(m); return m; };
+  for (const s of [-1, 1]) { part(new THREE.BoxGeometry(0.17, 0.85, 0.2), shortsM, s * 0.13, 0.43, 0); part(new THREE.BoxGeometry(0.2, 0.1, 0.3), new THREE.MeshLambertMaterial({ color: '#111' }), s * 0.13, 0.05, 0.04); }
+  part(new THREE.BoxGeometry(0.52, 0.66, 0.28), [kitM, kitM, kitM, kitM, new THREE.MeshLambertMaterial({ map: kitTex }), kitM], 0, 1.18, 0);
+  part(new THREE.SphereGeometry(0.15, 16, 12), skinM, 0, 1.68, 0);
+  part(new THREE.SphereGeometry(0.155, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshLambertMaterial({ color: '#4a2e1c' }), 0, 1.71, -0.01);
+  const arms = [-1, 1].map((s) => { const shoulder = new THREE.Group(); shoulder.position.set(s * 0.3, 1.45, 0); kPivot.add(shoulder);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.62, 0.14), kitM); arm.position.y = -0.3; arm.castShadow = true; shoulder.add(arm);
+    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), gloveM); glove.position.y = -0.64; glove.scale.set(1, 1.2, 0.7); shoulder.add(glove); shoulder.userData.s = s; return shoulder; });
+  // the ball with a stitched-panel texture
+  const ballTex = canvasTex(256, 128, (c, w, h) => { c.fillStyle = '#ffffff'; c.fillRect(0, 0, w, h); c.fillStyle = '#1c1a2b'; for (let i = 0; i < 12; i++) { const x = (i % 6) * w / 6 + (i < 6 ? 0 : w / 12), y = i < 6 ? h * 0.3 : h * 0.72; c.beginPath(); for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2 - Math.PI / 2; c.lineTo(x + Math.cos(a) * 14, y + Math.sin(a) * 14); } c.fill(); } });
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 24, 18), new THREE.MeshLambertMaterial({ map: ballTex })); ball.castShadow = true; scene.add(ball);
+  const ballShadow = new THREE.Mesh(new THREE.CircleGeometry(BALL_R, 20), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.3 })); ballShadow.rotation.x = -Math.PI / 2; scene.add(ballShadow);
+
+  const v3 = new THREE.Vector3();
+  const toScreen = (x, y, z) => { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; };
+  // where the ball is now: along a curling arc to its target, then into the net, back off the keeper or away wide
+  function ballWorld() {
+    const sx = 0, sy = BALL_R, sz = SPOT;
+    if (!shot) return [sx, sy, sz];
+    const t = Math.min(1, shot.t / shot.dur), X = shot.tx * GX, Y = Math.max(BALL_R, shot.ty * GY);
+    if (shot.result && shot.result !== 'goal' && shot.result !== 'wide') {
+      const [fx, fy, fz] = shot.from, k = Math.min(1, (shot.t - shot.dur) / 0.7);
+      return [fx + shot.curve * 1.2 * k + (fx > 0 ? -1 : 1) * 0.6 * k, Math.max(BALL_R, fy * (1 - k) + Math.sin(k * Math.PI) * 1.2), fz + k * 4.5];
+    }
+    const bend = Math.sin(t * Math.PI) * -shot.curve * 1.4;
+    let x = sx + (X - sx) * t + bend, y = sy + (Y - sy) * t + Math.sin(t * Math.PI) * 0.5 * shot.power, z = sz - sz * t;
+    if (shot.result === 'goal' && shot.t > shot.dur) { const k = Math.min(1, (shot.t - shot.dur) / 0.3); z = -1.6 * k; y = Math.max(BALL_R, Y - k * k * 0.6 * Y); }
+    if (shot.result === 'wide' && shot.t > shot.dur) { const k = shot.t - shot.dur; x += (X - sx) / shot.dur * k * 0.8; y += k * 2; z -= sz / shot.dur * k; }
+    return [x, y, z];
+  }
+  function draw() {
+    // keeper
+    const lean = keeper.tx * keeper.dive * 1.1, kx = keeper.x * GX, ky = keeper.y * GY;
+    keeperG.position.set(kx - 1.6 * Math.sin(lean) * keeper.dive, Math.max(0, ky - 1.6 * Math.cos(lean) * keeper.dive), 0.35);
+    kPivot.rotation.z = -lean;
+    for (const a of arms) a.rotation.z = a.userData.s * (0.25 + keeper.dive * 2.6) + (shot ? 0 : Math.sin(time * 3) * 0.1 * a.userData.s);
+    // ball
+    const [bx, by, bz] = ballWorld(); ball.position.set(bx, by, bz);
+    if (shot) { ball.rotation.x -= 0.25; ball.rotation.z += shot.curve * 0.2; }
+    ballShadow.position.set(bx, 0.015, bz); ballShadow.material.opacity = 0.32 / (1 + by);
+    // net bulge where the ball went in
+    const pos = backNet.geometry.attributes.position;
+    if (netWave > 0 || pos.userData) {
+      const hx = shot ? shot.tx * GX : 0, hy = shot ? shot.ty * GY - GY / 2 : 0;
+      for (let i = 0; i < pos.count; i++) { const x = backBase[i * 3], y = backBase[i * 3 + 1], d = Math.hypot(x - hx, y - hy); pos.setZ(i, -netWave * 0.6 * Math.exp(-d * d / 0.8) * (1 + Math.sin(time * 25) * 0.15)); }
+      pos.needsUpdate = true; pos.userData = netWave > 0;
+    }
+    target.visible = !!bonus && (!shot || !shot.result);
+    if (bonus) { const s = 1 + Math.sin(time * 5) * 0.06; target.position.set(bonus.x * GX, bonus.y * GY, -0.05); target.scale.setScalar(bonus.r * GX * s); }
+    // the crowd bounces, much more after a goal
+    for (let i = 0; i < FANS; i++) { const f = fanData[i], j = cheer > 0 ? Math.abs(Math.sin(time * 12 + f.p)) * 0.35 : Math.max(0, Math.sin(time * 2 + f.p)) * 0.06; fanMat.position.set(f.x, f.y + j, f.z); fanMat.updateMatrix(); fans.setMatrixAt(i, fanMat.matrix); }
+    fans.instanceMatrix.needsUpdate = true;
+    renderer.render(scene, camera);
+    // the flat layer: swipe trail, aim, score and messages
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (wind) { const [wx, wy] = toScreen(0, GY + 0.5, 0); g.fillStyle = '#fff'; g.font = '800 13px Manrope, system-ui'; g.textAlign = 'center'; g.fillText(`ветер ${wind > 0 ? '→' : '←'} ${Math.round(Math.abs(wind) * 40)}`, wx, wy); }
+    if (aim.on && !shot && state === 'play') { const [ax, ay] = toScreen(aim.x * GX, aim.y * GY, 0); g.strokeStyle = '#ffd23f'; g.setLineDash([6, 6]); g.lineWidth = 2; g.beginPath(); g.moveTo(ballX, ballY); g.lineTo(ax, ay); g.stroke(); g.setLineDash([]); g.beginPath(); g.arc(ax, ay, 10, 0, 7); g.stroke(); }
+    if (swipe && swipe.pts.length > 1) { g.strokeStyle = '#ffffff88'; g.lineWidth = 4; g.lineCap = 'round'; g.beginPath(); swipe.pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.stroke(); }
+    if (state !== 'start') {
+      g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+      g.fillStyle = '#fff'; g.font = '800 32px Manrope, system-ui'; g.fillText(score, W / 2, 96);
+      g.font = '800 14px Manrope, system-ui'; g.fillStyle = '#ffe7a8';
+      g.fillText(`голов ${goals} · ${'✕'.repeat(misses)}${'○'.repeat(Math.max(0, MISSES - misses))}${streak >= 2 ? ' · серия ' + streak : ''}`, W / 2, 118);
+      if (msg && msg.t < 1.3) {
+        const a = Math.min(1, (1.3 - msg.t) * 3), s = 1 + Math.max(0, 0.3 - msg.t) * 1.5;
+        g.globalAlpha = a; g.fillStyle = msg.color; g.font = `800 ${Math.round(38 * s)}px Manrope, system-ui`; g.fillText(msg.text, W / 2, H * 0.58);
+        if (msg.sub) { g.font = '800 24px Manrope, system-ui'; g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, H * 0.58 + 30); }
+        g.globalAlpha = 1;
+      }
+      g.shadowBlur = 0;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+    renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr;
+    camera.aspect = W / H;
+    // on a narrow phone step back and widen the view so the whole goal still fits
+    const narrow = W / H < 0.9;
+    camera.fov = narrow ? 58 : 38; camera.updateProjectionMatrix();
+    const back = narrow ? 2.6 + (0.9 - W / H) * 5 : 2.4;
+    camera.position.set(0, 1.45, SPOT + back); camera.lookAt(0, narrow ? 1.0 : 1.15, 0);
+    [ballX, ballY] = toScreen(0, BALL_R, SPOT); const [, gy0] = toScreen(0, 0, 0); gy = gy0;
+    const [lx] = toScreen(-GX, 0, 0), [rx] = toScreen(GX, 0, 0); GW = rx - lx;
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('goalsStart').textContent = $('bestGoalsOver').textContent = bestGoals; }
+
+  const lb = FreasyLeaderboard({
+    key: 'penalti',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну серию. Общая с обычным Пенальти.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'goals', title: 'Голы', column: 'best_goals', order: 'desc', note: 'Больше всего голов за одну серию.', format: (v) => `⚽ ${v}` },
+    ],
+    bests: () => [runs.score, runs.goals].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  // A swipe that starts near the ball: its direction aims, its speed lifts the ball, its bend curls it.
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio();
+    if (state !== 'play' || shot || lb.isOpen()) return;
+    if (Math.hypot(e.clientX - ballX, e.clientY - ballY) > 140 && e.clientY < gy + 10) return;
+    swipe = { pts: [[e.clientX, e.clientY]], t0: performance.now() }; aim.on = false;
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', (e) => { if (swipe) swipe.pts.push([e.clientX, e.clientY]); });
+  const release = () => {
+    if (!swipe) return; const s = swipe; swipe = null;
+    const [x0, y0] = s.pts[0], [x1, y1] = s.pts[s.pts.length - 1], dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
+    if (dy > -30 || len < 40) return;
+    const ms = Math.max(40, performance.now() - s.t0), speed = len / ms;
+    const reachY = ballY - gy, tx = (dx / -dy) * reachY / (GW / 2);
+    const ty = Math.max(0.02, Math.min(1.6, (speed - 0.35) * 0.85 + len / (H * 2.2)));
+    const mid = s.pts[Math.floor(s.pts.length / 2)], cross = ((mid[0] - x0) * dy - (mid[1] - y0) * dx) / len;
+    const curve = Math.max(-1, Math.min(1, cross / 60));
+    kick(tx, ty, curve, Math.min(1.5, speed));
+  };
+  cv.addEventListener('pointerup', release); cv.addEventListener('pointercancel', () => { swipe = null; });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (state === 'play' && !shot) {
+      const step = { ArrowLeft: [-0.08, 0], KeyA: [-0.08, 0], ArrowRight: [0.08, 0], KeyD: [0.08, 0], ArrowUp: [0, 0.08], KeyW: [0, 0.08], ArrowDown: [0, -0.08], KeyS: [0, -0.08] }[e.code];
+      if (step) { e.preventDefault(); aim.on = true; aim.x = Math.max(-1.2, Math.min(1.2, aim.x + step[0])); aim.y = Math.max(0, Math.min(1.2, aim.y + step[1])); return; }
+      if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); kick(aim.x + (Math.random() - 0.5) * 0.08, aim.y + (Math.random() - 0.5) * 0.08, 0, 1); return; }
+    }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('penalti-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  newKeeper(); resize(); showBests();
+  // #preview: a curling shot on its way to the top corner, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); score = 27; goals = 11; shots = 13; misses = 1; streak = 4; wind = 0.2;
+    bonus = { x: -0.6, y: 0.45, r: 0.16 };
+    shot = { tx: 0.82, ty: 0.82, curve: -0.5, t: 0.5, dur: 0.7, result: null, power: 1 };
+    keeper.tx = -0.5; keeper.ty = 0.3; keeper.t = 0.5; keeper.x = -0.32; keeper.y = 0.2; keeper.dive = 0.6;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__penalti3d = { get state() { return state; }, get score() { return score; }, get goals() { return goals; }, get misses() { return misses; }, get shot() { return shot; }, kick, start, tick: (dt) => { update(dt); draw(); } };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
