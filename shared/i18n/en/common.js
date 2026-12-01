@@ -787,5 +787,21 @@ FreasyI18n.add({
 "Играть: Парковка 3D": "Play: Parking Lot 3D",
 "Пенальти 3D": "Penalty 3D",
 "Стадион под прожекторами, трибуны прыгают после гола, вратарь тянется в прыжке, а сетка прогибается от мяча. Тот же удар смахиванием и рекорды, что в 2D.": "A stadium under floodlights, the stands jump after a goal, the keeper stretches in a dive and the net bulges under the ball. The same swipe shot and records as in 2D.",
-"Играть: Пенальти 3D": "Play: Penalty 3D"
+"Играть: Пенальти 3D": "Play: Penalty 3D",
+"61 бесплатная игра": "61 free games",
+"Снежки": "Snowball Fight",
+"Скриншот Снежков: ребята в вязаных шапках выглядывают из-за снежных крепостей, один замахнулся снежком, по полю едут сани с подарком": "Snowball Fight screenshot: kids in knitted hats peek out from behind snow forts, one winds up with a snowball, and a sled with a present rides across the field",
+"Ребята выглядывают из-за снежных крепостей — попади в них снежком и успей пригнуться, пока не прилетело в ответ. За стенкой лепятся новые снежки. Малышей с флажком не трогай, а сани с подарком лови!": "Kids peek out from behind snow forts — hit them with a snowball and duck before one comes back at you. New snowballs get packed behind your wall. Leave the little ones with flags alone, but catch the sled with the present!",
+"Открыть Снежки в новой вкладке": "Open Snowball Fight in a new tab",
+"Пингвин": "Penguin",
+"Скриншот Пингвина: пингвин в красном шарфе скользит на животе по льдине между заснеженными камнями к рыбке, рядом прорубь": "Penguin screenshot: a penguin in a red scarf slides on its belly across an ice floe between snowy rocks towards a fish, with an ice hole nearby",
+"Пингвин катится по льду на животе, пока не упрётся в камень. Собери всю рыбу и нырни в прорубь за наименьшее число ходов. Каждый уровень решается, а за самое короткое решение — три звезды.": "The penguin slides on its belly across the ice until it hits a rock. Collect all the fish and dive into the ice hole in as few moves as you can. Every level can be solved, and the shortest solution earns three stars.",
+"Открыть Пингвина в новой вкладке": "Open Penguin in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже сорок восемь игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Forty-eight games already, with more to come.",
+"Боулинг 3D": "Bowling 3D",
+"Глянцевый шар катится по лакированной дорожке, а объёмные кегли кувыркаются под прожектором и раскатываются по площадке. Те же десять фреймов, закрутка и рекорды, что в 2D.": "A glossy ball rolls down a polished lane, and solid pins tumble under the spotlight and scatter across the deck. The same ten frames, hook and records as in 2D.",
+"Играть: Боулинг 3D": "Play: Bowling 3D",
+"Слалом 3D": "Slalom 3D",
+"Несёшься с горы за плечом лыжника: флажки ворот трепещут, по краям трассы — лес и сетка, позади тянется лыжня. Те же ворота, трамплины и рекорды, что в 2D.": "Race down the mountain over the skier's shoulder: the gate flags flutter, forest and netting line the course and ski tracks stretch out behind. The same gates, ramps and records as in 2D.",
+"Играть: Слалом 3D": "Play: Slalom 3D"
 });

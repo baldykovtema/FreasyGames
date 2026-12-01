@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=2"></script>
+<script src="../shared/i18n.js?v=3" data-game="pingvin"></script>
+<script src="../shared/fx.js" data-mute="pingvin-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Пингвин — FreasyGames</title>
+<meta name="description" content="Пингвин на FreasyGames: головоломка на скользком льду. Пингвин катится на животе, пока не упрётся в камень, — собери всю рыбу и нырни в прорубь за наименьшее число ходов.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="undo" type="button">↶ Ход назад</button>
+  <button id="restart" type="button">⟲ Заново</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🐧 Новая игра</div>
+    <h1><span>Пингвин</span></h1>
+    <p>Лёд скользкий: пингвин катится на животе, пока не упрётся в камень или в край льдины. Остановиться посреди пути он может только в сугробе.</p>
+    <p>Собери всю рыбу — тогда откроется прорубь, и в неё можно нырнуть. Три звезды — за самое короткое решение. Каждый уровень решается, а дальше — больше камней и рыбы.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">На льдину ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Смахни в сторону — пингвин покатится туда · или стрелки / WASD · Z — ход назад · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 5 ходов</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Решить короче</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const movesWord = (n) => plural(n, 'ход', 'хода', 'ходов');
+  const ICE = 0, ROCK = 1, SNOW = 2, HOLE = 3;
+  const DIRS = { L: [-1, 0], R: [1, 0], U: [0, -1], D: [0, 1] };
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('pingvin-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('pingvin-level', 1) || 1);
+  let muted = store.get('pingvin-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1, cell = 60, bx = 0, by = 0;
+  // lvl: {n, grid, start, fish, hole, opt}; pg: the penguin {x, y, face, slide}; anim: the slide in progress
+  let state = 'start', lvl = null, pos, got, moves = 0, hist = [], anim = null, queued = null, time = 0, dive = 0, parts = [], ripple = 0, bump = null;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, slide = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f * slide, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function hiss(d) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * i / a.length) * 0.6;
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 3000; gn.gain.value = 0.18;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start();
+  }
+  const sfx = {
+    slide: (d) => hiss(d),
+    bump: () => tone(130, 0.12, 'sine', 0.14, 0.6),
+    snow: () => tone(200, 0.08, 'triangle', 0.05, 0.7),
+    fish: (n) => tone(880 * Math.pow(2, n / 12), 0.1, 'triangle', 0.06, 1.2),
+    open: () => [0, 7, 12].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.14, 'sine', 0.06, 1, i * 0.07)),
+    splash: () => { hiss(0.5); tone(300, 0.3, 'sine', 0.08, 0.4); },
+    win: () => [0, 4, 7, 12, 16].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.16, 'triangle', 0.06, 1, 0.2 + i * 0.08)),
+    undo: () => tone(400, 0.06, 'sine', 0.04, 0.8),
+  };
+
+  // ——— Levels ———
+  // Every level number always builds the same board (seeded), and a breadth-first search proves it can be solved.
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  // slide from (x, y) one way: returns where it stops, the cells passed and the fish picked up
+  function slide(L, x, y, mask, [dx, dy]) {
+    const path = []; let m = mask;
+    for (;;) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= L.n || ny >= L.n || L.grid[ny][nx] === ROCK) break;
+      x = nx; y = ny; path.push([x, y]);
+      const f = L.fish.findIndex(([fx, fy]) => fx === x && fy === y); if (f >= 0) m |= 1 << f;
+      const t = L.grid[y][x];
+      if (t === SNOW) break;
+      if (t === HOLE && m === (1 << L.fish.length) - 1) break;
+    }
+    return { x, y, mask: m, path };
+  }
+  function solve(L) {
+    const full = (1 << L.fish.length) - 1, key = (x, y, m) => (m * L.n + y) * L.n + x, seen = new Map();
+    let q = [[L.start[0], L.start[1], 0]]; seen.set(key(L.start[0], L.start[1], 0), null);
+    for (let depth = 1; depth <= 40 && q.length; depth++) {
+      const nq = [];
+      for (const [x, y, m] of q) for (const d of Object.values(DIRS)) {
+        const r = slide(L, x, y, m, d); if (!r.path.length) continue;
+        if (r.mask === full && L.grid[r.y][r.x] === HOLE) return depth;
+        const k = key(r.x, r.y, r.mask); if (seen.has(k)) continue; seen.set(k, 1); nq.push([r.x, r.y, r.mask]);
+      }
+      q = nq;
+    }
+    return 0;
+  }
+  function build(level) {
+    const r = rng(level * 7919 + 13), n = level <= 4 ? 6 : level <= 12 ? 7 : level <= 25 ? 8 : 9;
+    const nf = Math.min(4, 1 + Math.floor((level + 1) / 4)), want = Math.min(4 + Math.floor(level / 2), 14), cap = want + 6;
+    let bestL = null;
+    for (let tries = 0; tries < 900; tries++) {
+      const grid = Array.from({ length: n }, () => Array.from({ length: n }, () => (r() < 0.17 ? ROCK : level >= 3 && r() < 0.05 ? SNOW : ICE)));
+      const free = []; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (grid[y][x] === ICE) free.push([x, y]);
+      if (free.length < nf + 4) continue;
+      const pick = () => free.splice(Math.floor(r() * free.length), 1)[0];
+      const start = pick(), hole = pick(), fish = []; for (let i = 0; i < nf; i++) fish.push(pick());
+      grid[hole[1]][hole[0]] = HOLE;
+      const L = { n, grid, start, hole, fish, opt: 0 }; L.opt = solve(L);
+      if (!L.opt || L.opt > cap) continue;
+      // the board whose shortest solution is closest to the wanted length, a little longer rather than shorter
+      const miss = (o) => (o < want ? (want - o) * 2 : o - want);
+      if (!bestL || miss(L.opt) < miss(bestL.opt)) bestL = L;
+      if (L.opt >= want && L.opt <= want + 1) break;
+    }
+    return bestL;
+  }
+
+  // ——— Game ———
+  function load(level) {
+    cur = level; store.set('pingvin-level', cur);
+    lvl = build(level); pos = { x: lvl.start[0], y: lvl.start[1], face: 'D' }; got = 0; moves = 0; hist = []; anim = null; queued = null; dive = 0; parts = []; bump = null;
+    state = 'play'; $('win').hidden = true; resize(); updateBar();
+  }
+  const allFish = () => got === (1 << lvl.fish.length) - 1;
+  function move(dir) {
+    if (state !== 'play') return;
+    if (anim) { queued = dir; return; }
+    const r = slide(lvl, pos.x, pos.y, got, DIRS[dir]); pos.face = dir;
+    if (!r.path.length) { bump = { dir, t: 0 }; sfx.bump(); return; }
+    hist.push({ x: pos.x, y: pos.y, got, moves }); moves++;
+    anim = { from: [pos.x, pos.y], path: r.path, t: 0, dur: Math.max(0.12, r.path.length / 13), dir, mask: r.mask, picked: 0 };
+    sfx.slide(anim.dur); updateBar();
+  }
+  function finishSlide() {
+    const a = anim, [x, y] = a.path[a.path.length - 1]; anim = null; pos.x = x; pos.y = y;
+    const t = lvl.grid[y][x];
+    if (t === HOLE && allFish()) { win(); return; }
+    if (t === SNOW) { sfx.snow(); puff(x, y, 10, '#ffffff'); } else { sfx.bump(); puff(x + DIRS[a.dir][0] * 0.45, y + DIRS[a.dir][1] * 0.45, 6, '#dff3ff'); }
+    if (queued) { const q = queued; queued = null; move(q); }
+  }
+  function pickFish() {
+    // fish are eaten as the penguin slides over them
+    const a = anim, k = Math.min(a.path.length, Math.floor(a.t / a.dur * a.path.length + 0.5));
+    for (let i = 0; i < k; i++) {
+      const [x, y] = a.path[i], f = lvl.fish.findIndex(([fx, fy]) => fx === x && fy === y);
+      if (f >= 0 && !(got & (1 << f))) {
+        got |= 1 << f; const n = lvl.fish.filter((_, j) => got & (1 << j)).length; sfx.fish(n);
+        const [px, py] = sp(x, y); FX.on('coin', 1, px, py);
+        if (allFish()) { sfx.open(); ripple = 1; FX.text(...sp(lvl.hole[0], lvl.hole[1]), 'Прорубь открыта!', '#6fe3ff'); }
+      }
+    }
+  }
+  function win() {
+    state = 'won'; dive = 0.001; sfx.splash(); const [px, py] = sp(pos.x, pos.y); FX.on('splash', 0, px, py);
+    const stars = moves <= lvl.opt ? 3 : moves <= lvl.opt + 2 ? 2 : 1, was = starsBy[cur] || 0;
+    if (stars > was) starsBy[cur] = stars; store.set('pingvin-stars', JSON.stringify(starsBy));
+    const run = { new_level: passed(), new_stars: starSum() }; lb.submit(run);
+    setTimeout(() => {
+      if (stars === 3) FX.win(); sfx.win();
+      $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+      $('winWhy').textContent = `Уровень ${cur} пройден`;
+      $('winText').textContent = stars === 3 ? `за ${moves} ${movesWord(moves)} — короче не бывает!` : `за ${moves} ${movesWord(moves)}, а можно за ${lvl.opt}`;
+      $('retry').hidden = stars === 3;
+      showBests(); $('win').hidden = false; updateBar();
+    }, 900);
+  }
+  function undo() {
+    if (state !== 'play' || anim || !hist.length) return;
+    const h = hist.pop(); pos.x = h.x; pos.y = h.y; got = h.got; moves = h.moves; sfx.undo(); updateBar();
+  }
+  function puff(x, y, n, c) { const [px, py] = sp(x, y); for (let i = 0; i < n; i++) parts.push({ x: px, y: py, vx: (Math.random() - 0.5) * 160, vy: (Math.random() - 0.7) * 120, t: 0, life: 0.5, c }); }
+  function update(dt) {
+    time += dt; ripple = Math.max(0, ripple - dt * 0.8);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 300 * dt; } parts = parts.filter((p) => p.t < p.life);
+    if (bump) { bump.t += dt; if (bump.t > 0.2) bump = null; }
+    if (anim) { anim.t += dt; pickFish(); if (Math.random() < 0.5) { const [x, y] = penguinAt(); parts.push({ x: x - DIRS[anim.dir][0] * cell * 0.3, y: y + cell * 0.1, vx: (Math.random() - 0.5) * 40, vy: -Math.random() * 30, t: 0, life: 0.35, c: '#ffffff' }); } if (anim.t >= anim.dur) finishSlide(); }
+    if (dive) dive = Math.min(1, dive + dt * 2);
+  }
+
+  // ——— Drawing ———
+  const sp = (x, y) => [bx + (x + 0.5) * cell, by + (y + 0.5) * cell];
+  function penguinAt() {
+    if (!anim) { let [x, y] = sp(pos.x, pos.y); if (bump) { const k = Math.sin(bump.t / 0.2 * Math.PI) * cell * 0.08; x += DIRS[bump.dir][0] * k; y += DIRS[bump.dir][1] * k; } return [x, y]; }
+    const e = Math.min(1, anim.t / anim.dur), s = 1 - Math.pow(1 - e, 1.6), steps = anim.path.length, f = s * steps, i = Math.floor(f), fr = f - i;
+    const a = i === 0 ? anim.from : anim.path[i - 1], b = anim.path[Math.min(steps - 1, i)];
+    const [ax, ay] = sp(a[0], a[1]), [bx2, by2] = sp(b[0], b[1]);
+    return i >= steps ? sp(...anim.path[steps - 1]) : [ax + (bx2 - ax) * fr, ay + (by2 - ay) * fr];
+  }
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function drawFish(x, y, s, got) {
+    if (got) return;
+    const bob = Math.sin(time * 3 + x) * s * 0.06;
+    g.save(); g.translate(x, y + bob); g.rotate(Math.sin(time * 2 + y) * 0.15);
+    g.fillStyle = '#00000022'; g.beginPath(); g.ellipse(0, s * 0.3 - bob, s * 0.28, s * 0.07, 0, 0, 7); g.fill();
+    g.fillStyle = '#ff9a3d'; g.beginPath(); g.ellipse(0, 0, s * 0.27, s * 0.15, 0, 0, 7); g.fill();
+    g.beginPath(); g.moveTo(s * 0.2, 0); g.lineTo(s * 0.38, -s * 0.14); g.lineTo(s * 0.38, s * 0.14); g.fill();
+    g.fillStyle = '#ffd23f'; g.beginPath(); g.ellipse(-s * 0.03, s * 0.03, s * 0.14, s * 0.06, 0, 0, 7); g.fill();
+    g.fillStyle = '#1c1a2b'; g.beginPath(); g.arc(-s * 0.15, -s * 0.03, s * 0.035, 0, 7); g.fill();
+    g.restore();
+  }
+  function drawPenguin(x, y, s) {
+    const sliding = !!anim, dir = anim ? anim.dir : pos.face, sink = dive ? dive : 0;
+    g.save(); g.translate(x, y + sink * s * 0.3);
+    if (sink) { g.beginPath(); g.rect(-s, -s * 1.5, s * 2, s * 1.5 + s * 0.05); g.clip(); g.translate(0, sink * s * 0.9); }
+    g.fillStyle = '#00000026'; g.beginPath(); g.ellipse(0, s * 0.32, s * 0.3, s * 0.09, 0, 0, 7); g.fill();
+    if (sliding) {
+      // on its belly, flippers back, nose first
+      const ang = { L: Math.PI, R: 0, U: -Math.PI / 2, D: Math.PI / 2 }[dir];
+      g.rotate(ang); const w = s * 0.42, h = s * 0.24;
+      g.fillStyle = '#23263b'; g.beginPath(); g.ellipse(0, 0, w, h, 0, 0, 7); g.fill();
+      g.fillStyle = '#23263b'; g.beginPath(); g.moveTo(-w * 0.1, -h); g.lineTo(-w * 0.9, -h * 1.3); g.lineTo(-w * 0.3, -h * 0.5); g.fill(); g.beginPath(); g.moveTo(-w * 0.1, h); g.lineTo(-w * 0.9, h * 1.3); g.lineTo(-w * 0.3, h * 0.5); g.fill();
+      g.fillStyle = '#ff9a3d'; g.beginPath(); g.moveTo(-w, -h * 0.25); g.lineTo(-w * 1.2, -h * 0.4); g.lineTo(-w * 1.15, 0); g.fill(); g.beginPath(); g.moveTo(-w, h * 0.25); g.lineTo(-w * 1.2, h * 0.4); g.lineTo(-w * 1.15, 0); g.fill();
+      g.fillStyle = '#ffffff'; g.beginPath(); g.arc(w * 0.62, -h * 0.35, h * 0.22, 0, 7); g.arc(w * 0.62, h * 0.35, h * 0.22, 0, 7); g.fill();
+      g.fillStyle = '#1c1a2b'; g.beginPath(); g.arc(w * 0.68, -h * 0.35, h * 0.11, 0, 7); g.arc(w * 0.68, h * 0.35, h * 0.11, 0, 7); g.fill();
+      g.fillStyle = '#ffb02e'; g.beginPath(); g.moveTo(w * 0.85, -h * 0.2); g.lineTo(w * 1.25, 0); g.lineTo(w * 0.85, h * 0.2); g.fill();
+    } else {
+      // standing: a round black body with a white belly, the beak turned the way it last went
+      const lx = { L: -1, R: 1, U: 0, D: 0 }[dir] * s * 0.08, up = dir === 'U', wob = Math.sin(time * 2.4) * 0.04;
+      g.rotate(wob);
+      g.fillStyle = '#ff9a3d'; g.beginPath(); g.ellipse(-s * 0.12, s * 0.3, s * 0.1, s * 0.05, 0, 0, 7); g.ellipse(s * 0.12, s * 0.3, s * 0.1, s * 0.05, 0, 0, 7); g.fill();
+      g.fillStyle = '#23263b'; g.beginPath(); g.ellipse(0, 0, s * 0.3, s * 0.36, 0, 0, 7); g.fill();
+      g.beginPath(); g.ellipse(-s * 0.29, s * 0.04, s * 0.07, s * 0.2, 0.35, 0, 7); g.ellipse(s * 0.29, s * 0.04, s * 0.07, s * 0.2, -0.35, 0, 7); g.fill();
+      if (!up) { g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(lx, s * 0.06, s * 0.2, s * 0.27, 0, 0, 7); g.fill(); }
+      g.fillStyle = '#23263b'; g.beginPath(); g.arc(0, -s * 0.26, s * 0.21, 0, 7); g.fill();
+      if (!up) {
+        g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(lx - s * 0.07, -s * 0.27, s * 0.07, s * 0.08, 0, 0, 7); g.ellipse(lx + s * 0.07, -s * 0.27, s * 0.07, s * 0.08, 0, 0, 7); g.fill();
+        const blink = time % 3.4 < 0.12; g.fillStyle = '#1c1a2b';
+        if (blink) { g.fillRect(lx - s * 0.11, -s * 0.27, s * 0.08, s * 0.015); g.fillRect(lx + s * 0.03, -s * 0.27, s * 0.08, s * 0.015); }
+        else { g.beginPath(); g.arc(lx - s * 0.06 + lx * 0.3, -s * 0.26, s * 0.035, 0, 7); g.arc(lx + s * 0.08 + lx * 0.3, -s * 0.26, s * 0.035, 0, 7); g.fill(); }
+        g.fillStyle = '#ffb02e'; g.beginPath(); g.moveTo(lx * 1.6 - s * 0.06, -s * 0.18); g.lineTo(lx * 1.6 + s * 0.06, -s * 0.18); g.lineTo(lx * 2.4, -s * 0.1); g.fill();
+        g.fillStyle = '#ff8a8a66'; g.beginPath(); g.arc(lx - s * 0.14, -s * 0.17, s * 0.04, 0, 7); g.arc(lx + s * 0.14, -s * 0.17, s * 0.04, 0, 7); g.fill();
+      }
+      // a red scarf
+      g.fillStyle = '#e0303f'; rr(-s * 0.2, -s * 0.1, s * 0.4, s * 0.07, s * 0.03); g.fill(); g.fillRect(s * 0.08, -s * 0.06, s * 0.07, s * 0.15);
+    }
+    g.restore();
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // dark polar sea with an aurora
+    const sea = g.createLinearGradient(0, 0, 0, H); sea.addColorStop(0, '#0d1838'); sea.addColorStop(1, '#0b3550'); g.fillStyle = sea; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 3; i++) { g.strokeStyle = `hsla(${150 + i * 30}, 90%, 65%, 0.1)`; g.lineWidth = 40 - i * 8; g.beginPath(); for (let x = 0; x <= W; x += 20) { const y = H * 0.12 + i * 22 + Math.sin(x / 140 + time * 0.4 + i) * 26; x ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }
+    g.strokeStyle = '#ffffff10'; g.lineWidth = 2; for (let i = 0; i < 18; i++) { const y = (i * 61 + time * 8) % H, x = (i * 137) % W; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 20, y - 4, x + 40, y); g.stroke(); }
+    if (!lvl) return;
+    const n = lvl.n, size = n * cell;
+    // the ice floe
+    g.fillStyle = '#0a2236aa'; rr(bx - 10, by - 2, size + 20, size + 24, 26); g.fill();
+    const ice = g.createLinearGradient(bx, by, bx + size, by + size); ice.addColorStop(0, '#e7f7ff'); ice.addColorStop(1, '#b4e0f7'); g.fillStyle = ice; rr(bx - 8, by - 8, size + 16, size + 16, 22); g.fill();
+    g.strokeStyle = '#ffffff'; g.lineWidth = 3; rr(bx - 8, by - 8, size + 16, size + 16, 22); g.stroke();
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const px = bx + x * cell, py = by + y * cell, t = lvl.grid[y][x];
+      g.fillStyle = (x + y) % 2 ? '#d6effc' : '#ccebfb'; g.fillRect(px + 1, py + 1, cell - 2, cell - 2);
+      g.strokeStyle = '#ffffff99'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(px + cell * 0.2, py + cell * 0.25); g.lineTo(px + cell * 0.45, py + cell * 0.15); g.stroke();
+      if (t === SNOW) { g.fillStyle = '#ffffff'; for (const [ox, oy, r] of [[0.32, 0.6, 0.22], [0.6, 0.55, 0.26], [0.47, 0.38, 0.22]]) { g.beginPath(); g.arc(px + ox * cell, py + oy * cell, r * cell, 0, 7); g.fill(); } g.fillStyle = '#d5e6f5'; g.beginPath(); g.ellipse(px + cell * 0.5, py + cell * 0.76, cell * 0.36, cell * 0.08, 0, 0, 7); g.fill(); }
+      if (t === HOLE) {
+        const open = allFish(), cx = px + cell / 2, cy = py + cell / 2;
+        g.fillStyle = open ? '#0b5d8a' : '#7d9fb8'; g.beginPath(); g.ellipse(cx, cy, cell * 0.38, cell * 0.3, 0, 0, 7); g.fill();
+        g.strokeStyle = '#ffffff'; g.lineWidth = 3; g.stroke();
+        if (open) { g.strokeStyle = '#6fe3ff'; g.lineWidth = 2; const k = (time * 0.8) % 1; g.globalAlpha = 1 - k; g.beginPath(); g.ellipse(cx, cy, cell * 0.12 + k * cell * 0.22, cell * 0.08 + k * cell * 0.18, 0, 0, 7); g.stroke(); g.globalAlpha = 1;
+          if (ripple) { g.globalAlpha = ripple; g.strokeStyle = '#ffffff'; g.lineWidth = 4; g.beginPath(); g.arc(cx, cy, cell * (0.4 + (1 - ripple) * 1.2), 0, 7); g.stroke(); g.globalAlpha = 1; } }
+        else { const left = lvl.fish.filter((_, j) => !(got & (1 << j))).length; g.fillStyle = '#ffffff'; g.font = `800 ${Math.round(cell * 0.24)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(`🐟${left}`, cx, cy + 1); }
+      }
+    }
+    lvl.fish.forEach(([x, y], j) => { const [px, py] = sp(x, y); drawFish(px, py, cell, got & (1 << j)); });
+    // rocks after the floor so their tops overlap the row above a little
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (lvl.grid[y][x] === ROCK) {
+      const px = bx + x * cell, py = by + y * cell, s = cell;
+      g.fillStyle = '#00000022'; g.beginPath(); g.ellipse(px + s * 0.55, py + s * 0.82, s * 0.4, s * 0.1, 0, 0, 7); g.fill();
+      g.fillStyle = '#6d7891'; g.beginPath(); g.moveTo(px + s * 0.1, py + s * 0.8); g.lineTo(px + s * 0.18, py + s * 0.3); g.lineTo(px + s * 0.5, py + s * 0.08); g.lineTo(px + s * 0.85, py + s * 0.32); g.lineTo(px + s * 0.92, py + s * 0.8); g.fill();
+      g.fillStyle = '#4f5870'; g.beginPath(); g.moveTo(px + s * 0.5, py + s * 0.08); g.lineTo(px + s * 0.85, py + s * 0.32); g.lineTo(px + s * 0.92, py + s * 0.8); g.lineTo(px + s * 0.55, py + s * 0.8); g.fill();
+      g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(px + s * 0.2, py + s * 0.32); g.lineTo(px + s * 0.5, py + s * 0.1); g.lineTo(px + s * 0.82, py + s * 0.32); g.quadraticCurveTo(px + s * 0.5, py + s * 0.42, px + s * 0.2, py + s * 0.32); g.fill();
+    }
+    const [x, y] = penguinAt(); drawPenguin(x, y, cell);
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, 3, 0, 7); g.fill(); }
+    g.globalAlpha = 1;
+    // the counters above the floe
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    g.fillStyle = '#fff'; g.font = '800 30px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, Math.max(92, by - 44));
+    g.font = '800 14px Manrope, system-ui'; g.fillStyle = '#bfe9ff';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '';
+    g.fillText(`ходов: ${moves} · лучшее решение: ${lvl.opt}${st}`, W / 2, Math.max(114, by - 22));
+    g.shadowBlur = 0;
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
+    const n = lvl ? lvl.n : 7, top = 130, bottom = 80;
+    cell = Math.floor(Math.max(24, Math.min((W - 32) / n, (H - top - bottom) / n, 84)));
+    bx = Math.round((W - n * cell) / 2); by = Math.round(top + Math.max(0, (H - top - bottom - n * cell) / 2));
+  }
+  function updateBar() {
+    $('bar').hidden = state === 'start';
+    $('undo').disabled = !hist.length || state !== 'play';
+    $('prev').disabled = cur <= 1; $('next').disabled = cur > passed();
+  }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'pingvin',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🐧 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  let sw = null;
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; sw = { x: e.clientX, y: e.clientY, done: false }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', (e) => {
+    if (!sw || sw.done) return;
+    const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+    if (Math.hypot(dx, dy) > 24) { sw.done = true; move(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'R' : 'L') : (dy > 0 ? 'D' : 'U')); }
+  });
+  cv.addEventListener('pointerup', (e) => {
+    // a tap next to the penguin in a straight line also works
+    if (sw && !sw.done && !anim) {
+      const [px, py] = sp(pos.x, pos.y), dx = e.clientX - px, dy = e.clientY - py;
+      if (Math.hypot(dx, dy) > cell * 0.6 && Math.min(Math.abs(dx), Math.abs(dy)) < cell * 0.5) move(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'R' : 'L') : (dy > 0 ? 'D' : 'U'));
+    }
+    sw = null;
+  });
+  cv.addEventListener('pointercancel', () => { sw = null; });
+  const KEYS = { ArrowLeft: 'L', KeyA: 'L', ArrowRight: 'R', KeyD: 'R', ArrowUp: 'U', KeyW: 'U', ArrowDown: 'D', KeyS: 'D' };
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play') {
+      if (KEYS[e.code]) { e.preventDefault(); move(KEYS[e.code]); return; }
+      if (e.code === 'KeyZ' || e.code === 'Backspace') { e.preventDefault(); undo(); return; }
+      if (e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('undo').addEventListener('click', (e) => { undo(); e.currentTarget.blur(); });
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('pingvin-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); lvl = build(Math.min(cur, passed() + 1)); pos = { x: lvl.start[0], y: lvl.start[1], face: 'D' }; got = 0; resize();
+  // #preview: the penguin sliding to a fish on level 9, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(9); got = 1; moves = 3;
+    let shown = null; for (const d of 'LRUD') { const r = slide(lvl, pos.x, pos.y, got, DIRS[d]); if (r.path.length >= 3) { shown = { d, r }; break; } }
+    if (shown) anim = { from: [pos.x, pos.y], path: shown.r.path, t: 0.45 * Math.max(0.12, shown.r.path.length / 13), dur: Math.max(0.12, shown.r.path.length / 13), dir: shown.d, mask: got, picked: 0 };
+    $('bar').hidden = false;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__pingvin = { get lvl() { return lvl; }, get pos() { return pos; }, get state() { return state; }, get moves() { return moves; }, get got() { return got; }, build, solve, slide, move, load, DIRS, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

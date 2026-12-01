@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=2"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-slalom"></script>
+<script src="../../shared/fx.js" data-mute="slalom-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Слалом 3D — FreasyGames 3D</title>
+<meta name="description" content="Слалом 3D на FreasyGames: несёшься с горы между флажками ворот, мимо объёмных ёлок и камней, по лесу и с трамплинов. Те же правила и общие рекорды с обычным Слаломом.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>#c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Слалом <span>3D</span></h1>
+    <p>Лыжник мчится с горы. Проводи его между двумя флажками каждых ворот — за серию ворот без промаха очки растут. Чем прямее вниз, тем быстрее, а поворот — тормозит.</p>
+    <p>Ёлки и камни сбивают с ног, пропущенные ворота тоже стоят жизни. С трамплина можно перелететь через всё. Собирай снежинки. Три жизни — и спуск окончен.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · ворот за спуск: <b id="gatesStart">0</b></p>
+    <button class="play" id="go" type="button">Со старта ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Держи палец или мышь слева или справа от лыжника — он повернёт туда · или стрелки ← → · рекорды общие с обычным Слаломом</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Спуск окончен</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Ворот: <b id="gatesOver">0</b> · пролетел: <b id="distOver">0</b> м</p>
+    <p>Рекорд: <b id="bestOver">0</b> · ворот за спуск: <b id="bestGatesOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё спуск ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script src="../../shared/rewards.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // The slope is FW units wide; y grows downhill. 10 units = 1 metre.
+  const FW = 600, LIVES = 3;
+
+  let best = +store.get('slalom-best', 0) || 0, bestGates = +store.get('slalom-best-gates', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('slalom-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('slalom-muted', '0') === '1';
+  FX.muted = () => muted || state !== 'play';
+  let W = 0, H = 0, dpr = 1;
+  // skier: {x, y, a (0 = straight down), v, air, fall, inv}; things: trees, rocks, ramps, flakes; gates: {x, y, w, side, done}
+  let state = 'start', sk, gates = [], things = [], trail = [], snow = [], parts = [], score = 0, passed = 0, combo = 0, lives = LIVES, flakes = 0, time = 0, nextGateY = 0, genY = 0, msg = null, shake = 0;
+  const keys = new Set(); let pointer = null;
+
+  // ——— Sound ———
+  let ac = null, windNode = null, windGain = null, windF = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, slide = 1, delay = 0) {
+    if (muted || state !== 'play' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f * slide, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  // the hiss of the skis grows with speed and in turns
+  function hiss(level, carve) {
+    if (!ac) return;
+    if (!windNode && level > 0 && !muted) {
+      const b = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), a = b.getChannelData(0); for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1;
+      windNode = ac.createBufferSource(); windNode.buffer = b; windNode.loop = true; windF = ac.createBiquadFilter(); windF.type = 'bandpass'; windF.Q.value = 0.8;
+      windGain = ac.createGain(); windGain.gain.value = 0; windNode.connect(windF).connect(windGain).connect(ac.destination); windNode.start();
+    }
+    if (!windGain) return;
+    windGain.gain.setTargetAtTime(muted || state !== 'play' ? 0 : Math.min(0.12, level * 0.08 + carve * 0.1), ac.currentTime, 0.08);
+    windF.frequency.setTargetAtTime(900 + carve * 2500 + level * 600, ac.currentTime, 0.08);
+  }
+  const sfx = {
+    gate: (n) => tone(523 * Math.pow(2, Math.min(n, 12) / 12), 0.12, 'triangle', 0.06),
+    miss: () => tone(200, 0.25, 'sawtooth', 0.05, 0.6),
+    crash: () => { tone(90, 0.4, 'sawtooth', 0.1, 0.4); tone(300, 0.15, 'square', 0.04, 0.5); },
+    flake: () => tone(1400 + Math.random() * 300, 0.08, 'sine', 0.04, 1.3),
+    jump: () => tone(300, 0.35, 'sine', 0.06, 2.2),
+    land: () => tone(120, 0.12, 'sine', 0.12, 0.6),
+  };
+
+  // ——— Course ———
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+  // pieces of the slope are laid out ahead of the skier: gates on a winding line, trees and rocks off it, now and then a ramp
+  function addGate() {
+    const y = nextGateY, lvl = Math.min(1, y / 40000), prev = gates.length ? gates[gates.length - 1] : { x: FW / 2, y: 0, side: 1 };
+    const w = Math.max(84, 150 - lvl * 66), shift = rnd(90, 150 + lvl * 80) * (prev.side > 0 ? 1 : -1) * (Math.random() < 0.85 ? 1 : -1);
+    const x = Math.max(70 + w / 2, Math.min(FW - 70 - w / 2, prev.x + shift)), side = x > prev.x ? -1 : 1;
+    gates.push({ x, y, w, side, done: 0, color: gates.length % 2 ? '#3a6bff' : '#e0303f' });
+    // a line of snowflakes leads into some gates
+    if (Math.random() < 0.45 && prev.y) for (let i = 1; i <= 4; i++) { const f = 0.4 + i * 0.12; things.push({ kind: 'flake', x: prev.x + (x - prev.x) * f, y: prev.y + (y - prev.y) * f, r: 12 }); }
+    if (Math.random() < 0.12 + lvl * 0.08) things.push({ kind: 'ramp', x: x + rnd(-20, 20), y: y + 110, r: 34 });
+    nextGateY = y + rnd(300, 360) - lvl * 50;
+  }
+  // where the racing line between the gates crosses height y
+  function lineX(y) {
+    for (let i = 1; i < gates.length; i++) { const a = gates[i - 1], b = gates[i]; if (y >= a.y && y <= b.y) return a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y); }
+    return null;
+  }
+  function generate(toY) {
+    while (nextGateY < toY + 500) addGate();
+    while (genY < toY) {
+      const y = genY, lvl = Math.min(1, y / 40000), n = Math.random() < 0.5 + lvl * 0.35 ? 2 : 1;
+      for (let i = 0; i < n; i++) {
+        const tx = rnd(10, FW - 10), ty = y + rnd(0, 100), lx = lineX(ty);
+        // trees and rocks stay off the racing line and away from the poles
+        if (lx !== null && Math.abs(tx - lx) < 60 + (1 - lvl) * 50) continue;
+        if (gates.some((gt) => Math.abs(ty - gt.y) < 60 && Math.abs(tx - gt.x) < gt.w / 2 + 40)) continue;
+        if (things.some((o) => o.kind === 'ramp' && Math.abs(o.x - tx) < 60 && ty - o.y > -40 && ty - o.y < 140)) continue;
+        things.push(Math.random() < 0.75 ? { kind: 'tree', x: tx, y: ty, r: 15, s: rnd(0.8, 1.3) } : { kind: 'rock', x: tx, y: ty, r: 13, s: rnd(0.7, 1.2) });
+      }
+      genY += 100;
+    }
+  }
+  function reset() {
+    sk = { x: FW / 2, y: 0, a: 0, v: 120, air: 0, airMax: 0, fall: 0, inv: 0 };
+    gates = []; things = []; trail = []; parts = []; score = 0; passed = 0; combo = 0; lives = LIVES; flakes = 0; msg = null; nextGateY = 500; genY = 250; shake = 0;
+    generate(2500);
+  }
+  function say(text, color) { msg = { text, color, t: 0 }; }
+  function lose(why) {
+    lives--; combo = 0; shake = 0.4; FX.shake(8, 300);
+    if (lives <= 0) { state = 'dying'; hiss(0, 0); setTimeout(over, 1200); }
+  }
+  function crash(o) {
+    if (sk.inv > 0 || sk.fall > 0 || sk.air > 0) return;
+    sk.fall = 1.1; sk.v = 20; sfx.crash(); say('Упал!', '#ff9a9a');
+    for (let i = 0; i < 24; i++) parts.push({ x: sk.x, y: sk.y, vx: rnd(-120, 120), vy: rnd(-80, 60), t: 0, life: rnd(0.4, 0.9), c: '#ffffff' });
+    const [px, py] = scr(sk.x, sk.y); FX.on('hit', 0, px, py);
+    if (o && o.kind === 'tree') o.shake = 1;
+    lose();
+  }
+  function update(dt) {
+    time += dt; shake = Math.max(0, shake - dt); if (msg) msg.t += dt;
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.94; p.vy *= 0.94; } parts = parts.filter((p) => p.t < p.life);
+    for (const s of snow) { s.y += s.v * dt; s.x += Math.sin(time + s.p) * 10 * dt; if (s.y > H) { s.y = -5; s.x = Math.random() * W; } }
+    if (state !== 'play' && state !== 'dying') return;
+    const dist = sk.y / 10, lvl = Math.min(1, sk.y / 40000);
+    if (sk.fall > 0) {
+      sk.fall -= dt; sk.y += sk.v * dt; sk.v *= Math.pow(0.1, dt);
+      if (sk.fall <= 0 && state === 'play') { sk.inv = 1.6; sk.a = 0; sk.v = 80; }
+    } else if (state === 'play') {
+      // steering: hold left or right of the skier, or the arrow keys
+      let want = null;
+      if (pointer) { const [fx] = toField(pointer.x); want = Math.max(-1.25, Math.min(1.25, Math.atan2(fx - sk.x, 120))); }
+      if (keys.has('L') !== keys.has('R')) want = keys.has('L') ? -1.25 : 1.25;
+      if (want === null && !pointer && !keys.size) want = sk.a * 0.98;
+      if (want !== null && sk.air <= 0) { const d = want - sk.a; sk.a += Math.sign(d) * Math.min(Math.abs(d), 3.6 * dt); }
+      // straight down is fastest; carving across the hill brakes
+      const top = 300 + lvl * 260, target = top * Math.pow(Math.cos(sk.a), 2) + 40;
+      sk.v += (target - sk.v) * (target > sk.v ? 0.55 : 1.4) * dt;
+      sk.inv = Math.max(0, sk.inv - dt);
+      if (sk.air > 0) { sk.air -= dt; if (sk.air <= 0) { sfx.land(); for (let i = 0; i < 12; i++) parts.push({ x: sk.x, y: sk.y, vx: rnd(-90, 90), vy: rnd(-30, 50), t: 0, life: 0.5, c: '#eaf4ff' }); } }
+      sk.x += Math.sin(sk.a) * sk.v * dt; sk.y += Math.cos(sk.a) * sk.v * dt;
+      // spray from the edges in hard turns
+      const carve = Math.abs(sk.a) * Math.min(1, sk.v / 300);
+      if (sk.air <= 0 && carve > 0.5 && Math.random() < carve) parts.push({ x: sk.x - Math.sin(sk.a) * 8, y: sk.y, vx: -Math.sign(sk.a) * rnd(40, 120), vy: rnd(-40, 20), t: 0, life: 0.45, c: '#ffffff' });
+      hiss(Math.min(1, sk.v / 500), carve);
+      if (sk.x < 8 || sk.x > FW - 8) { sk.x = Math.max(8, Math.min(FW - 8, sk.x)); crash(null); sk.a = 0; }
+    }
+    // gates: pass between the flags; a gate left behind is a miss
+    for (const gt of gates) {
+      if (gt.done || sk.y < gt.y) continue;
+      const off = Math.abs(sk.x - gt.x);
+      if (off < gt.w / 2 && (sk.fall <= 0 || sk.inv > 0)) {
+        gt.done = 1; passed++; combo++; const pts = 10 + Math.min(combo - 1, 20) * 2; score += pts; sfx.gate(combo);
+        const [px, py] = scr(gt.x, gt.y); FX.on(combo % 10 === 0 ? 'big' : 'coin', 1, px, py); FX.text(px, py - 24, `+${pts}`, combo >= 5 ? '#ff9a3d' : '#3a6bff');
+        if (combo % 10 === 0) say(`Серия ${combo}!`, '#ffd23f');
+      } else {
+        gt.done = -1; if (sk.fall > 0) continue;
+        sfx.miss(); say('Ворота пропущены', '#ff9a9a'); lose();
+      }
+    }
+    if (sk.fall <= 0 && state === 'play') for (const o of things) {
+      if (o.gone) continue;
+      const dx = o.x - sk.x, dy = o.y - sk.y, d = Math.hypot(dx, dy * 1.4);
+      if (o.kind === 'flake' && d < o.r + 14) { o.gone = true; flakes++; score += 5; sfx.flake(); const [px, py] = scr(o.x, o.y); FX.on('coin', 1, px, py); }
+      else if (o.kind === 'ramp' && Math.abs(dx) < o.r && Math.abs(dy) < 12 && sk.air <= 0) { sk.air = sk.airMax = 0.55 + sk.v / 700; score += 15; sfx.jump(); say('Прыжок! +15', '#6fe3ff'); }
+      else if ((o.kind === 'tree' || o.kind === 'rock') && d < o.r * (o.s || 1) + 6) crash(o);
+    }
+    for (const o of things) if (o.shake) o.shake = Math.max(0, o.shake - dt * 2);
+    // ski tracks behind the skier
+    if (sk.air <= 0 && sk.fall <= 0) trail.push({ x: sk.x, y: sk.y, a: sk.a }); if (trail.length > 160) trail.shift();
+    score = Math.max(score, 0);
+    // forget what is far behind, lay out what is ahead
+    gates = gates.filter((gt) => gt.y > sk.y - 600); things = things.filter((o) => o.y > sk.y - 600);
+    generate(sk.y + 2400);
+    distNow = Math.floor(dist);
+  }
+  let distNow = 0;
+  const total = () => score + Math.floor(sk.y / 100);
+  function over() {
+    if (state === 'over') return;
+    state = 'over'; hiss(0, 0);
+    const final = total(), run = { new_score: final, new_gates: passed }, record = final > best;
+    if (record) { best = final; store.set('slalom-best', best); runs.score = run; if (final) setTimeout(() => FX.record(), 400); }
+    if (passed > bestGates) { bestGates = passed; store.set('slalom-best-gates', bestGates); runs.gates = run; }
+    store.set('slalom-runs', JSON.stringify(runs));
+    if (final) lb.submit(run);
+    FX.over();
+    $('final').textContent = final;
+    $('overText').innerHTML = (record && final ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(final);
+    $('gatesOver').textContent = passed; $('distOver').textContent = Math.floor(sk.y / 10);
+    showBests(); $('over').hidden = false;
+    if (!chanceUsed && passed >= 10) chance.show();
+  }
+  let chanceUsed = false;
+  const chance = FreasyRewards.offer({ host: '#over .box', name: 'slalom-continue', label: '🎬 Ещё жизнь за рекламу', onReward: () => {
+    chanceUsed = true; lives = 1; state = 'play'; $('over').hidden = true;
+    Object.assign(sk, { fall: 0, inv: 2.5, a: 0, v: 80 });
+    // clear the slope just ahead so the skier can get going again
+    things = things.filter((o) => o.kind === 'flake' || o.y < sk.y || o.y > sk.y + 300);
+    for (const gt of gates) if (!gt.done && gt.y < sk.y + 400) gt.done = 2;
+  } });
+  function start() { unlockAudio(); reset(); state = 'play'; chanceUsed = false; chance.hide(); $('start').hidden = true; $('over').hidden = true; }
+
+  // ——— 3D ———
+  // A slope point (x, y) is the world point (X, Y, Z): 10 units are a metre, the hill drops as y grows.
+  const DROP = 0.28, X3 = (x) => (x - FW / 2) / 10, Z3 = (y) => -y / 10, Y3 = (y) => -y / 10 * DROP;
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Сыграй в обычный Слалом.</p><a class="play" style="text-decoration:none;display:block" href="../../slalom/">Обычный Слалом ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const SKY = new THREE.Color('#bcd4f5');
+  const scene = new THREE.Scene(); scene.background = SKY; scene.fog = new THREE.Fog(SKY, 30, 95);
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 300);
+  scene.add(new THREE.HemisphereLight('#f4f8ff', '#7f9cc9', 0.6));
+  const sun = new THREE.DirectionalLight('#fff3e0', 0.65); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 30, bottom: -30, near: 1, far: 80 }); scene.add(sun, sun.target);
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 8; return t; };
+  const slopeA = Math.atan(DROP);
+  // the snow: one long sheet that travels with the skier, its texture slides so the snow seems to stand still
+  const snowTex = canvasTex(256, 256, (c, w, h) => {
+    c.fillStyle = '#f3f8ff'; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 60; i++) { c.fillStyle = `rgba(150,180,225,${0.05 + Math.random() * 0.07})`; c.beginPath(); c.ellipse(Math.random() * w, Math.random() * h, 20 + Math.random() * 40, 6 + Math.random() * 10, 0.2, 0, 7); c.fill(); }
+    for (let i = 0; i < 900; i++) { c.fillStyle = Math.random() < 0.5 ? '#ffffff' : '#dfe9f8'; c.fillRect(Math.random() * w, Math.random() * h, 1.5, 1.5); }
+  });
+  snowTex.wrapS = snowTex.wrapT = THREE.RepeatWrapping;
+  const SLOPE_W = 160, SLOPE_L = 260; snowTex.repeat.set(SLOPE_W / 12, SLOPE_L / 12);
+  const slopeMesh = new THREE.Mesh(new THREE.PlaneGeometry(SLOPE_W, SLOPE_L), new THREE.MeshLambertMaterial({ map: snowTex, color: '#e9f0fb' })); slopeMesh.receiveShadow = true;
+  const slopeG = new THREE.Group(); slopeG.add(slopeMesh); slopeMesh.rotation.x = -Math.PI / 2; slopeG.rotation.x = -slopeA; scene.add(slopeG);
+  // the course edges: orange net posts on both sides
+  const postGeo = new THREE.CylinderGeometry(0.06, 0.06, 1.2, 6), postM = new THREE.MeshLambertMaterial({ color: '#ff9a3d' });
+  const POSTS = 2 * 40, posts = new THREE.InstancedMesh(postGeo, postM, POSTS); scene.add(posts);
+  const netGeo = new THREE.BoxGeometry(0.04, 0.5, 3.2), nets = new THREE.InstancedMesh(netGeo, new THREE.MeshLambertMaterial({ color: '#ff9a3d', transparent: true, opacity: 0.55 }), POSTS); scene.add(nets);
+  // the forest beyond the edges, and mountains far away
+  const fTreeGeo = new THREE.ConeGeometry(1.4, 4.2, 7), FOREST = 220, forest = new THREE.InstancedMesh(fTreeGeo, new THREE.MeshLambertMaterial({ color: '#2b6a52' }), FOREST); scene.add(forest);
+  const forestData = []; for (let i = 0; i < FOREST; i++) { const side = i % 2 ? 1 : -1; forestData.push({ x: FW / 2 + side * (FW / 2 + 15 + Math.random() * 300), dy: Math.random() * 1400, s: 0.7 + Math.random() * 0.8 }); }
+  const mountM = new THREE.MeshLambertMaterial({ color: '#e9f1ff' }), mountains = new THREE.Group(); scene.add(mountains);
+  for (let i = 0; i < 9; i++) { const m = new THREE.Mesh(new THREE.ConeGeometry(18 + Math.random() * 14, 26 + Math.random() * 20, 6), mountM); m.position.set((i - 4) * 26 + Math.random() * 10, 0, -80 - Math.random() * 30); mountains.add(m); }
+  mountains.children.forEach((m) => { m.position.y = m.geometry.parameters.height / 2 - 30; });
+
+  // pieces of the course, each made the first time it comes into view
+  const treeGeos = [[new THREE.ConeGeometry(1.3, 1.6, 8), 1.4, '#1f6b45'], [new THREE.ConeGeometry(1.0, 1.4, 8), 2.3, '#26804f'], [new THREE.ConeGeometry(0.65, 1.1, 8), 3.0, '#2f9a5c']];
+  const capGeo = new THREE.ConeGeometry(0.42, 0.55, 8), trunkGeo = new THREE.CylinderGeometry(0.16, 0.2, 0.9, 6), whiteM = new THREE.MeshLambertMaterial({ color: '#ffffff' }), trunkM = new THREE.MeshLambertMaterial({ color: '#6b4226' });
+  const treeMs = treeGeos.map(([, , c]) => new THREE.MeshLambertMaterial({ color: c }));
+  const rockGeo = new THREE.DodecahedronGeometry(0.85, 0), rockM = new THREE.MeshLambertMaterial({ color: '#7d8296', flatShading: true }), rockCap = new THREE.SphereGeometry(0.62, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2.4);
+  const flakeM = new THREE.MeshLambertMaterial({ color: '#3aa8ff', emissive: '#1a5aa8' }), flakeBar = new THREE.BoxGeometry(0.9, 0.12, 0.12);
+  const poleGeo = new THREE.CylinderGeometry(0.05, 0.05, 2.0, 8), poleM = new THREE.MeshLambertMaterial({ color: '#2b2d3d' });
+  const flagShape = new THREE.Shape(); flagShape.moveTo(0, 0); flagShape.lineTo(1.1, -0.35); flagShape.lineTo(0, -0.75); flagShape.lineTo(0, 0);
+  const flagGeo = new THREE.ShapeGeometry(flagShape), grayM = new THREE.MeshLambertMaterial({ color: '#9aa0b5', side: THREE.DoubleSide });
+  const gateMs = { '#e0303f': new THREE.MeshLambertMaterial({ color: '#e0303f', side: THREE.DoubleSide }), '#3a6bff': new THREE.MeshLambertMaterial({ color: '#3a6bff', side: THREE.DoubleSide }) };
+  const okM = new THREE.MeshBasicMaterial({ color: '#5df2a5' }), okGeo = new THREE.SphereGeometry(0.12, 8, 6);
+  const rampM = new THREE.MeshLambertMaterial({ color: '#bfe6ff' }), lipM = new THREE.MeshLambertMaterial({ color: '#ff9a3d' });
+  function makeMesh(o) {
+    const grp = new THREE.Group();
+    if (o.w) {
+      // a gate: two poles with pennants and a dashed line on the snow between them
+      grp.userData.flags = [];
+      for (const s of [-1, 1]) {
+        const pole = new THREE.Mesh(poleGeo, poleM); pole.position.set(s * o.w / 20, 1.0, 0); pole.castShadow = true; grp.add(pole);
+        const f = new THREE.Mesh(flagGeo, gateMs[o.color]); f.position.set(s * o.w / 20, 2.0, 0); f.scale.x = -s; grp.add(f); grp.userData.flags.push(f);
+        const ok = new THREE.Mesh(okGeo, okM); ok.position.set(s * o.w / 20, 2.15, 0); ok.visible = false; grp.add(ok); (grp.userData.oks = grp.userData.oks || []).push(ok);
+      }
+      for (let i = 0; i < 6; i++) { const d = new THREE.Mesh(new THREE.PlaneGeometry(o.w / 20 / 7, 0.12), new THREE.MeshBasicMaterial({ color: o.color, transparent: true, opacity: 0.45 })); d.rotation.x = -Math.PI / 2; d.position.set(-o.w / 20 + (i * 2 + 1) * o.w / 10 / 12, 0.02, 0); grp.add(d); }
+    } else if (o.kind === 'tree') {
+      const tr = new THREE.Mesh(trunkGeo, trunkM); tr.position.y = 0.45; grp.add(tr);
+      treeGeos.forEach(([geo, y], i) => { const c = new THREE.Mesh(geo, treeMs[i]); c.position.y = y; c.castShadow = true; grp.add(c); });
+      const cap = new THREE.Mesh(capGeo, whiteM); cap.position.y = 3.35; grp.add(cap);
+      grp.scale.setScalar((o.s || 1) * 1.05);
+    } else if (o.kind === 'rock') {
+      const r = new THREE.Mesh(rockGeo, rockM); r.scale.set(1, 0.65, 0.9); r.position.y = 0.3; r.rotation.y = Math.random() * 6; r.castShadow = true; grp.add(r);
+      const c = new THREE.Mesh(rockCap, whiteM); c.position.y = 0.52; c.scale.set(1, 0.5, 0.9); grp.add(c);
+      grp.scale.setScalar(o.s || 1);
+    } else if (o.kind === 'ramp') {
+      // a wedge of packed snow with an orange lip
+      const w = o.r / 10 * 2, geo = new THREE.BoxGeometry(w, 0.7, 2.4); const p = geo.attributes.position;
+      for (let i = 0; i < p.count; i++) if (p.getZ(i) > 0 && p.getY(i) > 0) p.setY(i, -0.33); else if (p.getY(i) > 0) p.setY(i, 0.55);
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, rampM); m.position.set(0, 0.3, 1.2); m.castShadow = true; m.receiveShadow = true; grp.add(m);
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.12), lipM); lip.position.set(0, 0.86, 0); grp.add(lip); grp.rotation.x = -slopeA;
+    } else {
+      // a snowflake that spins
+      for (let i = 0; i < 3; i++) { const b = new THREE.Mesh(flakeBar, flakeM); b.rotation.z = i * Math.PI / 3; grp.add(b); }
+      grp.userData.spin = true;
+    }
+    scene.add(grp); return grp;
+  }
+  const meshes = new Map();
+  // the skier: yellow skis, poles, dark trousers, red jacket, blue hat with a white bobble
+  const skier = new THREE.Group(), body = new THREE.Group(); skier.add(body); scene.add(skier);
+  const skM = (c) => new THREE.MeshLambertMaterial({ color: c });
+  const add = (geo, m, x, y, z, parent = body) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; parent.add(o); return o; };
+  for (const s of [-1, 1]) {
+    add(new THREE.BoxGeometry(0.12, 0.04, 1.9), skM('#ffd23f'), s * 0.17, 0.03, -0.1);
+    add(new THREE.BoxGeometry(0.16, 0.6, 0.18), skM('#2b3a6b'), s * 0.15, 0.4, 0.05);
+    const pole = add(new THREE.CylinderGeometry(0.02, 0.02, 1.25, 5), skM('#3b3d4f'), s * 0.42, 0.62, 0.15); pole.rotation.x = 0.35;
+  }
+  add(new THREE.BoxGeometry(0.52, 0.55, 0.32), skM('#e0303f'), 0, 0.95, 0.05);
+  add(new THREE.BoxGeometry(0.53, 0.08, 0.33), skM('#ffffff'), 0, 1.03, 0.05);
+  add(new THREE.SphereGeometry(0.17, 14, 10), skM('#e8b48a'), 0, 1.38, 0.02);
+  add(new THREE.SphereGeometry(0.18, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), skM('#3a6bff'), 0, 1.42, 0.03);
+  add(new THREE.SphereGeometry(0.07, 8, 6), skM('#ffffff'), 0, 1.62, 0.03);
+  add(new THREE.BoxGeometry(0.3, 0.09, 0.06), skM('#ff9a3d'), 0, 1.4, -0.17);
+  for (const s of [-1, 1]) { const arm = add(new THREE.BoxGeometry(0.12, 0.45, 0.12), skM('#e0303f'), s * 0.33, 0.88, 0.15); arm.rotation.x = 0.5; }
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.6, 20), new THREE.MeshBasicMaterial({ color: '#5b7bb0', transparent: true, opacity: 0.3 })); scene.add(shadow);
+  // ski tracks: two lines along the last points of the trail
+  const TRAIL = 160, trackGeo = [0, 1].map(() => { const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRAIL * 3), 3)); return geo; });
+  const tracks = trackGeo.map((geo) => { const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: '#9fb7da' })); scene.add(l); return l; });
+
+  const v3 = new THREE.Vector3();
+  const toScreen = (x, y, z) => { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; };
+  // a slope point on the screen, for effects and the score pop-ups
+  const scr = (x, y) => toScreen(X3(x), Y3(y) + 1, Z3(y));
+  // where on the slope, across, a finger on the screen points, at the skier's depth
+  const toField = (px) => { const [a] = toScreen(X3(sk.x), Y3(sk.y), Z3(sk.y)), [b] = toScreen(X3(sk.x + 100), Y3(sk.y), Z3(sk.y)); return [sk.x + (px - a) / Math.max(1, b - a) * 100, sk.y]; };
+  const camPos = new THREE.Vector3(0, 8, 10), dummy = new THREE.Object3D();
+  function place(snap) {
+    const y = sk ? sk.y : 0, x = sk ? sk.x : FW / 2, portrait = W / H < 0.9;
+    const want = new THREE.Vector3(X3(x) * 0.7, Y3(y) + (portrait ? 7.5 : 6), Z3(y) + (portrait ? 11 : 9.5));
+    if (snap || camPos.distanceTo(want) > 25) camPos.copy(want); else camPos.lerp(want, 0.12);
+    camera.position.copy(camPos); camera.lookAt(X3(x) * 0.85, Y3(y + 140), Z3(y + 140));
+    camera.fov = portrait ? 66 : 52; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+    sun.position.set(X3(x) - 10, Y3(y) + 22, Z3(y) + 6); sun.target.position.set(X3(x), Y3(y), Z3(y) - 8); sun.target.updateMatrixWorld();
+  }
+  function draw() {
+    place(false);
+    const y0 = sk ? sk.y : 0;
+    // the snow sheet and the scenery move along with the skier
+    slopeG.position.set(0, Y3(y0 + 600), Z3(y0 + 600)); snowTex.offset.y = (y0 / 10) / 12;
+    mountains.position.set(0, Y3(y0), Z3(y0));
+    for (let i = 0; i < POSTS; i++) {
+      const side = i % 2, k = Math.floor(i / 2), py = Math.floor(y0 / 32) * 32 - 160 + k * 32, x = side ? FW : 0;
+      dummy.position.set(X3(x), Y3(py) + 0.6, Z3(py)); dummy.rotation.set(0, 0, 0); dummy.updateMatrix(); posts.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(X3(x), Y3(py + 16) + 0.75, Z3(py + 16)); dummy.rotation.x = -slopeA; dummy.updateMatrix(); nets.setMatrixAt(i, dummy.matrix);
+    }
+    posts.instanceMatrix.needsUpdate = true; nets.instanceMatrix.needsUpdate = true;
+    for (let i = 0; i < FOREST; i++) { const f = forestData[i], py = y0 - 200 + ((f.dy - y0 % 1400 + 1400) % 1400); dummy.position.set(X3(f.x), Y3(py) + 2.1 * f.s, Z3(py)); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(f.s); dummy.updateMatrix(); forest.setMatrixAt(i, dummy.matrix); }
+    dummy.scale.setScalar(1); forest.instanceMatrix.needsUpdate = true;
+    // course pieces in view get a mesh, the ones behind are dropped
+    const live = new Set();
+    if (sk) for (const o of [...gates, ...things]) {
+      if (o.gone || o.y > y0 + 1500 || o.y < y0 - 300) continue;
+      live.add(o); let m = meshes.get(o); if (!m) { m = makeMesh(o); meshes.set(o, m); }
+      m.position.set(X3(o.x), Y3(o.y), Z3(o.y));
+      if (o.kind === 'tree' && o.shake) m.rotation.z = Math.sin(time * 40) * o.shake * 0.08;
+      if (m.userData.spin) { m.rotation.y = time * 2; m.position.y += 0.9 + Math.sin(time * 4 + o.x) * 0.12; }
+      if (o.w) { m.userData.flags.forEach((f, i) => { f.rotation.y = Math.sin(time * 6 + i) * 0.35; f.material = o.done === -1 ? grayM : gateMs[o.color]; }); m.userData.oks.forEach((ok) => (ok.visible = o.done === 1)); }
+    }
+    for (const [o, m] of meshes) if (!live.has(o)) { scene.remove(m); meshes.delete(o); }
+    // the skier: leans into the turn, lifts on a jump, tumbles in a fall
+    if (sk) {
+      const lift = sk.air > 0 ? Math.sin((1 - sk.air / sk.airMax) * Math.PI) * 2.2 : 0;
+      skier.position.set(X3(sk.x), Y3(sk.y) + lift, Z3(sk.y));
+      skier.rotation.set(-slopeA, -sk.a, 0);
+      body.rotation.set(sk.fall > 0 ? sk.fall * 6 : -0.12, 0, sk.fall > 0 ? sk.fall * 4 : sk.a * 0.45);
+      skier.visible = !(sk.inv > 0 && Math.floor(time * 12) % 2 === 0 && state === 'play');
+      shadow.position.set(X3(sk.x), Y3(sk.y) + 0.03, Z3(sk.y)); shadow.rotation.set(-Math.PI / 2 - slopeA, 0, 0); shadow.scale.setScalar(1 / (1 + lift * 0.4));
+      for (let side = 0; side < 2; side++) {
+        const d = side ? 5 : -5, pos = trackGeo[side].attributes.position, n = trail.length;
+        for (let i = 0; i < TRAIL; i++) { const p = trail[Math.max(0, Math.min(n - 1, i))] || sk; const x = p.x + Math.cos(p.a) * d, yy = p.y - Math.sin(p.a) * d; pos.setXYZ(i, X3(x), Y3(yy) + 0.02, Z3(yy)); }
+        pos.needsUpdate = true; trackGeo[side].setDrawRange(0, Math.max(0, n)); trackGeo[side].computeBoundingSphere();
+      }
+    }
+    renderer.render(scene, camera);
+    // the flat layer: snow puffs, falling snow, score and messages
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (shake > 0) g.translate((Math.random() - 0.5) * 12 * shake, (Math.random() - 0.5) * 12 * shake);
+    for (const p of parts) { const [x, y] = toScreen(X3(p.x), Y3(p.y) + 0.3 + p.t * 0.5, Z3(p.y)); g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill(); }
+    g.globalAlpha = 1;
+    g.fillStyle = '#ffffffdd'; for (const s of snow) { g.beginPath(); g.arc(s.x, s.y, s.r, 0, 7); g.fill(); }
+    if (state !== 'start' && sk) {
+      g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#ffffff'; g.shadowBlur = 10;
+      g.fillStyle = '#1d2a55'; g.font = '800 32px Manrope, system-ui'; g.fillText(total(), W / 2, 96);
+      g.font = '800 14px Manrope, system-ui'; g.fillStyle = '#3a4a7a';
+      g.fillText(`${'♥'.repeat(Math.max(0, lives))} · ворот ${passed}${combo >= 2 ? ' · серия ' + combo : ''} · ${Math.round(sk.v * 0.16)} км/ч`, W / 2, 118);
+      if (msg && msg.t < 1.2) {
+        const a = Math.min(1, (1.2 - msg.t) * 3); g.globalAlpha = a; g.shadowBlur = 0; g.font = '800 30px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.strokeText(msg.text, W / 2, H * 0.3); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, H * 0.3); g.globalAlpha = 1;
+      }
+      g.shadowBlur = 0;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+    renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr;
+    camera.aspect = W / H; place(true);
+    snow = []; for (let i = 0; i < 70; i++) snow.push({ x: Math.random() * W, y: Math.random() * H, r: 1 + Math.random() * 2, v: 20 + Math.random() * 40, p: Math.random() * 6 });
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('gatesStart').textContent = $('bestGatesOver').textContent = bestGates; }
+
+  const lb = FreasyLeaderboard({
+    key: 'slalom',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за один спуск. Общая с обычным Слаломом.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'gates', title: 'Ворота', column: 'best_gates', order: 'desc', note: 'Больше всего ворот за один спуск.', format: (v) => `⛳ ${v}` },
+    ],
+    bests: () => [runs.score, runs.gates].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); pointer = { x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', (e) => { if (pointer) { pointer.x = e.clientX; pointer.y = e.clientY; } });
+  const up = () => { pointer = null; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  const KEYS = { ArrowLeft: 'L', KeyA: 'L', ArrowRight: 'R', KeyD: 'R' };
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (state === 'play' && KEYS[e.code]) { e.preventDefault(); keys.add(KEYS[e.code]); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  addEventListener('keyup', (e) => { if (KEYS[e.code]) keys.delete(KEYS[e.code]); });
+  addEventListener('blur', () => { keys.clear(); pointer = null; });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('slalom-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  reset(); resize(); showBests();
+  // #preview: carving through a gate on a busy stretch, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); passed = 23; combo = 9; score = 520; lives = 2;
+    const g0 = gates.find((gt) => gt.y > 2000) || gates[gates.length - 1];
+    Object.assign(sk, { x: g0.x - 20, y: g0.y - 150, a: 0.55, v: 420, inv: 0 });
+    for (let i = 0; i < 60; i++) trail.push({ x: sk.x - Math.sin(0.4) * (60 - i) * 4 - Math.sin(i / 9) * 14, y: sk.y - (60 - i) * 5, a: 0.4 });
+    things = things.filter((o) => !(Math.abs(o.x - sk.x) < 60 && Math.abs(o.y - sk.y) < 80));
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__slalom3d = { get sk() { return sk; }, get gates() { return gates; }, get things() { return things; }, get state() { return state; }, get passed() { return passed; }, get lives() { return lives; }, total, start, keys, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

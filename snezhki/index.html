@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=2"></script>
+<script src="../shared/i18n.js?v=3" data-game="snezhki"></script>
+<script src="../shared/fx.js" data-mute="snezhki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Снежки — FreasyGames</title>
+<meta name="description" content="Снежки на FreasyGames: ребята выглядывают из-за снежных крепостей — попади в них снежком и успей пригнуться, пока не прилетело в ответ. Серии попаданий, сани с подарком и малыши с флажком.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>#c { touch-action: none; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">❄️ Новая игра</div>
+    <h1><span>Снежки</span></h1>
+    <p>Ребята выглядывают из-за снежных крепостей. Нажми на того, кто высунулся, — полетит снежок. Чем дальше крепость, тем больше очков и тем дольше летит снежок, так что целься с упреждением.</p>
+    <p>Кто замахнулся — сейчас бросит. Пригнись за своей стенкой, а заодно слепишь новые снежки. Малышей с белым флажком не трогай, а сани с подарком — лови! Три попадания в тебя — и бой окончен.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · попаданий за бой: <b id="hitsStart">0</b></p>
+    <button class="play" id="go" type="button">В бой ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на цель — бросок · держи палец на своей стенке внизу или пробел — пригнуться и лепить снежки</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Тебя завалили снегом</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Попаданий: <b id="hitsOver">0</b> · лучшая серия: <b id="comboOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · попаданий за бой: <b id="bestHitsOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё бой ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script src="../shared/rewards.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  const LIVES = 3, AMMO = 6;
+  // Three rows of snow forts: far, middle and near. y is a share of the screen height, s the size, pts the points for a hit.
+  const ROWS = [{ y: 0.40, s: 0.56, pts: 30 }, { y: 0.53, s: 0.76, pts: 20 }, { y: 0.67, s: 1, pts: 10 }];
+  const FORTS = [[0, 0.13], [0, 0.38], [0, 0.62], [0, 0.87], [1, 0.3], [1, 0.7], [2, 0.16], [2, 0.5], [2, 0.84]].map(([row, u], i) => ({ i, row, u }));
+  const HATS = ['#e0303f', '#3a6bff', '#5df2a5', '#ffd23f', '#bca0ff', '#ff9a3d'];
+
+  let best = +store.get('snezhki-best', 0) || 0, bestHits = +store.get('snezhki-best-hits', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('snezhki-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('snezhki-muted', '0') === '1';
+  FX.muted = () => muted || state !== 'play';
+  let W = 0, H = 0, dpr = 1, U = 90;
+  // kid: {fort, p, phase, t, hold, wind, flag, hat, hit}; shot: my snowball {x0, y0, x, y, t, dur}; inc: snowball coming at me {kid, x, y, t, dur}
+  let state = 'start', kids = [], shots = [], inc = [], splats = [], blots = [], parts = [], flakes = [], sled = null;
+  let score = 0, hits = 0, combo = 0, bestCombo = 0, lives = LIVES, ammo = AMMO, duck = 0, ducking = false, reload = 0, spawnT = 0, sledT = 0, time = 0, msg = null, level = 1, hurt = 0;
+  const keys = new Set(); let duckPointer = null;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, slide = 1, delay = 0) {
+    if (muted || state !== 'play' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f * slide, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function crunch(d, v, freq) {
+    if (muted || !ac || state !== 'play') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 3);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start();
+  }
+  const sfx = {
+    throw: () => tone(500, 0.12, 'sine', 0.05, 0.5),
+    hit: (n) => { crunch(0.18, 0.5, 2400); tone(660 * Math.pow(2, Math.min(n, 10) / 12), 0.1, 'triangle', 0.05, 1, 0.04); },
+    fort: () => crunch(0.16, 0.35, 900),
+    snow: () => crunch(0.1, 0.2, 700),
+    wall: () => crunch(0.2, 0.55, 700),
+    ouch: () => { crunch(0.3, 0.7, 1600); tone(300, 0.3, 'sawtooth', 0.05, 0.5); },
+    wind: () => tone(900, 0.1, 'sine', 0.025, 1.4),
+    pack: () => crunch(0.05, 0.15, 1200),
+    gift: () => [0, 4, 7, 12].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.12, 'triangle', 0.05, 1, i * 0.06)),
+    flag: () => tone(220, 0.35, 'square', 0.05, 0.7),
+  };
+
+  // ——— Layout ———
+  const fortPos = (f) => { const r = ROWS[f.row]; return [f.u * W, r.y * H, U * r.s]; };
+  const wallY = () => H * (ducking ? 0.62 : 0.86);
+  function kidBox(k) {
+    // the visible part of a kid above the fort: [x, top, bottom, half width]
+    const [x, y, s] = fortPos(k.fort), top = y - 0.42 * s - k.p * 0.78 * s;
+    return [x, top, y - 0.42 * s, 0.36 * s];
+  }
+
+  // ——— Game ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  function reset() {
+    kids = []; shots = []; inc = []; splats = []; blots = []; parts = []; sled = null;
+    score = 0; hits = 0; combo = 0; bestCombo = 0; lives = LIVES; ammo = AMMO; duck = 0; ducking = false; reload = 0; spawnT = 0.6; sledT = rnd(14, 20); msg = null; level = 1; hurt = 0;
+  }
+  function spawn() {
+    const busy = new Set(kids.map((k) => k.fort.i)), free = FORTS.filter((f) => !busy.has(f.i));
+    if (!free.length) return;
+    const fort = free[Math.floor(Math.random() * free.length)], lv = level - 1;
+    const flag = level >= 2 && Math.random() < 0.13;
+    const hold = Math.max(0.75, rnd(1.2, 2.1) - lv * 0.08);
+    // some kids only peek, some wind up and throw
+    const willThrow = !flag && Math.random() < Math.min(0.8, 0.32 + lv * 0.06);
+    kids.push({ fort, p: 0, phase: 'rise', t: 0, hold, wind: willThrow ? hold * rnd(0.3, 0.5) : -1, thrown: false, flag, hat: HATS[Math.floor(Math.random() * HATS.length)], hit: 0, blink: rnd(0, 3) });
+  }
+  function say(text, color) { msg = { text, color, t: 0 }; }
+  function throwAt(x, y) {
+    if (state !== 'play' || ducking || duck > 0.2) return;
+    if (ammo <= 0) { say('Нет снежков — пригнись!', '#ff9a9a'); FX.on('nope'); return; }
+    if (y > wallY() - 10) return;
+    ammo--; sfx.throw();
+    const depth = Math.max(0, Math.min(1, (H * 0.86 - y) / (H * 0.6)));
+    shots.push({ x0: W / 2 + (x - W / 2) * 0.2, y0: H * 0.97, x, y, t: 0, dur: 0.2 + depth * 0.42, spin: rnd(0, 6) });
+  }
+  function land(s) {
+    // the nearest kid whose head or body covers the point is hit; a fort in the way catches the snowball
+    const order = kids.filter((k) => k.p > 0.35 && !k.hit).sort((a, b) => b.fort.row - a.fort.row);
+    for (const f of [...FORTS].sort((a, b) => b.row - a.row)) {
+      const k = order.find((q) => q.fort === f);
+      if (k) { const [x, top, bot, hw] = kidBox(k); if (Math.abs(s.x - x) < hw * 1.15 && s.y > top - hw * 0.3 && s.y < bot + 4) { hitKid(k, s); return; } }
+      const [fx, fy, fs] = fortPos(f);
+      if (Math.abs(s.x - fx) < fs * 0.7 && s.y > fy - 0.45 * fs && s.y < fy + 0.15 * fs) { splats.push({ x: s.x, y: s.y, r: 10 * fs / U + 6, t: 0 }); puff(s.x, s.y, 10); sfx.fort(); combo = 0; return; }
+    }
+    if (sled && !sled.hit && Math.abs(s.x - sled.x) < U * 0.6 && Math.abs(s.y - sled.y) < U * 0.35) { sled.hit = true; score += 50; ammo = AMMO; sfx.gift(); say('Подарок! +50', '#ffd23f'); FX.on('big', 0, sled.x, sled.y); return; }
+    splats.push({ x: s.x, y: s.y, r: 8, t: 0 }); puff(s.x, s.y, 8); sfx.snow(); combo = 0;
+  }
+  function hitKid(k, s) {
+    k.hit = 1; k.phase = 'hit'; k.t = 0; puff(s.x, s.y, 16);
+    if (k.flag) { score = Math.max(0, score - 25); combo = 0; sfx.flag(); say('Это же малыш! −25', '#ff9a9a'); FX.on('nope'); return; }
+    combo++; bestCombo = Math.max(bestCombo, combo); hits++;
+    const pts = Math.round(ROWS[k.fort.row].pts * (1 + Math.min(combo - 1, 10) * 0.1)); score += pts; sfx.hit(combo);
+    FX.on(combo % 5 === 0 ? 'combo' : 'coin', combo, s.x, s.y); FX.text(s.x, s.y - 30, `+${pts}`, combo >= 3 ? '#ff9a3d' : '#3a6bff');
+    if (combo % 5 === 0) say(`Серия ${combo}!`, '#ffd23f');
+    const lv = 1 + Math.floor(hits / 8); if (lv > level) { level = lv; say(`Волна ${level}`, '#6fe3ff'); }
+  }
+  function puff(x, y, n) { for (let i = 0; i < n; i++) parts.push({ x, y, vx: rnd(-140, 140), vy: rnd(-180, 40), t: 0, life: rnd(0.35, 0.7), r: rnd(2, 4.5) }); }
+  function ouch() {
+    lives--; combo = 0; hurt = 1; sfx.ouch(); FX.shake(10, 350);
+    // snow sticks to the screen and slides off slowly
+    for (let i = 0; i < 6; i++) blots.push({ x: W / 2 + rnd(-W * 0.35, W * 0.35), y: H * rnd(0.25, 0.75), r: rnd(40, 90) * Math.min(1.4, W / 500), t: 0, seed: Math.random() * 6 });
+    say('Попали!', '#ff9a9a');
+    if (lives <= 0) { state = 'dying'; setTimeout(over, 1100); }
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; hurt = Math.max(0, hurt - dt * 1.5);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 500 * dt; } parts = parts.filter((p) => p.t < p.life);
+    for (const s of splats) s.t += dt; splats = splats.filter((s) => s.t < 2.5);
+    for (const b of blots) { b.t += dt; b.y += dt * 10 * b.t; } blots = blots.filter((b) => b.t < 3);
+    for (const f of flakes) { f.y += f.v * dt; f.x += Math.sin(time + f.p) * 12 * dt; if (f.y > H) { f.y = -5; f.x = Math.random() * W; } }
+    if (state !== 'play' && state !== 'dying') return;
+    // ducking behind the wall packs new snowballs
+    ducking = state === 'play' && (keys.size > 0 || !!duckPointer);
+    duck += ((ducking ? 1 : 0) - duck) * Math.min(1, dt * 14);
+    if (ducking && ammo < AMMO) { reload += dt; if (reload > 0.32) { reload = 0; ammo++; sfx.pack(); } } else reload = 0;
+    // kids pop up, wind up, throw and hide
+    if (state === 'play') {
+      spawnT -= dt;
+      const most = Math.min(6, 2 + Math.floor((level - 1) / 2));
+      if (spawnT <= 0) { if (kids.length < most) spawn(); spawnT = Math.max(0.35, rnd(0.6, 1.3) - (level - 1) * 0.07); }
+    }
+    for (const k of kids) {
+      k.t += dt;
+      if (k.phase === 'rise') { k.p = Math.min(1, k.t / 0.22); if (k.p >= 1) { k.phase = 'up'; k.t = 0; } }
+      else if (k.phase === 'up') {
+        if (k.wind >= 0 && !k.thrown && k.t > k.wind + 0.5 && state === 'play') {
+          k.thrown = true; const [x, top] = kidBox(k);
+          inc.push({ kid: k, x, y: top, t: 0, dur: Math.max(0.6, 1.15 - (level - 1) * 0.04) - k.fort.row * 0.08, tx: W / 2 + rnd(-W * 0.2, W * 0.2) });
+          sfx.wind();
+        }
+        if (k.t > k.hold) { k.phase = 'sink'; k.t = 0; }
+      } else if (k.phase === 'sink') { k.p = Math.max(0, 1 - k.t / 0.2); if (k.p <= 0) k.gone = true; }
+      else if (k.phase === 'hit') { if (k.t > 0.55) { k.p = Math.max(0, k.p - dt * 5); if (k.p <= 0) k.gone = true; } }
+    }
+    kids = kids.filter((k) => !k.gone);
+    for (const s of shots) { s.t += dt; if (s.t >= s.dur && !s.done) { s.done = true; land(s); } } shots = shots.filter((s) => !s.done);
+    for (const b of inc) {
+      b.t += dt;
+      if (b.t >= b.dur && !b.done) {
+        b.done = true;
+        if (duck > 0.6) { sfx.wall(); puff(b.tx, wallY(), 18); splats.push({ x: b.tx, y: wallY() + 20, r: 22, t: 0, wall: true }); }
+        else ouch();
+      }
+    }
+    inc = inc.filter((b) => !b.done);
+    // now and then a sled with a present rushes along behind the far forts
+    sledT -= dt;
+    if (sledT <= 0 && !sled && state === 'play') { const dir = Math.random() < 0.5 ? 1 : -1; sled = { x: dir > 0 ? -U : W + U, y: H * 0.315, v: dir * W / rnd(2.6, 3.4), hit: false, t: 0 }; sledT = rnd(16, 24); }
+    if (sled) { sled.t += dt; sled.x += sled.v * dt; if (sled.hit) sled.y -= dt * 80; if (sled.x < -U * 2 || sled.x > W + U * 2 || sled.y < -U) sled = null; }
+  }
+  const total = () => score;
+  function over() {
+    if (state === 'over') return;
+    state = 'over';
+    const final = total(), run = { new_score: final, new_hits: hits }, record = final > best;
+    if (record) { best = final; store.set('snezhki-best', best); runs.score = run; if (final) setTimeout(() => FX.record(), 400); }
+    if (hits > bestHits) { bestHits = hits; store.set('snezhki-best-hits', bestHits); runs.hits = run; }
+    store.set('snezhki-runs', JSON.stringify(runs));
+    if (final) lb.submit(run);
+    FX.over();
+    $('final').textContent = final;
+    $('overText').innerHTML = (record && final ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(final);
+    $('hitsOver').textContent = hits; $('comboOver').textContent = bestCombo;
+    showBests(); $('over').hidden = false;
+    if (!chanceUsed && hits >= 10) chance.show();
+  }
+  let chanceUsed = false;
+  const chance = FreasyRewards.offer({ host: '#over .box', name: 'snezhki-continue', label: '🎬 Ещё жизнь за рекламу', onReward: () => {
+    chanceUsed = true; lives = 1; state = 'play'; $('over').hidden = true; inc = []; blots = []; ammo = AMMO;
+    for (const k of kids) if (k.phase !== 'hit') { k.phase = 'sink'; k.t = 0; }
+    spawnT = 1;
+  } });
+  function start() { unlockAudio(); reset(); state = 'play'; chanceUsed = false; chance.hide(); $('start').hidden = true; $('over').hidden = true; }
+
+  // ——— Drawing ———
+  function blob(x, y, r, seed, color) {
+    g.fillStyle = color; g.beginPath();
+    for (let i = 0; i <= 12; i++) { const a = i / 12 * Math.PI * 2, rr = r * (0.75 + 0.25 * Math.sin(seed * 7 + i * 2.3)); i ? g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr) : g.moveTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+    g.fill();
+  }
+  function drawFort(f) {
+    const [x, y, s] = fortPos(f), w = s * 0.72, h = s * 0.45;
+    g.fillStyle = '#6f90c455'; g.beginPath(); g.ellipse(x + s * 0.08, y + s * 0.06, w * 1.08, s * 0.1, 0, 0, 7); g.fill();
+    const gr = g.createLinearGradient(0, y - h, 0, y); gr.addColorStop(0, '#ffffff'); gr.addColorStop(1, '#d7e6fa'); g.fillStyle = gr;
+    g.beginPath(); g.moveTo(x - w, y); g.lineTo(x - w * 0.95, y - h); for (let i = 0; i <= 6; i++) { const xx = x - w * 0.95 + i * w * 1.9 / 6; g.lineTo(xx, y - h - (i % 2 ? s * 0.07 : 0)); } g.lineTo(x + w, y); g.fill();
+    // packed snow blocks
+    g.strokeStyle = '#b8cbe666'; g.lineWidth = Math.max(1, s * 0.012);
+    for (let r = 1; r < 3; r++) { const yy = y - h * r / 3; g.beginPath(); g.moveTo(x - w * 0.97, yy); g.lineTo(x + w * 0.97, yy); g.stroke();
+      for (let c = 0; c < 4; c++) { const xx = x - w + (c + (r % 2) * 0.5) * w / 2; g.beginPath(); g.moveTo(xx, yy); g.lineTo(xx, yy + h / 3); g.stroke(); } }
+  }
+  function drawKid(k) {
+    const [x, , s] = fortPos(k.fort), [, top, bot] = kidBox(k), sc = s / 100, dizzy = k.phase === 'hit';
+    g.save(); g.beginPath(); g.rect(x - s, top - s, s * 2, bot - top + s); g.clip();
+    const cy = top + 30 * sc, small = k.flag ? 0.82 : 1;
+    g.translate(x, cy); g.scale(small, small); g.translate(-x, -cy);
+    // body in a puffy jacket
+    g.fillStyle = k.flag ? '#ff9ac8' : k.hat; g.beginPath(); if (g.roundRect) g.roundRect(x - 24 * sc, cy + 16 * sc, 48 * sc, 50 * sc, 16 * sc); else g.rect(x - 24 * sc, cy + 16 * sc, 48 * sc, 50 * sc); g.fill();
+    g.fillStyle = '#ffffff55'; g.fillRect(x - 2 * sc, cy + 20 * sc, 4 * sc, 40 * sc);
+    // scarf
+    g.fillStyle = '#ffffff'; g.fillRect(x - 18 * sc, cy + 12 * sc, 36 * sc, 8 * sc);
+    g.fillStyle = k.hat === '#ffd23f' ? '#e0303f' : '#ffd23f'; for (let i = 0; i < 3; i++) g.fillRect(x - 14 * sc + i * 11 * sc, cy + 12 * sc, 5 * sc, 8 * sc);
+    // head
+    g.fillStyle = '#f2c29b'; g.beginPath(); g.arc(x, cy, 19 * sc, 0, 7); g.fill();
+    g.fillStyle = '#ff8a8a88'; g.beginPath(); g.arc(x - 10 * sc, cy + 5 * sc, 4.5 * sc, 0, 7); g.arc(x + 10 * sc, cy + 5 * sc, 4.5 * sc, 0, 7); g.fill();
+    g.strokeStyle = '#2b2d3d'; g.fillStyle = '#2b2d3d'; g.lineWidth = 2.4 * sc; g.lineCap = 'round';
+    if (dizzy) { for (const d of [-7, 7]) { g.beginPath(); g.moveTo(x + d * sc - 3 * sc, cy - 3 * sc); g.lineTo(x + d * sc + 3 * sc, cy + 3 * sc); g.moveTo(x + d * sc + 3 * sc, cy - 3 * sc); g.lineTo(x + d * sc - 3 * sc, cy + 3 * sc); g.stroke(); } }
+    else if ((time + k.blink) % 3 < 0.12) { for (const d of [-7, 7]) { g.beginPath(); g.moveTo(x + d * sc - 3 * sc, cy); g.lineTo(x + d * sc + 3 * sc, cy); g.stroke(); } }
+    else { for (const d of [-7, 7]) { g.beginPath(); g.arc(x + d * sc, cy - 1 * sc, 2.6 * sc, 0, 7); g.fill(); } }
+    g.beginPath(); if (dizzy) g.arc(x, cy + 9 * sc, 4 * sc, 0, 7); else g.arc(x, cy + 6 * sc, 5 * sc, 0.2, Math.PI - 0.2); dizzy ? g.fill() : g.stroke();
+    // knitted hat with a pompom
+    g.fillStyle = k.flag ? '#ff9ac8' : k.hat; g.beginPath(); g.arc(x, cy - 4 * sc, 20 * sc, Math.PI, 0); g.fill();
+    g.fillStyle = '#ffffffcc'; g.fillRect(x - 20 * sc, cy - 7 * sc, 40 * sc, 5 * sc);
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x, cy - 25 * sc, 6.5 * sc, 0, 7); g.fill();
+    if (dizzy) { g.fillStyle = '#ffffff'; for (let i = 0; i < 3; i++) { const a = time * 6 + i * 2.1; g.beginPath(); g.arc(x + Math.cos(a) * 24 * sc, cy - 30 * sc + Math.sin(a) * 5 * sc, 3.2 * sc, 0, 7); g.fill(); } blob(x + 4 * sc, cy - 6 * sc, 12 * sc, k.fort.i, '#ffffffee'); }
+    // the white flag, or an arm raised with a snowball before the throw
+    if (k.flag) {
+      const fx = x + 28 * sc, wave = Math.sin(time * 8) * 4 * sc;
+      g.strokeStyle = '#8a5a2b'; g.lineWidth = 3 * sc; g.beginPath(); g.moveTo(fx, cy + 30 * sc); g.lineTo(fx, cy - 40 * sc); g.stroke();
+      g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(fx, cy - 40 * sc); g.quadraticCurveTo(fx + 16 * sc, cy - 40 * sc + wave, fx + 32 * sc, cy - 36 * sc); g.lineTo(fx + 32 * sc, cy - 18 * sc); g.quadraticCurveTo(fx + 16 * sc, cy - 22 * sc + wave, fx, cy - 20 * sc); g.fill();
+    } else if (k.wind >= 0 && !k.thrown && k.phase === 'up' && k.t > k.wind) {
+      const w = Math.min(1, (k.t - k.wind) / 0.5), ax = x + 26 * sc, ay = cy + 10 * sc - w * 40 * sc;
+      g.strokeStyle = k.hat; g.lineWidth = 10 * sc; g.beginPath(); g.moveTo(x + 18 * sc, cy + 24 * sc); g.lineTo(ax, ay); g.stroke();
+      g.fillStyle = '#ffffff'; g.beginPath(); g.arc(ax, ay - 6 * sc, 8 * sc, 0, 7); g.fill();
+      if (w > 0.4) { g.fillStyle = '#ff5d5d'; g.font = `800 ${Math.round(26 * sc)}px Manrope, system-ui`; g.textAlign = 'center'; g.fillText('!', x - 30 * sc, cy - 22 * sc); }
+    }
+    g.restore();
+  }
+  function drawSled() {
+    const s = sled, sc = U / 120, dir = Math.sign(s.v);
+    g.save(); g.translate(s.x, s.y); g.scale(dir, 1);
+    g.strokeStyle = '#8a5a2b'; g.lineWidth = 4 * sc; g.beginPath(); g.moveTo(-34 * sc, 14 * sc); g.lineTo(30 * sc, 14 * sc); g.quadraticCurveTo(42 * sc, 14 * sc, 40 * sc, 2 * sc); g.stroke();
+    g.fillStyle = '#c0392b'; g.fillRect(-30 * sc, -2 * sc, 58 * sc, 12 * sc);
+    if (!s.hit) {
+      g.fillStyle = '#5df2a5'; g.fillRect(-16 * sc, -28 * sc, 30 * sc, 26 * sc);
+      g.fillStyle = '#e0303f'; g.fillRect(-4 * sc, -28 * sc, 6 * sc, 26 * sc); g.fillRect(-16 * sc, -18 * sc, 30 * sc, 6 * sc);
+      g.strokeStyle = '#e0303f'; g.lineWidth = 3 * sc; g.beginPath(); g.ellipse(-6 * sc, -32 * sc, 7 * sc, 4 * sc, -0.5, 0, 7); g.ellipse(5 * sc, -32 * sc, 7 * sc, 4 * sc, 0.5, 0, 7); g.stroke();
+    }
+    g.restore();
+    if (!s.hit && Math.floor(time * 4) % 2) { g.fillStyle = '#ffd23f'; g.font = '800 14px Manrope, system-ui'; g.textAlign = 'center'; g.fillText('+50', s.x, s.y - 44 * sc); }
+  }
+  function drawBall(x, y, r) { g.fillStyle = '#7b9ccc44'; g.beginPath(); g.arc(x + r * 0.2, y + r * 0.25, r, 0, 7); g.fill(); const gr = g.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r); gr.addColorStop(0, '#ffffff'); gr.addColorStop(1, '#c9dbf3'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+  function drawWall() {
+    // my own wall at the bottom; when I duck it rises up and covers the view
+    const y = H * 0.86 - duck * H * 0.24;
+    const gr = g.createLinearGradient(0, y, 0, H); gr.addColorStop(0, '#ffffff'); gr.addColorStop(1, '#c6d9f2'); g.fillStyle = gr;
+    g.beginPath(); g.moveTo(0, H); g.lineTo(0, y + 14); for (let i = 0; i <= 10; i++) g.lineTo(i * W / 10, y + (i % 2 ? 0 : 14)); g.lineTo(W, H); g.fill();
+    g.strokeStyle = '#b8cbe688'; g.lineWidth = 2;
+    for (let r = 1; r < 4; r++) { const yy = y + 14 + r * 34; if (yy > H) break; g.beginPath(); g.moveTo(0, yy); g.lineTo(W, yy); g.stroke(); for (let c = 0; c < 8; c++) { const xx = (c + (r % 2) * 0.5) * W / 7; g.beginPath(); g.moveTo(xx, yy - 34); g.lineTo(xx, yy); g.stroke(); } }
+    for (const s of splats) if (s.wall) { g.globalAlpha = Math.max(0, 1 - s.t / 2.5); blob(s.x, y + 30, s.r, s.x, '#ffffff'); g.globalAlpha = 1; }
+    // the pile of ready snowballs
+    const r = 11, x0 = 22;
+    for (let i = 0; i < AMMO; i++) { const bx = x0 + i * (r * 2 + 5), by = H - 28; if (i < ammo) drawBall(bx, by, r); else { g.strokeStyle = '#7b9ccc88'; g.lineWidth = 2; g.setLineDash([4, 4]); g.beginPath(); g.arc(bx, by, r, 0, 7); g.stroke(); g.setLineDash([]); } }
+    if (ducking && ammo < AMMO) { const bx = x0 + ammo * (r * 2 + 5); g.fillStyle = '#ffffff'; g.beginPath(); g.arc(bx, H - 28, r * reload / 0.32, 0, 7); g.fill(); }
+    if (state === 'play') { g.fillStyle = '#3a4a7a'; g.font = '800 13px Manrope, system-ui'; g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(ducking ? 'лепим снежки…' : 'держи тут — пригнуться ↓', W - 16, H - 28); }
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // winter sky at dusk, hills and a dark fir forest
+    const sky = g.createLinearGradient(0, 0, 0, H * 0.4); sky.addColorStop(0, '#5a7fd6'); sky.addColorStop(1, '#f3c6d8'); g.fillStyle = sky; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#fff4c9'; g.beginPath(); g.arc(W * 0.8, H * 0.14, Math.min(W, H) * 0.05, 0, 7); g.fill();
+    g.fillStyle = '#e4ecfa'; g.beginPath(); g.moveTo(0, H * 0.33); for (let i = 0; i <= 8; i++) g.quadraticCurveTo(W * (i - 0.5) / 8, H * (0.25 + (i % 2) * 0.04), W * i / 8, H * 0.31); g.lineTo(W, H); g.lineTo(0, H); g.fill();
+    g.fillStyle = '#2c5a5a';
+    for (let i = 0; i < 26; i++) { const x = (i * 97.3) % W, h = H * (0.05 + ((i * 37) % 5) * 0.008), y = H * 0.335; g.beginPath(); g.moveTo(x - h * 0.35, y); g.lineTo(x, y - h); g.lineTo(x + h * 0.35, y); g.fill(); }
+    const ground = g.createLinearGradient(0, H * 0.33, 0, H); ground.addColorStop(0, '#d9e5f7'); ground.addColorStop(1, '#f4f8ff'); g.fillStyle = ground; g.fillRect(0, H * 0.335, W, H);
+    if (sled) drawSled();
+    for (const s of splats) if (!s.wall) { g.globalAlpha = Math.max(0, 1 - s.t / 2.5); blob(s.x, s.y, s.r, s.x + s.y, '#ffffff'); g.globalAlpha = 1; }
+    // rows from far to near: kids behind each fort, then the fort itself
+    for (let row = 0; row < 3; row++) for (const f of FORTS.filter((q) => q.row === row)) { const k = kids.find((q) => q.fort === f); if (k) drawKid(k); drawFort(f); }
+    // my snowballs fly in an arc and shrink with distance
+    for (const s of shots) {
+      const t = s.t / s.dur, x = s.x0 + (s.x - s.x0) * t, y = s.y0 + (s.y - s.y0) * t - Math.sin(t * Math.PI) * H * 0.18 * (s.dur / 0.6);
+      drawBall(x, y, Math.max(4, 22 * (1 - t) + 6 * t * (U / 100)));
+    }
+    // their snowballs grow as they come
+    for (const b of inc) {
+      const t = b.t / b.dur, e = t * t, x = b.x + (b.tx - b.x) * e, y = b.y + (H * 0.6 - b.y) * e - Math.sin(t * Math.PI) * H * 0.1;
+      drawBall(x, y, 5 + e * Math.min(W, H) * 0.12);
+      if (t > 0.45 && Math.floor(time * 10) % 2) { g.fillStyle = '#ff5d5d'; g.font = '800 20px Manrope, system-ui'; g.textAlign = 'center'; g.fillText('⚠', x, y - 14 - e * 60); }
+    }
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = '#ffffff'; g.beginPath(); g.arc(p.x, p.y, p.r, 0, 7); g.fill(); }
+    g.globalAlpha = 1;
+    drawWall();
+    g.fillStyle = '#ffffffcc'; for (const f of flakes) { g.beginPath(); g.arc(f.x, f.y, f.r, 0, 7); g.fill(); }
+    // snow stuck on the screen after a hit
+    for (const b of blots) { g.globalAlpha = Math.max(0, Math.min(0.95, (3 - b.t) / 1.2)); blob(b.x, b.y, b.r, b.seed, '#ffffff'); blob(b.x - b.r * 0.2, b.y - b.r * 0.2, b.r * 0.5, b.seed + 1, '#eef4ff'); }
+    g.globalAlpha = 1;
+    if (hurt > 0) { g.fillStyle = `rgba(160,200,255,${hurt * 0.35})`; g.fillRect(0, 0, W, H); }
+    if (state !== 'start') {
+      g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#ffffff'; g.shadowBlur = 10;
+      g.fillStyle = '#1d2a55'; g.font = '800 32px Manrope, system-ui'; g.fillText(total(), W / 2, 96);
+      g.font = '800 14px Manrope, system-ui'; g.fillStyle = '#3a4a7a';
+      g.fillText(`${'♥'.repeat(Math.max(0, lives))} · попаданий ${hits}${combo >= 2 ? ' · серия ' + combo : ''} · волна ${level}`, W / 2, 118);
+      if (msg && msg.t < 1.3) {
+        const a = Math.min(1, (1.3 - msg.t) * 3); g.globalAlpha = a; g.shadowBlur = 0; g.font = '800 30px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.strokeText(msg.text, W / 2, H * 0.24); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, H * 0.24); g.globalAlpha = 1;
+      }
+      g.shadowBlur = 0;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
+    U = Math.max(60, Math.min(W / 4.6, H / 5.2, 150));
+    flakes = []; for (let i = 0; i < 60; i++) flakes.push({ x: Math.random() * W, y: Math.random() * H, r: 1 + Math.random() * 2, v: 18 + Math.random() * 30, p: Math.random() * 6 });
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('hitsStart').textContent = $('bestHitsOver').textContent = bestHits; }
+
+  const lb = FreasyLeaderboard({
+    key: 'snezhki',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за один бой.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'hits', title: 'Попадания', column: 'best_hits', order: 'desc', note: 'Больше всего попаданий за один бой.', format: (v) => `❄️ ${v}` },
+    ],
+    bests: () => [runs.score, runs.hits].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  // a tap above the wall throws; holding on the wall itself ducks
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio();
+    if (state !== 'play' || lb.isOpen()) return;
+    if (e.clientY > H * 0.84 || (ducking && e.clientY > wallY())) { duckPointer = e.pointerId; cv.setPointerCapture(e.pointerId); return; }
+    throwAt(e.clientX, e.clientY);
+  });
+  const up = (e) => { if (e.pointerId === duckPointer) duckPointer = null; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  const DUCK = new Set(['Space', 'ArrowDown', 'KeyS', 'ShiftLeft', 'ShiftRight']);
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (state === 'play' && DUCK.has(e.code)) { e.preventDefault(); keys.add(e.code); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  addEventListener('keyup', (e) => keys.delete(e.code));
+  addEventListener('blur', () => { keys.clear(); duckPointer = null; });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('snezhki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset();
+  // #preview: a snowball fight in full swing, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); score = 640; hits = 21; combo = 6; lives = 2; ammo = 4; level = 3;
+    const mk = (i, extra) => Object.assign({ fort: FORTS[i], p: 1, phase: 'up', t: 0.2, hold: 9, wind: -1, thrown: false, flag: false, hat: HATS[i % HATS.length], hit: 0, blink: 1 }, extra);
+    kids = [mk(1), mk(3, { wind: 0, t: 0.45 }), mk(4, { phase: 'hit', t: 0.1, hit: 1 }), mk(6, { flag: true }), mk(8)];
+    shots = [{ x0: W / 2, y0: H * 0.97, x: FORTS[1].u * W, y: H * 0.3, t: 0.3, dur: 0.6, spin: 0 }];
+    inc = [{ kid: kids[1], x: FORTS[3].u * W, y: H * 0.3, t: 0.7, dur: 1.1, tx: W * 0.6 }];
+    sled = { x: W * 0.62, y: H * 0.315, v: 1, hit: false, t: 0 }; sledT = 99;
+    splats = [{ x: FORTS[7].u * W + 20, y: H * 0.64, r: 14, t: 0 }];
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__snezhki = { get state() { return state; }, get kids() { return kids; }, get score() { return score; }, get hits() { return hits; }, get lives() { return lives; }, get ammo() { return ammo; }, get inc() { return inc; }, kidBox, throwAt, start, keys, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
