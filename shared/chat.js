@@ -220,6 +220,7 @@ window.FreasyChat = (opts = {}) => {
     try {
       const rows = await api('/rest/v1/chat_messages', { method: 'POST', headers: { Prefer: 'return=representation' }, body: { room: current, body: text, sender: m.id, sender_name: m.name } });
       if (rows && rows[0]) onRow(rows[0]);
+      window.dispatchEvent(new Event('freasy:chat-sent')); // для титула «Болтун» (shared/titles.js)
       const c = convs.get(current);
       if (c && c.kind === 'dm') { const started = store.get('freasy-chat-started', {}); started[current] = { room: current, title: c.title, kind: 'dm', other: c.other }; store.set('freasy-chat-started', started); }
     } catch (e) { input.value = text; toast(notReady(e) ? 'Чат ещё не включён на сервере' : e.message); }

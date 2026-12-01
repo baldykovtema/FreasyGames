@@ -137,6 +137,28 @@
     .sep { width: 1px; height: 26px; background: var(--line-2); }
     .grow { flex: 1; }
 
+    /* титулы */
+    .ttl-now { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 16px; border-radius: 16px; background: var(--shot); border: 1px solid var(--line); margin-bottom: 16px; }
+    .ttl-now b { font-size: 17px; }
+    .ttl-now .ttl-label { color: var(--muted); font-size: 13px; font-weight: 700; }
+    .ttl-count { margin-left: auto; color: var(--accent-2); font-weight: 800; font-size: 13px; }
+    .ttl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .ttl { position: relative; display: flex; gap: 11px; align-items: flex-start; text-align: left; padding: 13px; border-radius: 16px; border: 2px solid var(--line); background: var(--card-a); color: var(--text); cursor: pointer; transition: border-color .15s, transform .15s; }
+    .ttl:hover { border-color: var(--accent-a); }
+    .ttl:active { transform: scale(.98); }
+    .ttl[aria-pressed=true] { border-color: #ffcf4a; box-shadow: 0 0 0 3px #ffcf4a22; }
+    .ttl .ic { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; font-size: 22px; background: radial-gradient(circle at 35% 30%, #fff3c2, #ffcf4a 55%, #e79a1b); }
+    .ttl .tx { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .ttl .tx b { font-size: 14px; }
+    .ttl .tx small { color: var(--muted); font-size: 12px; line-height: 1.35; }
+    .ttl .bar { height: 5px; border-radius: 9px; background: var(--line-2); overflow: hidden; margin-top: 4px; }
+    .ttl .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+    .ttl .bar + small { font-size: 11px; color: var(--dim); }
+    .ttl[aria-pressed=true] .tx { padding-right: 58px; }
+    .ttl .on { position: absolute; top: 8px; right: 8px; font-size: 10px; font-weight: 800; color: #2a1a00; background: #ffcf4a; border-radius: 6px; padding: 2px 6px; }
+    .ttl.locked { cursor: default; opacity: .62; }
+    .ttl.locked:hover { border-color: var(--line); }
+    .ttl.locked .ic { background: var(--shot); filter: grayscale(1); }
     .langs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
     .lang-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 16px; border-radius: 16px; border: 2px solid var(--line); background: var(--card-a); color: var(--text); cursor: pointer; font: inherit; text-align: left; }
     .lang-btn:hover { border-color: var(--accent-a); }
@@ -147,6 +169,7 @@
     @media (max-width: 760px) {
       .presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .colors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ttl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .wall { grid-template-columns: 1fr; }
       .demo { grid-template-columns: 1fr; }
       .slider { grid-template-columns: 1fr 1fr 40px; }
@@ -155,6 +178,7 @@
       .wrap { width: calc(100% - 28px); }
       .panel { padding: 17px; }
       .colors { grid-template-columns: 1fr; }
+      .ttl-grid { grid-template-columns: 1fr; }
       .tab { font-size: 13px; padding: 10px 4px; }
       .hero .ava { width: 60px; height: 60px; font-size: 26px; }
       .btn { flex: 1 1 auto; }
@@ -178,6 +202,7 @@
     <nav class="tabs" role="tablist">
       <button class="tab" role="tab" data-tab="theme" aria-selected="true">🎨 Тема</button>
       <button class="tab" role="tab" data-tab="profile" aria-selected="false">🖼️ Аватарка</button>
+      <button class="tab" role="tab" data-tab="titles" aria-selected="false">🏅 Титулы</button>
       <button class="tab" role="tab" data-tab="password" aria-selected="false">🔑 Пароль</button>
       <button class="tab" role="tab" data-tab="lang" aria-selected="false">🌐 Язык</button>
     </nav>
@@ -263,6 +288,18 @@
         <div class="msg" id="ava-msg"></div>
       </section>
       <section class="panel login-need" id="profile-out" hidden><p>Войди в аккаунт, чтобы поставить аватарку.</p><button class="btn main" data-login type="button">👤 Войти</button></section>
+    </div>
+
+    <!-- ================= ТИТУЛЫ ================= -->
+    <div class="page" id="page-titles" hidden>
+      <section class="panel" id="titles-in">
+        <h2>Титулы</h2>
+        <p class="sub">Титулы даются за дела на сайте: играй в разные игры, заходи каждый день, пиши в чат, настраивай профиль. Нажми на полученный титул, чтобы надеть его — он появится рядом с ником в шапке сайта на всех твоих устройствах.</p>
+        <div class="ttl-now"><span class="ttl-label">Сейчас надет:</span><b id="ttl-cur" translate="no">—</b><button class="btn" id="ttl-off" type="button" hidden>✕ Снять</button><span class="ttl-count" id="ttl-count" translate="no"></span></div>
+        <div class="ttl-grid" id="ttl-grid" translate="no"></div>
+        <div class="msg" id="ttl-msg"></div>
+      </section>
+      <section class="panel login-need" id="titles-out" hidden><p>Войди в аккаунт, чтобы получать и надевать титулы.</p><button class="btn main" data-login type="button">👤 Войти</button></section>
     </div>
 
     <!-- ================= ПАРОЛЬ ================= -->
@@ -508,6 +545,7 @@
       else el.textContent = name ? name[0].toUpperCase() : '?';
     }
     function renderAccount() {
+      if (typeof renderTitles === 'function') renderTitles();
       const name = S.username(), avatar = currentAvatar();
       paintAva($('#hero-ava'), name, avatar); paintAva($('#ava-big'), name, avatar);
       $('#hero-sub').textContent = name ? name + ' · аккаунт, пароль и тема' : 'Тема работает и без входа. Для аватарки и пароля войди в аккаунт';
@@ -520,6 +558,44 @@
     document.querySelectorAll('[data-login]').forEach((b) => b.addEventListener('click', () => acc.open()));
     addEventListener('storage', (e) => { if (e.key === 'freasy-session') renderAccount(); });
     renderAccount();
+
+    // ---------- титулы ----------
+    function renderTitles() {
+      const T = window.FreasyTitles, name = S.username();
+      $('#titles-in').hidden = !name; $('#titles-out').hidden = !!name;
+      if (!T || !name) return;
+      const cur = T.equipped(), list = T.list(), grid = $('#ttl-grid');
+      $('#ttl-cur').textContent = cur ? T.name(cur) : (I && I.lang === 'en' ? 'none' : 'нет');
+      $('#ttl-off').hidden = !cur;
+      $('#ttl-count').textContent = (I && I.lang === 'en' ? 'Earned ' : 'Получено ') + T.earned().length + ' / ' + list.length;
+      grid.textContent = '';
+      // сначала полученные, потом те, что ближе всего к получению
+      const order = list.map((t) => ({ t, has: T.has(t.id), p: T.progress(t.id) })).sort((a, b) => (b.has - a.has) || (b.p[0] / b.p[1] - a.p[0] / a.p[1]));
+      for (const { t, has, p } of order) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'ttl' + (has ? '' : ' locked');
+        b.setAttribute('aria-pressed', String(cur === t.id));
+        b.innerHTML = '<span class="ic"></span><span class="tx"><b></b><small></small></span>';
+        b.querySelector('.ic').textContent = has ? t.icon : '🔒';
+        b.querySelector('b').textContent = t.name;
+        b.querySelector('small').textContent = t.cond;
+        if (!has && t.goal > 1) {
+          const tx = b.querySelector('.tx');
+          tx.insertAdjacentHTML('beforeend', `<span class="bar"><i style="width:${Math.round(p[0] / p[1] * 100)}%"></i></span><small>${p[0]} / ${p[1]}</small>`);
+        }
+        if (cur === t.id) b.insertAdjacentHTML('beforeend', `<span class="on">${I && I.lang === 'en' ? 'EQUIPPED' : 'НАДЕТ'}</span>`);
+        if (has) b.addEventListener('click', () => wearTitle(cur === t.id ? '' : t.id));
+        grid.appendChild(b);
+      }
+    }
+    async function wearTitle(id) {
+      setMsg('#ttl-msg', 'Сохраняем…');
+      try { await window.FreasyTitles.equip(id); setMsg('#ttl-msg', id ? 'Титул надет ✓' : 'Титул снят'); }
+      catch (e) { setMsg('#ttl-msg', e.message || 'Не получилось сохранить', true); }
+    }
+    $('#ttl-off').addEventListener('click', () => wearTitle(''));
+    addEventListener('freasy:titles', renderTitles);
+    renderTitles();
 
     // записать вход в общее хранилище (как account.js) — его увидят все игры
     function storeSession(patch) {

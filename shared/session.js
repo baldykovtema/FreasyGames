@@ -86,4 +86,12 @@
       addEventListener('pagehide', send);
     }
   }
+
+  // Титулы (shared/titles.js): считают дела на сайте и показывают уведомление о новом титуле.
+  if (me && me.src) {
+    const t = document.createElement('script');
+    t.src = me.src.replace(/session\.js.*$/, 'titles.js?v=1');
+    if (catalog) t.dataset.catalog = '';
+    (document.head || document.documentElement).appendChild(t);
+  }
 })();

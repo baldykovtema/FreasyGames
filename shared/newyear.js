@@ -92,7 +92,7 @@ window.FreasyNewYear = (opts) => {
   .ny-tag { display: inline-block; margin-top: 8px; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: #2b1600; background: #ffcf4a; border-radius: 6px; padding: 3px 7px; }
   .ny-locked .ny-big { filter: grayscale(1) brightness(.7); }
   .ny-super { margin: 12px 0 4px; border-radius: 14px; overflow: hidden; border: 1px solid #ffcf4a55; background: #1e0f16; }
-  .ny-super canvas { display: block; width: 100%; height: 200px; }
+  .ny-back .ny-super canvas { position: static; inset: auto; display: block; width: 100%; height: 200px; max-width: none; transform: none; }
   .ny-super div { padding: 10px 12px 12px; } .ny-super b { font-size: 14px; } .ny-super p { margin: 3px 0 8px; font-size: 12.5px; color: #e8d6c8; line-height: 1.4; }
   .ny-super .ny-sbar { height: 8px; border-radius: 99px; background: #ffffff1c; overflow: hidden; } .ny-super .ny-sbar i { display: block; height: 100%; background: linear-gradient(90deg, #ff8a3d, #ffcf4a); }
   .ny-super .ny-scnt { display: block; margin-top: 5px; font-size: 12px; font-weight: 800; color: #ffcf4a; }

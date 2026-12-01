@@ -26,8 +26,9 @@
   const style = document.createElement('style');
   style.textContent = `
   .fs-acc { display: inline-flex; align-items: center; gap: 7px; font: 800 13px Manrope, system-ui, sans-serif; color: var(--fg-on-accent,#171225); background: linear-gradient(120deg, var(--fg-accent,#bca0ff), var(--fg-accent-2,#6fe3ff));
-    border: 0; border-radius: 100px; padding: 10px 15px; cursor: pointer; white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+    border: 0; border-radius: 100px; padding: 10px 15px; cursor: pointer; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
   .fs-acc.in { background: var(--fg-hover,#ffffff14); color: var(--fg-text,#f8f7ff); border: 1px solid var(--fg-line-2,#ffffff2a); }
+  .fs-acc .fs-ttl { font-size: 11px; font-weight: 800; padding: 3px 7px; margin: -3px -6px -3px 2px; border-radius: 100px; color: #2a1a00; background: linear-gradient(135deg, #ffe27a, #ffb84a); }
   .fs-acc img { width: 22px; height: 22px; margin: -4px 0 -4px -6px; border-radius: 50%; object-fit: cover; flex: none; }
   .fs-gear { display: inline-grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; font-size: 17px; text-decoration: none;
     color: var(--fg-text,#f8f7ff); background: var(--fg-hover,#ffffff14); border: 1px solid var(--fg-line-2,#ffffff2a); flex: none; }
@@ -35,7 +36,7 @@
   .fs-acc.float { position: fixed; top: 14px; right: 14px; z-index: 1000; }
   .fs-gear.float { position: fixed; top: 14px; right: 14px; z-index: 1000; }
   .fs-acc.float ~ .fs-gear.float, .fs-gear.float + .fs-acc.float { right: 62px; }
-  @media (max-width: 450px) { .fs-acc { max-width: 104px; padding: 9px 11px; font-size: 12px; } .fs-gear { width: 34px; height: 34px; font-size: 15px; } }
+  @media (max-width: 450px) { .fs-acc .fs-ttl .fs-tn { display: none; } .fs-acc { max-width: 124px; padding: 9px 11px; font-size: 12px; } .fs-gear { width: 34px; height: 34px; font-size: 15px; } }
   .fs-banner { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 100011; background: #ffd23f; color: #2a1145; font: 800 14px Manrope, system-ui, sans-serif;
     padding: 10px 16px; border-radius: 12px; box-shadow: 0 10px 30px #0008; max-width: min(520px, 92vw); text-align: center; }
   .fs-banner[hidden] { display: none; }`;
@@ -61,6 +62,14 @@
     if (name && typeof avatar === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(avatar)) {
       const img = new Image(); img.src = avatar; img.alt = ''; btn.prepend(img);
     } else if (name && avatar) btn.textContent = '👤 ' + name;
+    const T = window.FreasyTitles, tid = name && T && T.equipped();
+    if (tid) {
+      const [icon, ...rest] = T.name(tid).split(' ');
+      const chip = document.createElement('span'); chip.className = 'fs-ttl'; chip.setAttribute('translate', 'no');
+      chip.title = rest.join(' ');
+      chip.append(icon, Object.assign(document.createElement('span'), { className: 'fs-tn', textContent: ' ' + rest.join(' ') }));
+      btn.appendChild(chip);
+    }
     btn.classList.toggle('in', !!name);
     btn.setAttribute('aria-label', name ? 'Аккаунт ' + name : 'Войти или зарегистрироваться');
     banner.hidden = !!name || !askLogin;
@@ -72,6 +81,7 @@
     acc.open();
   }
   btn.addEventListener('click', () => openLogin());
+  addEventListener('freasy:titles', render);
 
   // Без входа клик по игре открывает вход, а после входа — эту игру.
   document.addEventListener('click', (e) => {
