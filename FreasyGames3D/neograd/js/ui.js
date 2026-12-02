@@ -111,7 +111,7 @@
   $('taxiGo').addEventListener('click', () => { const m = G.taxiPick; if (m && G.taxiTo(m.x, m.z, m.text)) G.closeScreen(); });
 
   // ---------- окна ----------
-  const SCREENS = ['menu', 'online', 'settings', 'help', 'pause', 'dead', 'brief', 'shop', 'mapScreen', 'venue', 'garageScreen'];
+  const SCREENS = ['menu', 'worlds', 'online', 'settings', 'help', 'pause', 'dead', 'brief', 'shop', 'mapScreen', 'venue', 'garageScreen'];
   function showScreen(id) {
     for (const s of SCREENS) $(s).hidden = s !== id;
     G.paused = G.state === 'play' && !!id;
@@ -154,7 +154,7 @@
   };
   G.openPause = function () {
     if (G.state !== 'play' || G.paused) return;
-    $('pauseInfo').textContent = `Заданий: ${G.done.size} из ${G.MISSIONS.length} · тайников: ${G.foundPkgs.size} из ${G.PKGS.length} · ${fmt(G.money)}${G.online ? ' · комната «' + G.online.room + '»' : ''}`;
+    $('pauseInfo').textContent = `${G.worldName ? '🌍 ' + G.worldName() + ' · ' : ''}Заданий: ${G.done.size} из ${G.MISSIONS.length} · тайников: ${G.foundPkgs.size} из ${G.PKGS.length} · ${fmt(G.money)}${G.online ? ' · комната «' + G.online.room + '»' : ''}`;
     $('pCancel').hidden = !G.activeMission();
     showScreen('pause'); if (G.save) G.save();
   };
