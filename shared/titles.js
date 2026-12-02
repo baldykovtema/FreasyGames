@@ -191,21 +191,18 @@
     let timer = 0;
     const close = () => { clearTimeout(timer); box.classList.remove('in'); setTimeout(() => { box.remove(); next(); }, 300); };
     const wait = (ms) => { clearTimeout(timer); timer = setTimeout(close, ms); };
-    box.addEventListener('pointerenter', () => clearTimeout(timer));
-    box.addEventListener('pointerleave', () => wait(3500));
     const wear = box.querySelector('.ft-wear');
     if (equipped() === t.id) wear.remove();
     wear.addEventListener('click', async () => {
       wear.textContent = '…';
       try { await equip(t.id); wear.replaceWith(Object.assign(document.createElement('span'), { className: 'ft-ok', textContent: L('✓ Надет', '✓ Equipped') })); }
       catch { wear.textContent = L('Ошибка', 'Error'); }
-      wait(2200);
     });
     box.querySelector('.ft-x').addEventListener('click', () => { if (location.href.split('#')[0] === SETTINGS.split('#')[0]) { location.hash = 'titles'; close(); } else window.open(SETTINGS, catalog ? '_self' : '_blank'); });
     document.body.appendChild(box);
     try { if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(40); } catch { /* нет вибрации */ }
     requestAnimationFrame(() => requestAnimationFrame(() => box.classList.add('in')));
-    wait(7000);
+    wait(6700); // уведомление всегда исчезает через 6.7 сек
   }
 
   // ---------- учёт действий ----------
