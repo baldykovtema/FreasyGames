@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=2"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-snezhki"></script>
+<script src="../../shared/fx.js" data-mute="snezhki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Снежки 3D — FreasyGames 3D</title>
+<meta name="description" content="Снежки 3D на FreasyGames: объёмные снежные крепости в три ряда, ребята в вязаных шапках выглядывают и замахиваются — попади снежком и пригнись за своей стенкой. Общие рекорды с обычными Снежками.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>#c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Снежки <span>3D</span></h1>
+    <p>Ребята выглядывают из-за снежных крепостей. Нажми на того, кто высунулся, — полетит снежок. Чем дальше крепость, тем больше очков и тем дольше летит снежок, так что целься с упреждением.</p>
+    <p>Кто замахнулся — сейчас бросит. Пригнись за своей стенкой, а заодно слепишь новые снежки. Малышей с белым флажком не трогай, а сани с подарком — лови! Три попадания в тебя — и бой окончен.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · попаданий за бой: <b id="hitsStart">0</b></p>
+    <button class="play" id="go" type="button">В бой ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на цель — бросок · держи палец на своей стенке внизу или пробел — пригнуться и лепить снежки · рекорды общие с обычными Снежками</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Тебя завалили снегом</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Попаданий: <b id="hitsOver">0</b> · лучшая серия: <b id="comboOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · попаданий за бой: <b id="bestHitsOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё бой ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script src="../../shared/rewards.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  const LIVES = 3, AMMO = 6;
+  // Three rows of snow forts, far to near, in metres in front of the player; points for a hit as in the 2D game.
+  const ROWS = [{ z: -14, pts: 30 }, { z: -9.5, pts: 20 }, { z: -6, pts: 10 }];
+  const FORTS = [[0, 0.13], [0, 0.38], [0, 0.62], [0, 0.87], [1, 0.3], [1, 0.7], [2, 0.16], [2, 0.5], [2, 0.84]].map(([row, u], i) => ({ i, row, u, x: 0, sc: 1 }));
+  const HATS = ['#e0303f', '#3a6bff', '#5df2a5', '#ffd23f', '#bca0ff', '#ff9a3d'];
+  const KID_H = 1.47, FORT_H = 0.98, WALL_Z = -1.25, EYE = 3, EYE_DUCK = 1.05;
+
+  // the records are shared with the 2D Snowball Fight
+  let best = +store.get('snezhki-best', 0) || 0, bestHits = +store.get('snezhki-best-hits', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('snezhki-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('snezhki-muted', '0') === '1';
+  FX.muted = () => muted || state !== 'play';
+  let W = 0, H = 0, dpr = 1;
+  // kid: {fort, p, phase, t, hold, wind, flag, hat, hit}; shot: my snowball {x, y, t, dur, from, to}; inc: snowball coming at me {kid, t, dur, tx, from}
+  let state = 'start', kids = [], shots = [], inc = [], splats = [], blots = [], parts = [], sled = null;
+  let score = 0, hits = 0, combo = 0, bestCombo = 0, lives = LIVES, ammo = AMMO, duck = 0, ducking = false, reload = 0, spawnT = 0, sledT = 0, time = 0, msg = null, level = 1, hurt = 0;
+  const keys = new Set(); let duckPointer = null;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, slide = 1, delay = 0) {
+    if (muted || state !== 'play' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f * slide, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function crunch(d, v, freq) {
+    if (muted || !ac || state !== 'play') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 3);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start();
+  }
+  const sfx = {
+    throw: () => tone(500, 0.12, 'sine', 0.05, 0.5),
+    hit: (n) => { crunch(0.18, 0.5, 2400); tone(660 * Math.pow(2, Math.min(n, 10) / 12), 0.1, 'triangle', 0.05, 1, 0.04); },
+    fort: () => crunch(0.16, 0.35, 900),
+    snow: () => crunch(0.1, 0.2, 700),
+    wall: () => crunch(0.2, 0.55, 700),
+    ouch: () => { crunch(0.3, 0.7, 1600); tone(300, 0.3, 'sawtooth', 0.05, 0.5); },
+    wind: () => tone(900, 0.1, 'sine', 0.025, 1.4),
+    pack: () => crunch(0.05, 0.15, 1200),
+    gift: () => [0, 4, 7, 12].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.12, 'triangle', 0.05, 1, i * 0.06)),
+    flag: () => tone(220, 0.35, 'square', 0.05, 0.7),
+  };
+
+  // ——— 3D ———
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Сыграй в обычные Снежки.</p><a class="play" style="text-decoration:none;display:block" href="../../snezhki/">Обычные Снежки ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  // a winter sky at dusk
+  scene.background = canvasTex(4, 256, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#4a6fc6'); gr.addColorStop(0.55, '#9fb2e6'); gr.addColorStop(1, '#f3c6d8'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  scene.fog = new THREE.Fog('#e9d6e6', 26, 75);
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.05, 200);
+  scene.add(new THREE.HemisphereLight('#ffffff', '#9fb2d8', 0.75));
+  const sun = new THREE.DirectionalLight('#ffe2c2', 0.8); sun.position.set(-10, 9, 2); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, near: 1, far: 60 }); sun.target.position.set(0, 0, -10); scene.add(sun, sun.target);
+  const snowM = new THREE.MeshLambertMaterial({ color: '#f6f9ff' }), shadeM = new THREE.MeshLambertMaterial({ color: '#dfe8f7' });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshLambertMaterial({ color: '#d9e5f7' })); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  // the low sun, hills and a dark fir forest far away
+  const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(5, 32), new THREE.MeshBasicMaterial({ color: '#fff4c9', fog: false })); sunDisc.position.set(30, 22, -120); scene.add(sunDisc);
+  for (let i = 0; i < 9; i++) { const h = new THREE.Mesh(new THREE.SphereGeometry(20 + (i % 3) * 6, 24, 12), snowM); h.scale.y = 0.35; h.position.set(-80 + i * 20, -2, -52 - (i % 2) * 10); scene.add(h); }
+  const firM = new THREE.MeshLambertMaterial({ color: '#2c5a5a' }), firG = new THREE.ConeGeometry(1, 3, 7);
+  for (let i = 0; i < 70; i++) { const f = new THREE.Mesh(firG, firM), s = 1 + ((i * 37) % 5) * 0.35; f.scale.set(s, s, s); f.position.set(-50 + ((i * 97.3) % 100), 1.5 * s, -24 - ((i * 53) % 12)); scene.add(f); }
+  // snow forts: a wall of packed blocks with crenels
+  const blockTex = canvasTex(128, 64, (c, w, h) => { c.fillStyle = '#f9fbff'; c.fillRect(0, 0, w, h); c.strokeStyle = '#a9bfe0'; c.lineWidth = 3; for (let r = 0; r < 3; r++) { const y = r * h / 3; c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); for (let k = 0; k < 4; k++) { const x = (k + (r % 2) * 0.5) * w / 4; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + h / 3); c.stroke(); } } });
+  const fortM = new THREE.MeshLambertMaterial({ map: blockTex });
+  function makeFort() {
+    const gr = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.8, 0.7), fortM); body.position.y = 0.4; body.castShadow = body.receiveShadow = true; gr.add(body);
+    for (let i = 0; i < 4; i++) { const c = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.2, 0.7), fortM); c.position.set(-0.9 + i * 0.6, 0.9, 0); c.castShadow = true; gr.add(c); }
+    const pile = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), snowM); pile.position.set(1.4, 0.13, 0.3); gr.add(pile);
+    scene.add(gr); return gr;
+  }
+  const fortMeshes = FORTS.map(makeFort);
+  // my own wall right in front of the camera
+  const wallTex = canvasTex(512, 128, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#ffffff'); gr.addColorStop(1, '#c6d9f2'); c.fillStyle = gr; c.fillRect(0, 0, w, h); c.strokeStyle = '#9fb6da'; c.lineWidth = 5; for (let r = 0; r < 3; r++) { const y = r * h / 3; c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); for (let k = 0; k < 9; k++) { const x = (k + (r % 2) * 0.5) * w / 8; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + h / 3); c.stroke(); } } });
+  const wall = new THREE.Group(); scene.add(wall);
+  const wallBody = new THREE.Mesh(new THREE.BoxGeometry(9, 1.16, 0.12), new THREE.MeshLambertMaterial({ map: wallTex })); wallBody.position.set(0, 0.58, 0.19); wall.add(wallBody);
+  // a lumpy snow ridge along the top
+  for (let i = 0; i < 40; i++) { const c = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 6), snowM); c.scale.set(1.6, 0.3, 1.3); c.position.set(-4.4 + i * 0.225, 1.13, 0.19); c.scale.z = 0.6; wall.add(c); }
+  wall.position.z = WALL_Z;
+  // a kid in a puffy jacket and a knitted hat with a pompom
+  const skinM = new THREE.MeshLambertMaterial({ color: '#f2c29b' }), eyeM = new THREE.MeshBasicMaterial({ color: '#2b2d3d' }), whiteM = new THREE.MeshLambertMaterial({ color: '#ffffff' });
+  const bodyG = new THREE.CylinderGeometry(0.3, 0.38, 0.78, 14), headG = new THREE.SphereGeometry(0.27, 18, 14), hatG = new THREE.SphereGeometry(0.29, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), pomG = new THREE.SphereGeometry(0.09, 10, 8), scarfG = new THREE.TorusGeometry(0.24, 0.07, 8, 18), eyeG = new THREE.SphereGeometry(0.035, 8, 6), ballG = new THREE.SphereGeometry(0.11, 12, 10), armG = new THREE.CylinderGeometry(0.07, 0.07, 0.5, 8);
+  function makeKid(k) {
+    const gr = new THREE.Group(), coat = new THREE.MeshLambertMaterial({ color: k.flag ? '#ff9ac8' : k.hat });
+    const body = new THREE.Mesh(bodyG, coat); body.position.y = 0.39; body.castShadow = true; gr.add(body);
+    const scarf = new THREE.Mesh(scarfG, new THREE.MeshLambertMaterial({ color: k.hat === '#ffd23f' ? '#e0303f' : '#ffd23f' })); scarf.rotation.x = Math.PI / 2; scarf.position.y = 0.8; gr.add(scarf);
+    const head = new THREE.Mesh(headG, skinM); head.position.y = 1.04; head.castShadow = true; gr.add(head);
+    const hat = new THREE.Mesh(hatG, coat); hat.position.y = 1.08; gr.add(hat);
+    const brim = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.05, 6, 18), whiteM); brim.rotation.x = Math.PI / 2; brim.position.y = 1.09; gr.add(brim);
+    const pom = new THREE.Mesh(pomG, whiteM); pom.position.y = 1.4; gr.add(pom);
+    const eyes = []; for (const s of [-1, 1]) { const e = new THREE.Mesh(eyeG, eyeM); e.position.set(s * 0.09, 1.06, 0.24); gr.add(e); eyes.push(e); }
+    const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.015, 6, 12, Math.PI), eyeM); mouth.position.set(0, 0.97, 0.25); mouth.rotation.z = Math.PI; gr.add(mouth);
+    // the throwing arm with a snowball, and the white flag of the little ones
+    const arm = new THREE.Group(); arm.position.set(0.32, 0.62, 0); const armM = new THREE.Mesh(armG, coat); armM.position.y = 0.25; arm.add(armM); const ball = new THREE.Mesh(ballG, whiteM); ball.position.y = 0.55; arm.add(ball); arm.visible = false; gr.add(arm);
+    let flag = null;
+    if (k.flag) { flag = new THREE.Group(); const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.4, 6), new THREE.MeshLambertMaterial({ color: '#8a5a2b' })); pole.position.y = 0.7; flag.add(pole); const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.32), new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide })); cloth.position.set(0.26, 1.22, 0); flag.add(cloth); flag.position.set(0.42, 0.3, 0.05); gr.add(flag); gr.scale.setScalar(0.82); }
+    const splat = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), whiteM); splat.scale.z = 0.5; splat.position.set(0.05, 1.1, 0.24); splat.visible = false; gr.add(splat);
+    const stars = []; for (let i = 0; i < 3; i++) { const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.06), new THREE.MeshBasicMaterial({ color: '#ffd23f' })); s.visible = false; gr.add(s); stars.push(s); }
+    scene.add(gr);
+    return { gr, arm, flag, splat, stars, eyes, base: k.flag ? 0.82 : 1 };
+  }
+  function dropKid(k) { if (!k.m) return; scene.remove(k.m.gr); k.m.gr.traverse((o) => { if (o.material && o.material !== skinM && o.material !== eyeM && o.material !== whiteM && o.material !== snowM) o.material.dispose(); }); k.m = null; }
+  // the sled with a present that rushes along behind the far forts
+  const sledG = new THREE.Group(); scene.add(sledG); sledG.visible = false;
+  { const wood = new THREE.MeshLambertMaterial({ color: '#8a5a2b' }); for (const s of [-1, 1]) { const r = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 0.06), wood); r.position.set(0, 0.05, s * 0.32); sledG.add(r); const tip = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.03, 6, 10, Math.PI), wood); tip.position.set(0.75, 0.2, s * 0.32); tip.rotation.z = -Math.PI / 2; sledG.add(tip); }
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.12, 0.75), new THREE.MeshLambertMaterial({ color: '#c0392b' })); deck.position.y = 0.2; sledG.add(deck);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.55, 0.55), new THREE.MeshLambertMaterial({ color: '#5df2a5' })); box.position.y = 0.55; sledG.add(box); sledG.userData.box = box;
+    const red = new THREE.MeshLambertMaterial({ color: '#e0303f' }); const r1 = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.57, 0.12), red); r1.position.y = 0.55; sledG.add(r1); const r2 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.57, 0.57), red); r2.position.y = 0.55; sledG.add(r2);
+    sledG.traverse((o) => { if (o.isMesh) o.castShadow = true; }); }
+  // snowballs in flight and splats of snow
+  const flyM = new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#223355', emissiveIntensity: 0.15 }), flyG = new THREE.SphereGeometry(0.11, 14, 10);
+  const flyPool = []; function flyMesh(i) { while (flyPool.length <= i) { const m = new THREE.Mesh(flyG, flyM); m.castShadow = true; scene.add(m); flyPool.push(m); } return flyPool[i]; }
+  const splatG = new THREE.SphereGeometry(1, 10, 6), splatPool = [];
+  function splatMesh(i) { while (splatPool.length <= i) { const m = new THREE.Mesh(splatG, new THREE.MeshLambertMaterial({ color: '#ffffff', transparent: true })); scene.add(m); splatPool.push(m); } return splatPool[i]; }
+  // falling snow
+  const flakeGeo = new THREE.BufferGeometry(), FN = 700, fp = new Float32Array(FN * 3);
+  for (let i = 0; i < FN; i++) { fp[i * 3] = (Math.random() - 0.5) * 40; fp[i * 3 + 1] = Math.random() * 14; fp[i * 3 + 2] = -Math.random() * 22; }
+  flakeGeo.setAttribute('position', new THREE.BufferAttribute(fp, 3));
+  const flakes = new THREE.Points(flakeGeo, new THREE.PointsMaterial({ color: '#ffffff', size: 0.07, transparent: true, opacity: 0.85 })); scene.add(flakes);
+
+  const v3 = new THREE.Vector3(), ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  const project = (x, y, z) => { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; };
+  const fortZ = (f) => ROWS[f.row].z, kidZ = (f) => ROWS[f.row].z - 0.55;
+  // the visible part of a kid above its fort, on screen: [x, top, bottom, half width]
+  function kidBox(k) {
+    const f = k.fort, s = f.sc * k.m.base, y0 = kidY(k), top = y0 + KID_H * s, fortTop = FORT_H * f.sc;
+    const [x, ty] = project(f.x, top, kidZ(f)), [, by] = project(f.x, fortTop, fortZ(f)), [rx] = project(f.x + 0.42 * s, top, kidZ(f));
+    return [x, ty, by, Math.abs(rx - x)];
+  }
+  // hidden below the fort's top, then up to the shoulders
+  const kidY = (k) => (-1.5 + k.p * 1.85) * k.fort.sc * k.m.base;
+  function fortBox(f) { const [x, ty] = project(f.x, FORT_H * f.sc, fortZ(f) + 0.35), [, by] = project(f.x, 0, fortZ(f) + 0.35), [rx] = project(f.x + 1.2 * f.sc, 0, fortZ(f) + 0.35); return [x, ty, by, Math.abs(rx - x)]; }
+  // the screen height of the top of my own wall
+  const wallY = () => project(0, 1.16 * wall.scale.y, WALL_Z + 0.25)[1];
+  function place() {
+    const portrait = W / H < 0.9;
+    camera.fov = portrait ? 72 : 52; camera.aspect = W / H; camera.updateProjectionMatrix();
+    // standing on a mound behind my wall I look down at the forts; ducking drops me behind the wall
+    const tilt = Math.atan2(EYE - 0.35, 12);
+    camera.position.set(0, EYE + (EYE_DUCK - EYE) * duck, 0.05); camera.lookAt(0, 0.35 + duck * 1.2, -12); camera.updateMatrixWorld();
+    // the wall is just tall enough for its top to sit at 86% of the screen height when standing
+    const below = tilt + Math.atan(0.72 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))), top = EYE - (-WALL_Z - 0.25) * Math.tan(below);
+    wall.scale.y = Math.max(0.6, top / 1.16);
+    // spread the forts across the view; on a narrow screen they shrink, like in the 2D game
+    const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+    for (const f of FORTS) { const d = -ROWS[f.row].z, vis = 2 * d * tanH * 0.95, span = Math.min(vis, d * 1.25); f.x = (f.u - 0.5) * span; f.sc = Math.max(0.4, Math.min(1.1, span * 0.125 + (2 - f.row) * 0.05)); }
+  }
+
+  // ——— Game ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  function reset() {
+    for (const k of kids) dropKid(k);
+    kids = []; shots = []; inc = []; splats = []; blots = []; parts = []; sled = null;
+    score = 0; hits = 0; combo = 0; bestCombo = 0; lives = LIVES; ammo = AMMO; duck = 0; ducking = false; reload = 0; spawnT = 0.6; sledT = rnd(14, 20); msg = null; level = 1; hurt = 0;
+  }
+  function spawn() {
+    const busy = new Set(kids.map((k) => k.fort.i)), free = FORTS.filter((f) => !busy.has(f.i));
+    if (!free.length) return;
+    const fort = free[Math.floor(Math.random() * free.length)], lv = level - 1;
+    const flag = level >= 2 && Math.random() < 0.13;
+    const hold = Math.max(0.75, rnd(1.2, 2.1) - lv * 0.08);
+    // some kids only peek, some wind up and throw
+    const willThrow = !flag && Math.random() < Math.min(0.8, 0.32 + lv * 0.06);
+    const k = { fort, p: 0, phase: 'rise', t: 0, hold, wind: willThrow ? hold * rnd(0.3, 0.5) : -1, thrown: false, flag, hat: HATS[Math.floor(Math.random() * HATS.length)], hit: 0, blink: rnd(0, 3) };
+    k.m = makeKid(k); kids.push(k);
+  }
+  function say(text, color) { msg = { text, color, t: 0 }; }
+  // where a tap points in the scene: the first fort, kid, sled or bit of snow the ray meets
+  const hitTargets = () => [...fortMeshes, ...kids.map((k) => k.m.gr), sledG, ground];
+  function worldAt(x, y) {
+    ndc.set(x / W * 2 - 1, -(y / H) * 2 + 1); ray.setFromCamera(ndc, camera);
+    const hit = ray.intersectObjects(hitTargets(), true)[0];
+    return hit ? hit.point.clone() : ray.ray.at(40, new THREE.Vector3());
+  }
+  function throwAt(x, y) {
+    if (state !== 'play' || ducking || duck > 0.2) return;
+    if (ammo <= 0) { say('Нет снежков — пригнись!', '#ff9a9a'); FX.on('nope'); return; }
+    if (y > wallY() - 10) return;
+    ammo--; sfx.throw();
+    const depth = Math.max(0, Math.min(1, (H * 0.86 - y) / (H * 0.6))), to = worldAt(x, y);
+    shots.push({ x, y, t: 0, dur: 0.2 + depth * 0.42, from: new THREE.Vector3((x / W - 0.5) * 0.6, camera.position.y - 0.7, -0.6), to });
+  }
+  function addSplat(p, r, wallHit) { splats.push({ p: p.clone(), r, t: 0, wall: wallHit }); }
+  function land(s) {
+    // the nearest kid whose head or body covers the point is hit; a fort in the way catches the snowball
+    for (const f of [...FORTS].sort((a, b) => b.row - a.row)) {
+      const k = kids.find((q) => q.fort === f && q.p > 0.35 && !q.hit);
+      if (k) { const [x, top, bot, hw] = kidBox(k); if (Math.abs(s.x - x) < hw * 1.15 && s.y > top - hw * 0.3 && s.y < bot + 4) { hitKid(k, s); return; } }
+      const [fx, fy, fb, fw] = fortBox(f);
+      if (Math.abs(s.x - fx) < fw && s.y > fy - 2 && s.y < fb) { addSplat(s.to, 0.16 + 0.05 * (2 - f.row), false); puff(s.x, s.y, 10); sfx.fort(); combo = 0; return; }
+    }
+    if (sled && !sled.hit) { const [x, y] = project(sled.x, 0.5, sled.z), [rx] = project(sled.x + 0.8, 0.5, sled.z); const hw = Math.abs(rx - x); if (Math.abs(s.x - x) < hw * 1.2 && Math.abs(s.y - y) < hw * 0.9) { sled.hit = true; score += 50; ammo = AMMO; sfx.gift(); say('Подарок! +50', '#ffd23f'); FX.on('big', 0, x, y); return; } }
+    addSplat(s.to, 0.2, false); puff(s.x, s.y, 8); sfx.snow(); combo = 0;
+  }
+  function hitKid(k, s) {
+    k.hit = 1; k.phase = 'hit'; k.t = 0; puff(s.x, s.y, 16); k.m.splat.visible = true;
+    if (k.flag) { score = Math.max(0, score - 25); combo = 0; sfx.flag(); say('Это же малыш! −25', '#ff9a9a'); FX.on('nope'); return; }
+    combo++; bestCombo = Math.max(bestCombo, combo); hits++;
+    const pts = Math.round(ROWS[k.fort.row].pts * (1 + Math.min(combo - 1, 10) * 0.1)); score += pts; sfx.hit(combo);
+    FX.on(combo % 5 === 0 ? 'combo' : 'coin', combo, s.x, s.y); FX.text(s.x, s.y - 30, `+${pts}`, combo >= 3 ? '#ff9a3d' : '#3a6bff');
+    if (combo % 5 === 0) say(`Серия ${combo}!`, '#ffd23f');
+    const lv = 1 + Math.floor(hits / 8); if (lv > level) { level = lv; say(`Волна ${level}`, '#6fe3ff'); }
+  }
+  function puff(x, y, n) { for (let i = 0; i < n; i++) parts.push({ x, y, vx: rnd(-140, 140), vy: rnd(-180, 40), t: 0, life: rnd(0.35, 0.7), r: rnd(2, 4.5) }); }
+  function ouch() {
+    lives--; combo = 0; hurt = 1; sfx.ouch(); FX.shake(10, 350);
+    // snow sticks to the screen and slides off slowly
+    for (let i = 0; i < 6; i++) blots.push({ x: W / 2 + rnd(-W * 0.35, W * 0.35), y: H * rnd(0.25, 0.75), r: rnd(40, 90) * Math.min(1.4, W / 500), t: 0, seed: Math.random() * 6 });
+    say('Попали!', '#ff9a9a');
+    if (lives <= 0) { state = 'dying'; setTimeout(over, 1100); }
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; hurt = Math.max(0, hurt - dt * 1.5);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 500 * dt; } parts = parts.filter((p) => p.t < p.life);
+    for (const s of splats) s.t += dt; splats = splats.filter((s) => s.t < 2.5);
+    for (const b of blots) { b.t += dt; b.y += dt * 10 * b.t; } blots = blots.filter((b) => b.t < 3);
+    if (state !== 'play' && state !== 'dying') return;
+    // ducking behind the wall packs new snowballs
+    ducking = state === 'play' && (keys.size > 0 || !!duckPointer);
+    duck += ((ducking ? 1 : 0) - duck) * Math.min(1, dt * 14);
+    place();
+    if (ducking && ammo < AMMO) { reload += dt; if (reload > 0.32) { reload = 0; ammo++; sfx.pack(); } } else reload = 0;
+    // kids pop up, wind up, throw and hide
+    if (state === 'play') {
+      spawnT -= dt;
+      const most = Math.min(6, 2 + Math.floor((level - 1) / 2));
+      if (spawnT <= 0) { if (kids.length < most) spawn(); spawnT = Math.max(0.35, rnd(0.6, 1.3) - (level - 1) * 0.07); }
+    }
+    for (const k of kids) {
+      k.t += dt;
+      if (k.phase === 'rise') { k.p = Math.min(1, k.t / 0.22); if (k.p >= 1) { k.phase = 'up'; k.t = 0; } }
+      else if (k.phase === 'up') {
+        if (k.wind >= 0 && !k.thrown && k.t > k.wind + 0.5 && state === 'play') {
+          k.thrown = true; const f = k.fort, s = f.sc * k.m.base;
+          inc.push({ kid: k, t: 0, dur: Math.max(0.6, 1.15 - (level - 1) * 0.04) - k.fort.row * 0.08, tx: W / 2 + rnd(-W * 0.2, W * 0.2), from: new THREE.Vector3(f.x + 0.35 * s, kidY(k) + 1.25 * s, kidZ(f) + 0.2) });
+          sfx.wind();
+        }
+        if (k.t > k.hold) { k.phase = 'sink'; k.t = 0; }
+      } else if (k.phase === 'sink') { k.p = Math.max(0, 1 - k.t / 0.2); if (k.p <= 0) k.gone = true; }
+      else if (k.phase === 'hit') { if (k.t > 0.55) { k.p = Math.max(0, k.p - dt * 5); if (k.p <= 0) k.gone = true; } }
+    }
+    for (const k of kids) if (k.gone) dropKid(k);
+    kids = kids.filter((k) => !k.gone);
+    for (const s of shots) { s.t += dt; if (s.t >= s.dur && !s.done) { s.done = true; land(s); } } shots = shots.filter((s) => !s.done);
+    for (const b of inc) {
+      b.t += dt;
+      if (b.t >= b.dur && !b.done) {
+        b.done = true;
+        if (duck > 0.6) { sfx.wall(); puff(b.tx, wallY(), 18); addSplat(new THREE.Vector3((b.tx / W - 0.5) * 1.2, 1.16 * wall.scale.y - 0.35, WALL_Z + 0.27), 0.28, true); }
+        else ouch();
+      }
+    }
+    inc = inc.filter((b) => !b.done);
+    // now and then a sled with a present rushes along behind the far forts
+    sledT -= dt;
+    const far = FORTS.filter((f) => f.row === 0), edge = Math.max(...far.map((f) => Math.abs(f.x))) + 4;
+    if (sledT <= 0 && !sled && state === 'play') { const dir = Math.random() < 0.5 ? 1 : -1; sled = { x: -dir * edge, z: ROWS[0].z - 3, v: dir * edge * 2 / rnd(2.6, 3.4), hit: false, t: 0, lift: 0 }; sledT = rnd(16, 24); }
+    if (sled) { sled.t += dt; sled.x += sled.v * dt; if (sled.hit) sled.lift += dt * 3; if (Math.abs(sled.x) > edge + 1 || sled.lift > 5) sled = null; }
+  }
+  const total = () => score;
+  function over() {
+    if (state === 'over') return;
+    state = 'over';
+    const final = total(), run = { new_score: final, new_hits: hits }, record = final > best;
+    if (record) { best = final; store.set('snezhki-best', best); runs.score = run; if (final) setTimeout(() => FX.record(), 400); }
+    if (hits > bestHits) { bestHits = hits; store.set('snezhki-best-hits', bestHits); runs.hits = run; }
+    store.set('snezhki-runs', JSON.stringify(runs));
+    if (final) lb.submit(run);
+    FX.over();
+    $('final').textContent = final;
+    $('overText').innerHTML = (record && final ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(final);
+    $('hitsOver').textContent = hits; $('comboOver').textContent = bestCombo;
+    showBests(); $('over').hidden = false;
+    if (!chanceUsed && hits >= 10) chance.show();
+  }
+  let chanceUsed = false;
+  const chance = FreasyRewards.offer({ host: '#over .box', name: 'snezhki-continue', label: '🎬 Ещё жизнь за рекламу', onReward: () => {
+    chanceUsed = true; lives = 1; state = 'play'; $('over').hidden = true; inc = []; blots = []; ammo = AMMO;
+    for (const k of kids) if (k.phase !== 'hit') { k.phase = 'sink'; k.t = 0; }
+    spawnT = 1;
+  } });
+  function start() { unlockAudio(); reset(); state = 'play'; chanceUsed = false; chance.hide(); $('start').hidden = true; $('over').hidden = true; }
+
+  // ——— Drawing ———
+  function blob(x, y, r, seed, color) {
+    g.fillStyle = color; g.beginPath();
+    for (let i = 0; i <= 12; i++) { const a = i / 12 * Math.PI * 2, rr = r * (0.75 + 0.25 * Math.sin(seed * 7 + i * 2.3)); i ? g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr) : g.moveTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+    g.fill();
+  }
+  function drawBall(x, y, r) { const gr = g.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r); gr.addColorStop(0, '#ffffff'); gr.addColorStop(1, '#c9dbf3'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+  function draw() {
+    place();
+    FORTS.forEach((f, i) => { const m = fortMeshes[i]; m.position.set(f.x, 0, fortZ(f)); m.scale.setScalar(f.sc); });
+    for (const k of kids) {
+      const m = k.m, f = k.fort, s = f.sc * m.base, dizzy = k.phase === 'hit';
+      m.gr.position.set(f.x, kidY(k), kidZ(f)); m.gr.scale.setScalar(s); m.gr.rotation.y = Math.sin(time * 1.3 + f.i) * 0.15; m.gr.rotation.z = dizzy ? Math.sin(time * 14) * 0.12 : 0;
+      const blink = (time + k.blink) % 3 < 0.12; for (const e of m.eyes) e.scale.y = blink || dizzy ? 0.25 : 1;
+      const winding = k.wind >= 0 && !k.thrown && k.phase === 'up' && k.t > k.wind;
+      m.arm.visible = winding; if (winding) { const w = Math.min(1, (k.t - k.wind) / 0.5); m.arm.rotation.z = -0.3 + w * 0.2; m.arm.rotation.x = -w * 2.4; }
+      if (m.flag) m.flag.children[1].rotation.y = Math.sin(time * 8) * 0.4;
+      m.stars.forEach((st, i) => { st.visible = dizzy; const a = time * 6 + i * 2.1; st.position.set(Math.cos(a) * 0.32, 1.5, Math.sin(a) * 0.32); st.rotation.y = time * 4; });
+    }
+    sledG.visible = !!sled;
+    if (sled) { const s = FORTS[0].sc; sledG.position.set(sled.x, sled.lift, sled.z); sledG.scale.setScalar(Math.max(0.7, s)); sledG.rotation.y = sled.v > 0 ? 0 : Math.PI; sledG.userData.box.visible = !sled.hit; }
+    // my snowballs fly in an arc, theirs grow as they come
+    let n = 0;
+    for (const s of shots) { const t = s.t / s.dur, m = flyMesh(n++); m.visible = true; m.position.lerpVectors(s.from, s.to, t); m.position.y += Math.sin(t * Math.PI) * (1 + s.from.distanceTo(s.to) * 0.08); }
+    const eye = camera.position;
+    for (const b of inc) { const t = b.t / b.dur, e = t * t, m = flyMesh(n++); m.visible = true; const tx = (b.tx / W - 0.5) * 0.8; m.position.set(b.from.x + (eye.x + tx - b.from.x) * e, b.from.y + (eye.y - 0.25 - b.from.y) * e + Math.sin(t * Math.PI) * 1.4, b.from.z + (eye.z - 0.35 - b.from.z) * e); }
+    for (let i = n; i < flyPool.length; i++) flyPool[i].visible = false;
+    splats.forEach((s, i) => { const m = splatMesh(i); m.visible = true; m.position.copy(s.p); m.scale.set(s.r, s.r * 0.7, s.r * 0.35); m.material.opacity = Math.max(0, 1 - s.t / 2.5); });
+    for (let i = splats.length; i < splatPool.length; i++) splatPool[i].visible = false;
+    const fpos = flakeGeo.attributes.position.array;
+    for (let i = 0; i < FN; i++) { fpos[i * 3 + 1] -= 0.012 + (i % 5) * 0.003; fpos[i * 3] += Math.sin(time + i) * 0.004; if (fpos[i * 3 + 1] < 0) fpos[i * 3 + 1] = 14; }
+    flakeGeo.attributes.position.needsUpdate = true;
+    renderer.render(scene, camera);
+
+    // the flat layer: warnings, puffs, my pile of snowballs, snow on the screen, score
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    for (const b of inc) { const t = b.t / b.dur; if (t > 0.45 && Math.floor(time * 10) % 2) { const m = flyPool[shots.length + inc.indexOf(b)], [x, y] = project(m.position.x, m.position.y, m.position.z); g.fillStyle = '#ff5d5d'; g.font = '800 22px Manrope, system-ui'; g.textAlign = 'center'; g.fillText('⚠', x, y - 20 - t * 40); } }
+    for (const k of kids) if (k.flag || (k.wind >= 0 && !k.thrown && k.phase === 'up' && k.t > k.wind + 0.2)) { if (!k.flag) { const [x, top] = kidBox(k); g.fillStyle = '#ff5d5d'; g.font = '800 22px Manrope, system-ui'; g.textAlign = 'center'; g.fillText('!', x - 18, top + 6); } }
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = '#ffffff'; g.beginPath(); g.arc(p.x, p.y, p.r, 0, 7); g.fill(); }
+    g.globalAlpha = 1;
+    if (sled && !sled.hit && Math.floor(time * 4) % 2) { const [x, y] = project(sled.x, 1.3, sled.z); g.fillStyle = '#ffd23f'; g.font = '800 14px Manrope, system-ui'; g.textAlign = 'center'; g.fillText('+50', x, y); }
+    const r = 11, x0 = 22;
+    for (let i = 0; i < AMMO; i++) { const bx = x0 + i * (r * 2 + 5), by = H - 28; if (i < ammo) drawBall(bx, by, r); else { g.strokeStyle = '#7b9ccc88'; g.lineWidth = 2; g.setLineDash([4, 4]); g.beginPath(); g.arc(bx, by, r, 0, 7); g.stroke(); g.setLineDash([]); } }
+    if (ducking && ammo < AMMO) { const bx = x0 + ammo * (r * 2 + 5); g.fillStyle = '#ffffff'; g.beginPath(); g.arc(bx, H - 28, r * reload / 0.32, 0, 7); g.fill(); }
+    if (state === 'play') { g.fillStyle = '#3a4a7a'; g.font = '800 13px Manrope, system-ui'; g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(ducking ? 'лепим снежки…' : 'держи тут — пригнуться ↓', W - 16, H - 28); }
+    for (const b of blots) { g.globalAlpha = Math.max(0, Math.min(0.95, (3 - b.t) / 1.2)); blob(b.x, b.y, b.r, b.seed, '#ffffff'); blob(b.x - b.r * 0.2, b.y - b.r * 0.2, b.r * 0.5, b.seed + 1, '#eef4ff'); }
+    g.globalAlpha = 1;
+    if (hurt > 0) { g.fillStyle = `rgba(160,200,255,${hurt * 0.35})`; g.fillRect(0, 0, W, H); }
+    if (state !== 'start') {
+      g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#ffffff'; g.shadowBlur = 10;
+      g.fillStyle = '#1d2a55'; g.font = '800 32px Manrope, system-ui'; g.fillText(total(), W / 2, 96);
+      g.font = '800 14px Manrope, system-ui'; g.fillStyle = '#3a4a7a';
+      g.fillText(`${'♥'.repeat(Math.max(0, lives))} · попаданий ${hits}${combo >= 2 ? ' · серия ' + combo : ''} · волна ${level}`, W / 2, 118);
+      if (msg && msg.t < 1.3) {
+        const a = Math.min(1, (1.3 - msg.t) * 3); g.globalAlpha = a; g.shadowBlur = 0; g.font = '800 30px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.strokeText(msg.text, W / 2, H * 0.24); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, H * 0.24); g.globalAlpha = 1;
+      }
+      g.shadowBlur = 0;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+    renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; place();
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('hitsStart').textContent = $('bestHitsOver').textContent = bestHits; }
+
+  const lb = FreasyLeaderboard({
+    key: 'snezhki',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за один бой. Общая с обычными Снежками.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'hits', title: 'Попадания', column: 'best_hits', order: 'desc', note: 'Больше всего попаданий за один бой.', format: (v) => `❄️ ${v}` },
+    ],
+    bests: () => [runs.score, runs.hits].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  // a tap above the wall throws; holding on the wall itself ducks
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio();
+    if (state !== 'play' || lb.isOpen()) return;
+    if (e.clientY > H * 0.84 || e.clientY > wallY() - 6) { duckPointer = e.pointerId; cv.setPointerCapture(e.pointerId); return; }
+    throwAt(e.clientX, e.clientY);
+  });
+  const up = (e) => { if (e.pointerId === duckPointer) duckPointer = null; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  const DUCK = new Set(['Space', 'ArrowDown', 'KeyS', 'ShiftLeft', 'ShiftRight']);
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (state === 'play' && DUCK.has(e.code)) { e.preventDefault(); keys.add(e.code); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  addEventListener('keyup', (e) => keys.delete(e.code));
+  addEventListener('blur', () => { keys.clear(); duckPointer = null; });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('snezhki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset();
+  // #preview: a snowball fight in full swing, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); score = 640; hits = 21; combo = 6; lives = 2; ammo = 4; level = 3;
+    const mk = (i, extra) => { const k = Object.assign({ fort: FORTS[i], p: 1, phase: 'up', t: 0.2, hold: 9, wind: -1, thrown: false, flag: false, hat: HATS[i % HATS.length], hit: 0, blink: 1 }, extra); k.m = makeKid(k); return k; };
+    kids = [mk(1), mk(3, { wind: 0, t: 0.45 }), mk(4, { phase: 'hit', t: 0.1, hit: 1 }), mk(6, { flag: true }), mk(8)];
+    kids[2].m.splat.visible = true;
+    place();
+    shots = [{ x: 0, y: 0, t: 0.32, dur: 0.6, from: new THREE.Vector3(0.2, EYE - 0.7, -0.6), to: new THREE.Vector3(FORTS[1].x, 1.2, ROWS[0].z) }];
+    inc = [{ kid: kids[1], t: 0.62, dur: 1.1, tx: W * 0.6, from: new THREE.Vector3(FORTS[3].x, 1.4, ROWS[0].z) }];
+    sled = { x: FORTS[2].x + 1.6, z: ROWS[0].z - 3, v: 1, hit: false, t: 0, lift: 0 }; sledT = 99;
+    splats = [{ p: new THREE.Vector3(FORTS[7].x + 0.5, 0.6, ROWS[2].z + 0.38), r: 0.2, t: 0 }];
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__snezhki3d = { get state() { return state; }, get kids() { return kids; }, get score() { return score; }, get hits() { return hits; }, get lives() { return lives; }, get ammo() { return ammo; }, get inc() { return inc; }, get shots() { return shots; }, kidBox, fortBox, wallY, throwAt, start, keys, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

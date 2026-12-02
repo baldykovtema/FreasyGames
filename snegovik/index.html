@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=2"></script>
+<script src="../shared/i18n.js?v=3" data-game="snegovik"></script>
+<script src="../shared/fx.js" data-mute="snegovik-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Снеговик — FreasyGames</title>
+<meta name="description" content="Снеговик на FreasyGames: катай снежный ком по двору — он растёт там, где лежит свежий снег. Слепи основу, туловище и голову в правильных пропорциях, найди морковку, ведро, шарф и угольки и построй самого высокого снеговика.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #171225; background: #bca0ff; border: 0; border-radius: 14px; padding: 12px 18px; cursor: pointer; white-space: nowrap; box-shadow: 0 10px 30px #0006; }
+  .bar button:disabled { opacity: .4; cursor: default; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden><button id="done" type="button">Готово ✓</button></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">⛄ Новая игра</div>
+    <h1><span>Снеговик</span></h1>
+    <p>Катай снежный ком по двору: там, где лежит свежий снег, он растёт, а за ним остаётся тропинка. Слепи по очереди основу, туловище и голову — на каждый ком своё время.</p>
+    <p>Каждый следующий ком должен быть меньше прежнего, лучше всего — на четверть: пунктир покажет идеальный размер. Слишком большая голова — и снеговик упадёт! Морковка, ведро, шарф и угольки дают бонус, а об ёлки и собаку ком теряет снег.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · самый высокий: <b id="heightStart">0</b> см</p>
+    <button class="play" id="go" type="button">Лепить ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Держи палец на экране — ком покатится туда · или стрелки / WASD · «Готово» или пробел — ком слеплен</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Снеговик готов</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Рост: <b id="heightOver">0</b> см · пропорции: <b id="propOver">×1</b> · находки: <b id="itemsOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · самый высокий: <b id="bestHeightOver">0</b> см</p>
+    <button class="play" id="again" type="button">Ещё снеговика ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // The yard is measured in cells; one cell is 25 cm. Snow lies in a finer grid, SUB pieces to a cell side.
+  const SUB = 4, DEPTH = 0.1, R0 = 0.3, CM = 25, IDEAL = 0.75;
+  const PHASES = [{ name: 'Основа', time: 26 }, { name: 'Туловище', time: 21 }, { name: 'Голова', time: 16 }];
+  const ITEMS = [{ id: 'carrot', name: 'Морковка' }, { id: 'bucket', name: 'Ведро' }, { id: 'scarf', name: 'Шарф' }, { id: 'coal', name: 'Угольки' }];
+
+  let best = +store.get('snegovik-best', 0) || 0, bestHeight = +store.get('snegovik-best-height', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('snegovik-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('snegovik-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, cell = 30, cols = 12, rows = 24, ox = 0, oy = 0;
+  // ball: {x, y, vx, vy, r, pts}; obstacles: {x, y, r, type}; dog: {x, y, vx, vy, t, cool, mood}; pickup: {x, y, id, t}
+  let state = 'start', phase = 0, left = 0, balls = [], ball = null, snow = null, snowCv = null, snowImg = null, snowDirty = true, obstacles = [], dog = null, pickup = null, pickT = 0, items = [], parts = [], msg = null, time = 0, show = null, tick = 0;
+  const keys = new Set(); let ptr = null;
+
+  // ——— Sound ———
+  let ac = null, rollN = null, rollG = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function crunch(d, v, freq) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 3);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start();
+  }
+  // the soft crunch of a snowball rolling over fresh snow
+  function roll(level) {
+    if (!ac) return;
+    if (level > 0 && !rollN && !muted) {
+      const b = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), a = b.getChannelData(0); for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * (0.5 + 0.5 * Math.sin(i / 900));
+      rollN = ac.createBufferSource(); rollN.buffer = b; rollN.loop = true; const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 0.6;
+      rollG = ac.createGain(); rollG.gain.value = 0; rollN.connect(f).connect(rollG).connect(ac.destination); rollN.start();
+    }
+    if (rollG) rollG.gain.setTargetAtTime(level > 0 && !muted ? Math.min(0.25, level) : 0, ac.currentTime, 0.06);
+    if (level <= 0 && rollN && state !== 'play') { const n = rollN; rollN = null; setTimeout(() => { try { n.stop(); } catch {} }, 300); }
+  }
+  const sfx = {
+    bump: () => { crunch(0.25, 0.6, 900); tone(140, 0.15, 'sine', 0.1, 0.6); },
+    bite: () => { tone(520, 0.08, 'square', 0.05, 1.4); tone(660, 0.08, 'square', 0.05, 1.4, 0.1); crunch(0.15, 0.4, 1600); },
+    item: () => [0, 4, 7, 12].forEach((s, i) => tone(659 * Math.pow(2, s / 12), 0.1, 'triangle', 0.06, 1, i * 0.05)),
+    done: () => [0, 7, 12].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.14, 'sine', 0.07, 1, i * 0.08)),
+    tick: () => tone(1200, 0.04, 'square', 0.03),
+    stack: (i) => { crunch(0.22, 0.6, 700); tone(300 + i * 120, 0.12, 'triangle', 0.06); },
+    fall: () => { crunch(0.6, 0.8, 600); tone(300, 0.6, 'sawtooth', 0.05, 0.3); },
+  };
+
+  // ——— The yard ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  function layout() {
+    // the yard always holds about 300 cells, shaped like the screen
+    const asp = W / Math.max(1, H - 60);
+    cols = Math.max(10, Math.round(Math.sqrt(300 * asp))); rows = Math.max(10, Math.round(300 / cols));
+    cell = Math.min(W / cols, (H - 10) / rows); ox = (W - cols * cell) / 2; oy = (H - rows * cell) / 2;
+  }
+  function makeYard() {
+    snow = new Float32Array(cols * SUB * rows * SUB).fill(1);
+    // a little unevenness, so the trails look natural
+    for (let i = 0; i < snow.length; i++) snow[i] = 0.82 + Math.random() * 0.18;
+    snowCv = document.createElement('canvas'); snowCv.width = cols * SUB; snowCv.height = rows * SUB; snowImg = snowCv.getContext('2d').createImageData(cols * SUB, rows * SUB); snowDirty = true;
+    obstacles = [];
+    const free = (x, y, r) => Math.hypot(x - cols / 2, y - rows * 0.82) > 2.6 && obstacles.every((o) => Math.hypot(o.x - x, o.y - y) > o.r + r + 1.6);
+    for (const [type, n, r] of [['tree', 5, 0.55], ['rock', 4, 0.36], ['bench', 1, 0.5]]) for (let i = 0, tries = 0; i < n && tries < 400; tries++) {
+      const x = rnd(1.2, cols - 1.2), y = rnd(1.6, rows - 1.4);
+      if (free(x, y, r)) { obstacles.push({ x, y, r, type, seed: Math.random() * 6 }); i++; }
+    }
+  }
+  function newBall() { ball = { x: cols / 2, y: rows * 0.82, vx: 0, vy: -0.01, r: R0, pts: [] }; for (let i = 0; i < 14; i++) { const z = rnd(-1, 1), a = rnd(0, 6.28), s = Math.sqrt(1 - z * z); ball.pts.push({ x: Math.cos(a) * s, y: Math.sin(a) * s, z, c: Math.random() < 0.6 ? '#b8c9de' : '#7d8f62' }); } }
+  function spawnPickup() {
+    const todo = ITEMS.filter((it) => !items.includes(it.id)); if (!todo.length) return;
+    for (let tries = 0; tries < 200; tries++) {
+      const x = rnd(1, cols - 1), y = rnd(1.6, rows - 1);
+      if (obstacles.every((o) => Math.hypot(o.x - x, o.y - y) > o.r + 0.8) && Math.hypot(ball.x - x, ball.y - y) > 4) { pickup = { x, y, id: todo[Math.floor(Math.random() * todo.length)].id, t: 0 }; return; }
+    }
+  }
+
+  // ——— Game ———
+  function reset() { layout(); makeYard(); phase = 0; left = PHASES[0].time; balls = []; items = []; parts = []; msg = null; dog = null; pickup = null; pickT = 3; show = null; newBall(); }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  const ideal = () => (phase > 0 ? balls[phase - 1] * IDEAL : 0);
+  function finishBall() {
+    if (state !== 'play') return;
+    balls.push(ball.r); sfx.done();
+    const cm = Math.round(ball.r * 2 * CM);
+    if (phase < 2) {
+      phase++; left = PHASES[phase].time;
+      say(`${PHASES[phase - 1].name}: ${cm} см`, '#ffffff', `теперь ${PHASES[phase].name.toLowerCase()}`);
+      // fresh snow falls on the trails between the balls
+      for (let i = 0; i < snow.length; i++) snow[i] = Math.min(1, snow[i] + 0.55); snowDirty = true;
+      newBall();
+      if (phase === 1) dog = { x: 1, y: 2, vx: 0, vy: 0, t: 0, cool: 3, run: 0 };
+    } else build();
+    updateBar();
+  }
+  function evaluate() {
+    const [a, b, c] = balls, q2 = b / a, q3 = c / b, fell = q2 > 1.02 || q3 > 1.02;
+    const height = Math.round((2 * a + 2 * b * 0.92 + 2 * c * 0.92) * CM);
+    const fit = (q) => Math.max(0, 1 - Math.abs(q - IDEAL) / 0.25);
+    const prop = fell ? 0.5 : 1 + 0.5 * fit(q2) + 0.5 * fit(q3);
+    return { height, prop: Math.round(prop * 100) / 100, fell, score: Math.round(height * prop * (1 + 0.15 * items.length)) };
+  }
+  function build() {
+    state = 'show'; roll(0); keys.clear(); ptr = null;
+    show = { t: 0, res: evaluate(), step: -1 };
+  }
+  function over() {
+    state = 'over'; const r = show.res;
+    const run = { new_score: r.score, new_height: r.fell ? 0 : r.height }, record = r.score > best;
+    if (record) { best = r.score; store.set('snegovik-best', best); runs.score = run; if (r.score) setTimeout(() => FX.record(), 400); }
+    if (!r.fell && r.height > bestHeight) { bestHeight = r.height; store.set('snegovik-best-height', bestHeight); runs.height = run; }
+    store.set('snegovik-runs', JSON.stringify(runs));
+    if (r.score) lb.submit(run);
+    $('overWhy').textContent = r.fell ? 'Снеговик упал!' : r.prop >= 1.8 ? 'Идеальный снеговик!' : 'Снеговик готов';
+    $('final').textContent = r.score;
+    $('overText').innerHTML = (record && r.score ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(r.score);
+    $('heightOver').textContent = r.height; $('propOver').textContent = '×' + r.prop; $('itemsOver').textContent = `${items.length} из 4`;
+    showBests(); $('over').hidden = false; updateBar();
+  }
+  function start() { unlockAudio(); reset(); state = 'play'; $('start').hidden = true; $('over').hidden = true; say(PHASES[0].name, '#ffffff', 'катай ком по свежему снегу'); updateBar(); }
+
+  function puff(x, y, n, c = '#ffffff', sp = 3) { for (let i = 0; i < n; i++) parts.push({ x, y, vx: rnd(-sp, sp), vy: rnd(-sp, sp), z: 0, vz: rnd(1, 4), t: 0, life: rnd(0.4, 0.8), c }); }
+  function lose(f, why) {
+    const before = ball.r; ball.r = Math.max(R0, ball.r * f); const gone = before - ball.r;
+    if (gone > 0.01) { puff(ball.x, ball.y, 14 + Math.round(gone * 30)); FX.text(sx(ball.x), sy(ball.y) - ball.r * cell - 10, `−${Math.round(gone * 2 * CM)} см`, '#ff9a9a'); }
+    if (why) say(why, '#ff9a9a');
+  }
+  function gather(dt) {
+    // every piece of snow under the ball sticks to it; the bigger the ball, the wider its track
+    const pr = ball.r * 0.78, x0 = Math.floor((ball.x - pr) * SUB), x1 = Math.ceil((ball.x + pr) * SUB), y0 = Math.floor((ball.y - pr) * SUB), y1 = Math.ceil((ball.y + pr) * SUB), sw = cols * SUB;
+    let got = 0;
+    for (let y = Math.max(0, y0); y < Math.min(rows * SUB, y1); y++) for (let x = Math.max(0, x0); x < Math.min(sw, x1); x++) {
+      const dx = (x + 0.5) / SUB - ball.x, dy = (y + 0.5) / SUB - ball.y; if (dx * dx + dy * dy > pr * pr) continue;
+      const i = y * sw + x; if (snow[i] > 0.02) { got += snow[i]; snow[i] = 0; }
+    }
+    if (got) { snowDirty = true; const v = got / (SUB * SUB) * DEPTH * 0.75; ball.r = Math.cbrt(ball.r ** 3 + v); }
+    return got;
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92; p.z = Math.max(0, p.z + p.vz * dt); p.vz -= 12 * dt; } parts = parts.filter((p) => p.t < p.life);
+    if (state === 'show') { updateShow(dt); return; }
+    if (state !== 'play') return;
+    left -= dt;
+    if (left <= 5 && Math.floor(left) !== Math.floor(left + dt) && left > 0) sfx.tick();
+    if (left <= 0) { left = 0; finishBall(); return; }
+    // steering: the ball rolls towards the finger; a big ball is heavy and slow to turn
+    let ax = 0, ay = 0;
+    if (ptr) { const dx = (ptr.x - ox) / cell - ball.x, dy = (ptr.y - oy) / cell - ball.y, d = Math.hypot(dx, dy); if (d > 0.15) { ax = dx / d * Math.min(1, d / 1.2); ay = dy / d * Math.min(1, d / 1.2); } }
+    if (keys.has('L')) ax -= 1; if (keys.has('R')) ax += 1; if (keys.has('U')) ay -= 1; if (keys.has('D')) ay += 1;
+    const al = Math.hypot(ax, ay); if (al > 1) { ax /= al; ay /= al; }
+    const vmax = 4.6 / (1 + ball.r * 0.28), acc = 9 / (1 + ball.r * 0.6);
+    ball.vx += ax * acc * dt; ball.vy += ay * acc * dt;
+    const drag = Math.exp(-(al ? 0.8 : 2.2) * dt); ball.vx *= drag; ball.vy *= drag;
+    const v = Math.hypot(ball.vx, ball.vy); if (v > vmax) { ball.vx *= vmax / v; ball.vy *= vmax / v; }
+    ball.x += ball.vx * dt; ball.y += ball.vy * dt;
+    // the fence around the yard
+    if (ball.x < ball.r * 0.8) { ball.x = ball.r * 0.8; ball.vx = Math.abs(ball.vx) * 0.4; } if (ball.x > cols - ball.r * 0.8) { ball.x = cols - ball.r * 0.8; ball.vx = -Math.abs(ball.vx) * 0.4; }
+    if (ball.y < ball.r * 0.8) { ball.y = ball.r * 0.8; ball.vy = Math.abs(ball.vy) * 0.4; } if (ball.y > rows - ball.r * 0.8) { ball.y = rows - ball.r * 0.8; ball.vy = -Math.abs(ball.vy) * 0.4; }
+    // trees, rocks and the bench knock snow off a fast ball
+    for (const o of obstacles) {
+      let dx = ball.x - o.x, dy = ball.y - o.y; const d = Math.hypot(dx, dy), min = ball.r * 0.85 + o.r; if (d >= min || d < 1e-6) continue;
+      dx /= d; dy /= d; ball.x = o.x + dx * min; ball.y = o.y + dy * min;
+      const into = -(ball.vx * dx + ball.vy * dy);
+      if (into > 0) { ball.vx += dx * into * 1.5; ball.vy += dy * into * 1.5; if (into > 1.7) { sfx.bump(); FX.shake(5, 180); lose(0.9, o.type === 'tree' ? 'Бум об ёлку!' : o.type === 'rock' ? 'Об камень!' : 'Об скамейку!'); if (o.type === 'tree') puff(o.x, o.y, 10); } }
+    }
+    // the ball turns as it rolls: rotate the specks on its surface about the axis across the motion
+    const dist = Math.hypot(ball.vx, ball.vy) * dt;
+    if (dist > 0) { const ang = dist / ball.r, axx = -ball.vy / (v || 1), axy = ball.vx / (v || 1), c = Math.cos(ang), s = Math.sin(ang);
+      for (const p of ball.pts) { const dot = p.x * axx + p.y * axy, cx = axy * p.z, cy = -axx * p.z, cz = axx * p.y - axy * p.x;
+        const nx = p.x * c + cx * s + axx * dot * (1 - c), ny = p.y * c + cy * s + axy * dot * (1 - c), nz = p.z * c + cz * s; p.x = nx; p.y = ny; p.z = nz; } }
+    const got = gather(dt); roll(v > 0.2 ? (got ? 0.12 + v * 0.03 : 0.04) : 0);
+    // a dog dashes about the yard and now and then takes a bite out of the ball
+    if (dog) {
+      dog.t += dt; dog.cool -= dt;
+      const tx = dog.cool <= 0 ? ball.x : dog.wx ?? cols / 2, ty = dog.cool <= 0 ? ball.y : dog.wy ?? rows / 2;
+      if (dog.cool > 0 && (!dog.wx || Math.hypot(dog.wx - dog.x, dog.wy - dog.y) < 0.5)) { dog.wx = rnd(1, cols - 1); dog.wy = rnd(1, rows - 1); }
+      const dx = tx - dog.x, dy = ty - dog.y, d = Math.hypot(dx, dy) || 1, sp = dog.cool <= 0 ? 3.6 + phase * 0.3 : 2.4;
+      dog.vx += (dx / d * sp - dog.vx) * Math.min(1, dt * 3); dog.vy += (dy / d * sp - dog.vy) * Math.min(1, dt * 3);
+      dog.x = Math.max(0.4, Math.min(cols - 0.4, dog.x + dog.vx * dt)); dog.y = Math.max(0.4, Math.min(rows - 0.4, dog.y + dog.vy * dt));
+      if (dog.cool <= 0 && Math.hypot(ball.x - dog.x, ball.y - dog.y) < ball.r + 0.35) { dog.cool = rnd(6, 10) - phase; sfx.bite(); lose(0.92, 'Гав! Собака откусила снег'); dog.vx = -dog.vx * 2; dog.vy = -dog.vy * 2; dog.wx = null; }
+    }
+    // things to dress the snowman with appear one by one
+    if (!pickup) { pickT -= dt; if (pickT <= 0) spawnPickup(); }
+    else { pickup.t += dt; if (Math.hypot(ball.x - pickup.x, ball.y - pickup.y) < ball.r + 0.3) { items.push(pickup.id); sfx.item(); FX.on('coin', items.length, sx(pickup.x), sy(pickup.y)); say(`${ITEMS.find((it) => it.id === pickup.id).name}! +15%`, '#ffd23f'); pickup = null; pickT = rnd(4, 7); } }
+  }
+  function updateShow(dt) {
+    // the three balls drop onto each other, the snowman gets dressed, and then wobbles or falls
+    show.t += dt; const step = Math.min(3, Math.floor(show.t / 0.6));
+    if (step !== show.step) { show.step = step; if (step < 3) sfx.stack(step); else if (show.res.fell) { sfx.fall(); FX.shake(10, 400); } else { sfx.done(); FX.on('big', 0, W / 2, H * 0.4); } }
+    if (show.t > 3.6 && state === 'show') over();
+  }
+
+  // ——— Drawing ———
+  const sx = (x) => ox + x * cell, sy = (y) => oy + y * cell;
+  function paintSnow() {
+    const d = snowImg.data;
+    // a light blur and a steep edge, so the trails have soft rounded borders when stretched
+    const w = cols * SUB, h = rows * SUB;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let sum = 0, n = 0;
+      for (let yy = Math.max(0, y - 1); yy <= Math.min(h - 1, y + 1); yy++) for (let xx = Math.max(0, x - 1); xx <= Math.min(w - 1, x + 1); xx++) { sum += snow[yy * w + xx]; n++; }
+      const s = sum / n, j = (y * w + x) * 4; d[j] = 236 + s * 19; d[j + 1] = 243 + s * 12; d[j + 2] = 255; d[j + 3] = Math.max(0, Math.min(255, (s - 0.12) * 420));
+    }
+    snowCv.getContext('2d').putImageData(snowImg, 0, 0); snowDirty = false;
+  }
+  function drawTree(o) {
+    const x = sx(o.x), y = sy(o.y), r = o.r * cell;
+    g.fillStyle = '#00000030'; g.beginPath(); g.ellipse(x + r * 0.3, y + r * 0.35, r * 1.15, r * 0.8, 0, 0, 7); g.fill();
+    for (let i = 0; i < 3; i++) { const rr = r * (1.25 - i * 0.33); g.fillStyle = ['#2c5a4a', '#367058', '#43876a'][i]; g.beginPath(); for (let k = 0; k < 16; k++) { const a = k / 16 * Math.PI * 2 + o.seed + i, q = k % 2 ? rr * 0.72 : rr; k ? g.lineTo(x + Math.cos(a) * q, y - i * r * 0.18 + Math.sin(a) * q) : g.moveTo(x + Math.cos(a) * q, y - i * r * 0.18 + Math.sin(a) * q); } g.fill(); }
+    g.fillStyle = '#ffffffd0'; for (let k = 0; k < 6; k++) { const a = k * 1.05 + o.seed; g.beginPath(); g.arc(x + Math.cos(a) * r * 0.55, y - r * 0.2 + Math.sin(a) * r * 0.5, r * 0.14, 0, 7); g.fill(); }
+    g.fillStyle = '#ffd23f'; g.beginPath(); g.arc(x, y - r * 0.45, r * 0.12, 0, 7); g.fill();
+  }
+  function drawRock(o) {
+    const x = sx(o.x), y = sy(o.y), r = o.r * cell;
+    g.fillStyle = '#00000030'; g.beginPath(); g.ellipse(x + r * 0.2, y + r * 0.3, r * 1.1, r * 0.7, 0, 0, 7); g.fill();
+    g.fillStyle = '#6d7891'; g.beginPath(); g.ellipse(x, y, r * 1.1, r * 0.9, 0.3, 0, 7); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(x - r * 0.1, y - r * 0.25, r * 0.85, r * 0.5, 0.3, 0, 7); g.fill();
+  }
+  function drawBench(o) {
+    const x = sx(o.x), y = sy(o.y), r = o.r * cell;
+    g.fillStyle = '#00000030'; g.fillRect(x - r * 1.1, y - r * 0.2, r * 2.4, r * 0.9);
+    g.fillStyle = '#8a5a2b'; g.fillRect(x - r * 1.2, y - r * 0.5, r * 2.4, r * 0.9);
+    g.fillStyle = '#6b4220'; for (let i = 1; i < 3; i++) g.fillRect(x - r * 1.2, y - r * 0.5 + i * r * 0.3, r * 2.4, 1.5);
+    g.fillStyle = '#ffffff'; g.fillRect(x - r * 1.1, y - r * 0.55, r * 2.2, r * 0.25);
+  }
+  function drawItem(id, x, y, s, rot = 0) {
+    g.save(); g.translate(x, y); g.rotate(rot);
+    if (id === 'carrot') { g.fillStyle = '#ff8a2b'; g.beginPath(); g.moveTo(-s * 0.15, -s * 0.12); g.lineTo(s * 0.45, 0); g.lineTo(-s * 0.15, s * 0.12); g.fill(); g.fillStyle = '#5df2a5'; g.fillRect(-s * 0.28, -s * 0.06, s * 0.14, s * 0.12); }
+    else if (id === 'bucket') { g.fillStyle = '#3a6bff'; g.beginPath(); g.moveTo(-s * 0.3, s * 0.22); g.lineTo(-s * 0.22, -s * 0.22); g.lineTo(s * 0.22, -s * 0.22); g.lineTo(s * 0.3, s * 0.22); g.fill(); g.fillStyle = '#6f95ff'; g.fillRect(-s * 0.3, s * 0.14, s * 0.6, s * 0.08); }
+    else if (id === 'scarf') { g.fillStyle = '#e0303f'; g.fillRect(-s * 0.35, -s * 0.08, s * 0.7, s * 0.16); g.fillRect(s * 0.12, -s * 0.08, s * 0.14, s * 0.42); g.fillStyle = '#ffffff'; for (let i = 0; i < 3; i++) g.fillRect(-s * 0.25 + i * s * 0.2, -s * 0.08, s * 0.06, s * 0.16); }
+    else { g.fillStyle = '#1c1a2b'; for (const [a, b] of [[-0.18, 0], [0.18, 0], [0, 0.18], [0, -0.16]]) { g.beginPath(); g.arc(a * s, b * s, s * 0.09, 0, 7); g.fill(); } }
+    g.restore();
+  }
+  function drawBall(b, x, y, r) {
+    g.fillStyle = '#3a4a7a40'; g.beginPath(); g.ellipse(x + r * 0.15, y + r * 0.55, r * 1.05, r * 0.6, 0, 0, 7); g.fill();
+    const gr = g.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.7, '#eef4ff'); gr.addColorStop(1, '#bfd2ec'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    if (b) for (const p of b.pts) if (p.z > 0.15) { g.fillStyle = p.c; g.globalAlpha = Math.min(1, p.z * 1.5); g.beginPath(); g.ellipse(x + p.x * r, y + p.y * r, r * 0.07 * (0.5 + p.z), r * 0.05, Math.atan2(p.y, p.x), 0, 7); g.fill(); }
+    g.globalAlpha = 1;
+  }
+  function drawDog(d) {
+    const x = sx(d.x), y = sy(d.y), s = cell * 0.7, ang = Math.atan2(d.vy, d.vx), leg = Math.sin(d.t * 18) * s * 0.18;
+    g.save(); g.translate(x, y); g.rotate(ang);
+    g.fillStyle = '#00000030'; g.beginPath(); g.ellipse(2, 4, s * 0.8, s * 0.4, 0, 0, 7); g.fill();
+    g.fillStyle = '#6b4220'; for (const [lx, ly] of [[0.35, 0.28], [0.35, -0.28], [-0.35, 0.28], [-0.35, -0.28]]) { g.beginPath(); g.arc(lx * s + (lx * ly > 0 ? leg : -leg), ly * s, s * 0.1, 0, 7); g.fill(); }
+    g.fillStyle = '#c98a4b'; g.beginPath(); g.ellipse(0, 0, s * 0.6, s * 0.3, 0, 0, 7); g.fill();
+    g.fillStyle = '#a86a32'; g.beginPath(); g.ellipse(-s * 0.1, 0, s * 0.22, s * 0.18, 0, 0, 7); g.fill();
+    g.strokeStyle = '#c98a4b'; g.lineWidth = s * 0.1; g.lineCap = 'round'; g.beginPath(); g.moveTo(-s * 0.55, 0); g.lineTo(-s * 0.85, Math.sin(d.t * 20) * s * 0.2); g.stroke();
+    g.fillStyle = '#c98a4b'; g.beginPath(); g.arc(s * 0.65, 0, s * 0.24, 0, 7); g.fill();
+    g.fillStyle = '#6b4220'; g.beginPath(); g.ellipse(s * 0.58, -s * 0.22, s * 0.1, s * 0.07, 0.4, 0, 7); g.ellipse(s * 0.58, s * 0.22, s * 0.1, s * 0.07, -0.4, 0, 7); g.fill();
+    g.fillStyle = '#1c1a2b'; g.beginPath(); g.arc(s * 0.88, 0, s * 0.06, 0, 7); g.fill();
+    g.restore();
+  }
+  function snowman(cx, base, rs, scale, dressed, tilt = 0) {
+    // rs: the radii in cells, scale: pixels per cell; the snowman stands with its bottom at (cx, base)
+    g.save(); g.translate(cx, base); g.rotate(tilt);
+    let y = 0; const pos = [];
+    rs.forEach((r, i) => { const R = r * scale; y -= R * (i ? 0.92 : 1); pos.push([y, R]); y -= R * (i ? 0.92 : 1); });
+    g.fillStyle = '#3a4a7a30'; g.beginPath(); g.ellipse(0, 0, (rs[0] || 0.3) * scale * 1.1, (rs[0] || 0.3) * scale * 0.25, 0, 0, 7); g.fill();
+    pos.forEach(([py, R]) => drawBall(null, 0, py, R));
+    if (dressed && pos.length === 3) {
+      const [[, R1], [by, R2], [hy, R3]] = pos;
+      // twig arms, coal buttons and the found things
+      g.strokeStyle = '#6b4220'; g.lineWidth = Math.max(2, R2 * 0.08); g.lineCap = 'round';
+      for (const s of [-1, 1]) { g.beginPath(); g.moveTo(s * R2 * 0.8, by - R2 * 0.1); g.lineTo(s * R2 * 1.9, by - R2 * 0.7); g.moveTo(s * R2 * 1.6, by - R2 * 0.5); g.lineTo(s * R2 * 1.75, by - R2 * 0.85); g.stroke(); }
+      if (items.includes('coal')) {
+        g.fillStyle = '#1c1a2b'; for (const s of [-1, 1]) { g.beginPath(); g.arc(s * R3 * 0.35, hy - R3 * 0.2, R3 * 0.11, 0, 7); g.fill(); }
+        for (let i = 0; i < 5; i++) { const a = Math.PI * (0.2 + i * 0.15); g.beginPath(); g.arc(Math.cos(a) * R3 * 0.5, hy + R3 * 0.05 + Math.sin(a) * R3 * 0.35, R3 * 0.06, 0, 7); g.fill(); }
+        for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(0, by - R2 * 0.45 + i * R2 * 0.4, R2 * 0.08, 0, 7); g.fill(); }
+      } else { g.fillStyle = '#8a9ab0'; for (const s of [-1, 1]) { g.beginPath(); g.arc(s * R3 * 0.35, hy - R3 * 0.2, R3 * 0.07, 0, 7); g.fill(); } }
+      if (items.includes('carrot')) drawItem('carrot', R3 * 0.25, hy + R3 * 0.02, R3 * 1.6, 0.1);
+      if (items.includes('scarf')) { g.fillStyle = '#e0303f'; g.fillRect(-R3 * 0.95, hy + R3 * 0.75, R3 * 1.9, R3 * 0.32); g.fillRect(R3 * 0.3, hy + R3 * 0.85, R3 * 0.3, R3 * 1.1); g.fillStyle = '#ffffff'; for (let i = 0; i < 4; i++) g.fillRect(-R3 * 0.7 + i * R3 * 0.45, hy + R3 * 0.75, R3 * 0.1, R3 * 0.32); }
+      if (items.includes('bucket')) { g.fillStyle = '#3a6bff'; g.beginPath(); g.moveTo(-R3 * 0.75, hy - R3 * 0.7); g.lineTo(-R3 * 0.55, hy - R3 * 1.55); g.lineTo(R3 * 0.55, hy - R3 * 1.55); g.lineTo(R3 * 0.75, hy - R3 * 0.7); g.fill(); g.fillStyle = '#6f95ff'; g.fillRect(-R3 * 0.78, hy - R3 * 0.82, R3 * 1.56, R3 * 0.14); }
+      void R1;
+    }
+    g.restore();
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#111321'; g.fillRect(0, 0, W, H);
+    if (!snow) return;
+    // frozen ground with grass where the snow is gone
+    g.fillStyle = '#4f6b45'; g.fillRect(ox, oy, cols * cell, rows * cell);
+    g.fillStyle = '#5d7d4f'; for (let i = 0; i < 90; i++) { const x = (i * 97.31) % (cols * cell), y = (i * 53.7) % (rows * cell); g.fillRect(ox + x, oy + y, 3, 6); }
+    if (snowDirty) paintSnow();
+    g.imageSmoothingEnabled = true; g.drawImage(snowCv, ox, oy, cols * cell, rows * cell);
+    // the fence
+    g.strokeStyle = '#8a5a2b'; g.lineWidth = 4; g.strokeRect(ox + 2, oy + 2, cols * cell - 4, rows * cell - 4);
+    g.fillStyle = '#6b4220'; for (let x = 0; x <= cols; x += 2) for (const y of [0, rows]) { g.fillRect(sx(x) - 3, sy(y) - 3, 6, 6); }
+    for (const o of obstacles) if (o.type === 'rock') drawRock(o); else if (o.type === 'bench') drawBench(o);
+    if (pickup) { const b = Math.sin(pickup.t * 4) * cell * 0.08; g.fillStyle = '#ffd23f33'; g.beginPath(); g.arc(sx(pickup.x), sy(pickup.y), cell * (0.45 + Math.sin(pickup.t * 4) * 0.05), 0, 7); g.fill(); drawItem(pickup.id, sx(pickup.x), sy(pickup.y) + b, cell * 0.9); }
+    if (dog) drawDog(dog);
+    if (ball && state !== 'show') {
+      if (state === 'play' && phase > 0) { g.setLineDash([5, 5]); g.strokeStyle = ball.r > ideal() * 1.08 ? '#ff5d5d' : '#3a6bff'; g.lineWidth = 2; g.beginPath(); g.arc(sx(ball.x), sy(ball.y), ideal() * cell, 0, 7); g.stroke(); g.setLineDash([]); }
+      drawBall(ball, sx(ball.x), sy(ball.y), ball.r * cell);
+    }
+    for (const o of obstacles) if (o.type === 'tree') drawTree(o);
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(sx(p.x), sy(p.y) - p.z * cell * 0.3, 3, 0, 7); g.fill(); } g.globalAlpha = 1;
+    // falling snowflakes
+    g.fillStyle = '#ffffffb0'; for (let i = 0; i < 50; i++) { const x = (i * 131 + Math.sin(time + i) * 20) % W, y = (i * 71 + time * (20 + (i % 5) * 6)) % H; g.beginPath(); g.arc(x, y, 1 + (i % 3) * 0.6, 0, 7); g.fill(); }
+    if (state === 'play') hud();
+    if (state === 'show' || state === 'over') finale();
+    if (msg && msg.t < 1.8 && state === 'play') {
+      const a = Math.min(1, (1.8 - msg.t) * 3); g.globalAlpha = a; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.font = '800 28px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.strokeText(msg.text, W / 2, H * 0.4); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, H * 0.4);
+      if (msg.sub) { g.font = '800 16px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, H * 0.4 + 26); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, H * 0.4 + 26); }
+      g.globalAlpha = 1;
+    }
+  }
+  function hud() {
+    const phone = W < 560, ty = phone ? 92 : 40;
+    // timer and size in a pill at the top
+    g.fillStyle = '#1d1e31d9'; g.beginPath(); if (g.roundRect) g.roundRect(W / 2 - 110, ty - 26, 220, 50, 16); else g.rect(W / 2 - 110, ty - 26, 220, 50); g.fill();
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    const low = left <= 5;
+    g.font = '800 22px Manrope, system-ui'; g.fillStyle = low && Math.floor(time * 4) % 2 ? '#ff5d5d' : '#ffffff';
+    g.fillText(`${PHASES[phase].name} · 0:${String(Math.ceil(left)).padStart(2, '0')}`, W / 2, ty);
+    g.font = '800 12px Manrope, system-ui'; g.fillStyle = '#bfe9ff';
+    const cm = Math.round(ball.r * 2 * CM), id = phase ? Math.round(ideal() * 2 * CM) : 0;
+    g.fillText(phase ? `ком ${cm} см · идеал ${id} см` : `ком ${cm} см · чем больше, тем лучше`, W / 2, ty + 18);
+    // the snowman so far, bottom-left
+    const s = Math.min(26, cell * 0.9), px = 16 + s * 1.6, py = H - 24;
+    g.fillStyle = '#1d1e31b0'; g.beginPath(); if (g.roundRect) g.roundRect(8, py - s * 5.6, s * 3.2 + 16, s * 5.6 + 12, 12); else g.rect(8, py - s * 5.6, s * 3.2 + 16, s * 5.6 + 12); g.fill();
+    const rs = [...balls, ball.r], norm = Math.max(1.6, rs[0] * 1.05);
+    snowman(px, py, rs.map((r) => r / norm * 1.5), s, false);
+    // the found things, under the timer
+    ITEMS.forEach((it, i) => { const x = W / 2 + (i - 1.5) * 34, y = ty + 44; g.fillStyle = '#1d1e31b0'; g.beginPath(); g.arc(x, y, 14, 0, 7); g.fill(); g.globalAlpha = items.includes(it.id) ? 1 : 0.3; drawItem(it.id, x, y, 24); g.globalAlpha = 1; });
+  }
+  function finale() {
+    // the finished snowman, big, in the middle of the yard
+    g.fillStyle = '#0b0c18a0'; g.fillRect(0, 0, W, H);
+    const rs = balls, total = rs[0] * 2 + rs[1] * 1.84 + rs[2] * 1.84 + rs[2] * 0.9, scale = Math.min(H * 0.62 / total, W * 0.32 / rs[0]);
+    const t = show.t, n = Math.min(3, Math.floor(t / 0.6) + 1), drop = (t % 0.6) / 0.6;
+    const res = show.res, fallT = res.fell ? Math.max(0, t - 1.9) : 0, tilt = res.fell ? Math.min(1.35, fallT * fallT * 2.2) : Math.sin(Math.max(0, t - 1.8) * 6) * 0.04 * Math.max(0, 1 - (t - 1.8));
+    g.save();
+    const shown = rs.slice(0, n), base = H * 0.86 + (n < 3 || drop < 1 ? 0 : 0);
+    if (n <= 3 && t < 1.8) { g.save(); g.translate(0, -(1 - Math.min(1, drop * 1.6)) * H * 0.2 * (n > 1 ? 1 : 0)); }
+    snowman(W / 2, base, shown, scale, t >= 1.8, tilt);
+    if (n <= 3 && t < 1.8) g.restore();
+    g.restore();
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.font = '800 30px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d2a55';
+    if (t >= 1.8) { const text = res.fell ? 'Упал!' : `${res.height} см`; g.strokeText(text, W / 2, H * 0.14 + 40); g.fillStyle = res.fell ? '#ff9a9a' : '#ffd23f'; g.fillText(text, W / 2, H * 0.14 + 40); }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
+    // the yard keeps its size in cells during a game, only the cell grows or shrinks
+    if (snow) { cell = Math.min(W / cols, (H - 10) / rows); ox = (W - cols * cell) / 2; oy = (H - rows * cell) / 2; } else layout();
+  }
+  function updateBar() { $('bar').hidden = state !== 'play'; }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('heightStart').textContent = $('bestHeightOver').textContent = bestHeight; }
+
+  const lb = FreasyLeaderboard({
+    key: 'snegovik',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Рост снеговика × пропорции × находки, лучший результат.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'height', title: 'Рост', column: 'best_height', order: 'desc', note: 'Самый высокий снеговик, который устоял.', format: (v) => `⛄ ${v} см` },
+    ],
+    bests: () => [runs.score, runs.height].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; ptr = { id: e.pointerId, x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', (e) => { if (ptr && e.pointerId === ptr.id) { ptr.x = e.clientX; ptr.y = e.clientY; } });
+  const up = (e) => { if (ptr && e.pointerId === ptr.id) ptr = null; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  const KEYS = { ArrowLeft: 'L', KeyA: 'L', ArrowRight: 'R', KeyD: 'R', ArrowUp: 'U', KeyW: 'U', ArrowDown: 'D', KeyS: 'D' };
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play') {
+      if (KEYS[e.code]) { e.preventDefault(); keys.add(KEYS[e.code]); return; }
+      if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) { e.preventDefault(); finishBall(); return; }
+    }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  addEventListener('keyup', (e) => { if (KEYS[e.code]) keys.delete(KEYS[e.code]); });
+  addEventListener('blur', () => { keys.clear(); ptr = null; });
+  $('done').addEventListener('click', (e) => { finishBall(); e.currentTarget.blur(); });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('snegovik-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; if (muted) roll(0); $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset();
+  // #preview: the body ball rolling through fresh snow with a dog on its heels, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); balls = [1.55]; phase = 1; left = 13.4; items = ['coal']; msg = null;
+    // trails from the base ball and the current one
+    const path = (pts, r) => { for (let i = 0; i < pts.length - 1; i++) { const [ax, ay] = pts[i], [bx, by] = pts[i + 1]; for (let t = 0; t <= 1; t += 0.05) { ball.x = ax + (bx - ax) * t; ball.y = ay + (by - ay) * t; ball.r = r; gather(0); } } };
+    path([[cols * 0.2, rows * 0.15], [cols * 0.8, rows * 0.3], [cols * 0.3, rows * 0.45]], 1.1);
+    for (let i = 0; i < snow.length; i++) snow[i] = Math.min(1, snow[i] + 0.35);
+    path([[cols * 0.5, rows * 0.85], [cols * 0.25, rows * 0.7], [cols * 0.62, rows * 0.58]], 0.9);
+    ball.r = 1.05; ball.vx = 1.5; ball.vy = -0.9;
+    obstacles = obstacles.filter((o) => Math.hypot(o.x - ball.x, o.y - ball.y) > o.r + ball.r + 0.5);
+    dog = { x: ball.x - 2.2, y: ball.y + 1.1, vx: 2.5, vy: -0.8, t: 0.3, cool: 0 };
+    pickup = { x: cols * 0.78, y: rows * 0.4, id: 'carrot', t: 0 };
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__snegovik = { get state() { return state; }, get ball() { return ball; }, get balls() { return balls; }, get phase() { return phase; }, get items() { return items; }, get show() { return show; }, get dims() { return [cols, rows]; }, set left(v) { left = v; }, keys, start, finishBall, evaluate, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

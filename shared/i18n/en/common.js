@@ -813,5 +813,21 @@ FreasyI18n.add({
 "Играть: Боулинг 3D": "Play: Bowling 3D",
 "Слалом 3D": "Slalom 3D",
 "Несёшься с горы за плечом лыжника: флажки ворот трепещут, по краям трассы — лес и сетка, позади тянется лыжня. Те же ворота, трамплины и рекорды, что в 2D.": "Race down the mountain over the skier's shoulder: the gate flags flutter, forest and netting line the course and ski tracks stretch out behind. The same gates, ramps and records as in 2D.",
-"Играть: Слалом 3D": "Play: Slalom 3D"
+"Играть: Слалом 3D": "Play: Slalom 3D",
+"63 бесплатные игры": "63 free games",
+"Кёрлинг": "Curling",
+"Снеговик": "Snowman",
+"Скриншот Кёрлинга: красный камень скользит к дому, двое трут лёд щётками, в кольцах лежат красные и жёлтые камни": "Curling screenshot: a red stone slides towards the house as two brooms sweep the ice, with red and yellow stones in the rings",
+"Пускай гранитные камни по льду к центру дома, закручивай их в обход охраны и выбивай камни соперника. Пока камень едет — три лёд щётками. Четыре энда против компьютера, который целится всё точнее.": "Slide granite stones down the ice to the centre of the house, curl them around guards and knock out your opponent's stones. Sweep the ice while the stone is moving. Four ends against a computer that aims better and better.",
+"Открыть Кёрлинг в новой вкладке": "Open Curling in a new tab",
+"Скриншот Снеговика: снежный ком катится по двору и оставляет тропинку, за ним бежит собака, рядом ёлки и морковка": "Snowman screenshot: a snowball rolls across the yard leaving a path, a dog runs after it, with fir trees and a carrot nearby",
+"Катай снежный ком по двору — он растёт там, где лежит свежий снег. Слепи основу, туловище и голову в правильных пропорциях, найди морковку, ведро, шарф и угольки. Только не упусти собаку!": "Roll a snowball around the yard — it grows wherever there's fresh snow. Make the base, the body and the head in the right proportions and find a carrot, a bucket, a scarf and coal. Just watch out for the dog!",
+"Открыть Снеговика в новой вкладке": "Open Snowman in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже пятьдесят игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Fifty games already, with more to come.",
+"Снежки 3D": "Snowball Fight 3D",
+"Стоишь за своей стенкой, а впереди три ряда объёмных снежных крепостей: ребята в вязаных шапках выглядывают и замахиваются, а по полю мчатся сани с подарком. Те же правила и рекорды, что в 2D.": "You stand behind your wall facing three rows of solid snow forts: kids in knitted hats peek out and wind up, and a sled with a present races across the field. The same rules and records as in 2D.",
+"Играть: Снежки 3D": "Play: Snowball Fight 3D",
+"Пингвин 3D": "Penguin 3D",
+"Объёмная льдина посреди полярного моря под северным сиянием: пингвин в красном шарфе ложится на живот и катится до камня, а рыбки покачиваются над льдом. Те же уровни и звёзды, что в 2D.": "A solid ice floe in a polar sea under the northern lights: the penguin in a red scarf drops onto its belly and slides to the next rock while fish bob above the ice. The same levels and stars as in 2D.",
+"Играть: Пингвин 3D": "Play: Penguin 3D"
 });

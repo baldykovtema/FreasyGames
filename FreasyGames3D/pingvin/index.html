@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=2"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-pingvin"></script>
+<script src="../../shared/fx.js" data-mute="pingvin-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Пингвин 3D — FreasyGames 3D</title>
+<meta name="description" content="Пингвин 3D на FreasyGames: объёмная льдина посреди полярного моря, пингвин в красном шарфе катится на животе до камня. Собери всю рыбу и нырни в прорубь за наименьшее число ходов. Общие уровни и рекорды с обычным Пингвином.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="undo" type="button">↶ Ход назад</button>
+  <button id="restart" type="button">⟲ Заново</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Пингвин <span>3D</span></h1>
+    <p>Лёд скользкий: пингвин катится на животе, пока не упрётся в камень или в край льдины. Остановиться посреди пути он может только в сугробе.</p>
+    <p>Собери всю рыбу — тогда откроется прорубь, и в неё можно нырнуть. Три звезды — за самое короткое решение. Уровни и звёзды общие с обычным Пингвином.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">На льдину ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Смахни в сторону — пингвин покатится туда · или стрелки / WASD · Z — ход назад · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 5 ходов</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Решить короче</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const movesWord = (n) => plural(n, 'ход', 'хода', 'ходов');
+  const ICE = 0, ROCK = 1, SNOW = 2, HOLE = 3;
+  const DIRS = { L: [-1, 0], R: [1, 0], U: [0, -1], D: [0, 1] };
+
+  // levels and stars are shared with the 2D Penguin
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('pingvin-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('pingvin-level', 1) || 1);
+  let muted = store.get('pingvin-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1, cell = 60;
+  let state = 'start', lvl = null, pos, got, moves = 0, hist = [], anim = null, queued = null, time = 0, dive = 0, parts = [], ripple = 0, bump = null;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, slide = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f * slide, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function hiss(d) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * i / a.length) * 0.6;
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 3000; gn.gain.value = 0.18;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start();
+  }
+  const sfx = {
+    slide: (d) => hiss(d),
+    bump: () => tone(130, 0.12, 'sine', 0.14, 0.6),
+    snow: () => tone(200, 0.08, 'triangle', 0.05, 0.7),
+    fish: (n) => tone(880 * Math.pow(2, n / 12), 0.1, 'triangle', 0.06, 1.2),
+    open: () => [0, 7, 12].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.14, 'sine', 0.06, 1, i * 0.07)),
+    splash: () => { hiss(0.5); tone(300, 0.3, 'sine', 0.08, 0.4); },
+    win: () => [0, 4, 7, 12, 16].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.16, 'triangle', 0.06, 1, 0.2 + i * 0.08)),
+    undo: () => tone(400, 0.06, 'sine', 0.04, 0.8),
+  };
+
+  // ——— Levels (the same boards as in the 2D Penguin) ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  function slide(L, x, y, mask, [dx, dy]) {
+    const path = []; let m = mask;
+    for (;;) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= L.n || ny >= L.n || L.grid[ny][nx] === ROCK) break;
+      x = nx; y = ny; path.push([x, y]);
+      const f = L.fish.findIndex(([fx, fy]) => fx === x && fy === y); if (f >= 0) m |= 1 << f;
+      const t = L.grid[y][x];
+      if (t === SNOW) break;
+      if (t === HOLE && m === (1 << L.fish.length) - 1) break;
+    }
+    return { x, y, mask: m, path };
+  }
+  function solve(L) {
+    const full = (1 << L.fish.length) - 1, key = (x, y, m) => (m * L.n + y) * L.n + x, seen = new Map();
+    let q = [[L.start[0], L.start[1], 0]]; seen.set(key(L.start[0], L.start[1], 0), null);
+    for (let depth = 1; depth <= 40 && q.length; depth++) {
+      const nq = [];
+      for (const [x, y, m] of q) for (const d of Object.values(DIRS)) {
+        const r = slide(L, x, y, m, d); if (!r.path.length) continue;
+        if (r.mask === full && L.grid[r.y][r.x] === HOLE) return depth;
+        const k = key(r.x, r.y, r.mask); if (seen.has(k)) continue; seen.set(k, 1); nq.push([r.x, r.y, r.mask]);
+      }
+      q = nq;
+    }
+    return 0;
+  }
+  function build(level) {
+    const r = rng(level * 7919 + 13), n = level <= 4 ? 6 : level <= 12 ? 7 : level <= 25 ? 8 : 9;
+    const nf = Math.min(4, 1 + Math.floor((level + 1) / 4)), want = Math.min(4 + Math.floor(level / 2), 14), cap = want + 6;
+    let bestL = null;
+    for (let tries = 0; tries < 900; tries++) {
+      const grid = Array.from({ length: n }, () => Array.from({ length: n }, () => (r() < 0.17 ? ROCK : level >= 3 && r() < 0.05 ? SNOW : ICE)));
+      const free = []; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (grid[y][x] === ICE) free.push([x, y]);
+      if (free.length < nf + 4) continue;
+      const pick = () => free.splice(Math.floor(r() * free.length), 1)[0];
+      const start = pick(), hole = pick(), fish = []; for (let i = 0; i < nf; i++) fish.push(pick());
+      grid[hole[1]][hole[0]] = HOLE;
+      const L = { n, grid, start, hole, fish, opt: 0 }; L.opt = solve(L);
+      if (!L.opt || L.opt > cap) continue;
+      const miss = (o) => (o < want ? (want - o) * 2 : o - want);
+      if (!bestL || miss(L.opt) < miss(bestL.opt)) bestL = L;
+      if (L.opt >= want && L.opt <= want + 1) break;
+    }
+    return bestL;
+  }
+
+  // ——— Game ———
+  function load(level) {
+    cur = level; store.set('pingvin-level', cur);
+    lvl = build(level); pos = { x: lvl.start[0], y: lvl.start[1], face: 'D' }; got = 0; moves = 0; hist = []; anim = null; queued = null; dive = 0; parts = []; bump = null;
+    state = 'play'; $('win').hidden = true; buildBoard(); resize(); updateBar();
+  }
+  const allFish = () => got === (1 << lvl.fish.length) - 1;
+  function move(dir) {
+    if (state !== 'play') return;
+    if (anim) { queued = dir; return; }
+    const r = slide(lvl, pos.x, pos.y, got, DIRS[dir]); pos.face = dir;
+    if (!r.path.length) { bump = { dir, t: 0 }; sfx.bump(); return; }
+    hist.push({ x: pos.x, y: pos.y, got, moves }); moves++;
+    anim = { from: [pos.x, pos.y], path: r.path, t: 0, dur: Math.max(0.12, r.path.length / 13), dir, mask: r.mask, picked: 0 };
+    sfx.slide(anim.dur); updateBar();
+  }
+  function finishSlide() {
+    const a = anim, [x, y] = a.path[a.path.length - 1]; anim = null; pos.x = x; pos.y = y;
+    const t = lvl.grid[y][x];
+    if (t === HOLE && allFish()) { win(); return; }
+    if (t === SNOW) { sfx.snow(); puff(x, y, 10, '#ffffff'); } else { sfx.bump(); puff(x + DIRS[a.dir][0] * 0.45, y + DIRS[a.dir][1] * 0.45, 6, '#dff3ff'); }
+    if (queued) { const q = queued; queued = null; move(q); }
+  }
+  function pickFish() {
+    const a = anim, k = Math.min(a.path.length, Math.floor(a.t / a.dur * a.path.length + 0.5));
+    for (let i = 0; i < k; i++) {
+      const [x, y] = a.path[i], f = lvl.fish.findIndex(([fx, fy]) => fx === x && fy === y);
+      if (f >= 0 && !(got & (1 << f))) {
+        got |= 1 << f; const n = lvl.fish.filter((_, j) => got & (1 << j)).length; sfx.fish(n);
+        const [px, py] = sp(x, y); FX.on('coin', 1, px, py);
+        if (allFish()) { sfx.open(); ripple = 1; FX.text(...sp(lvl.hole[0], lvl.hole[1]), 'Прорубь открыта!', '#6fe3ff'); }
+      }
+    }
+  }
+  function win() {
+    state = 'won'; dive = 0.001; sfx.splash(); const [px, py] = sp(pos.x, pos.y); FX.on('splash', 0, px, py);
+    const stars = moves <= lvl.opt ? 3 : moves <= lvl.opt + 2 ? 2 : 1, was = starsBy[cur] || 0;
+    if (stars > was) starsBy[cur] = stars; store.set('pingvin-stars', JSON.stringify(starsBy));
+    const run = { new_level: passed(), new_stars: starSum() }; lb.submit(run);
+    setTimeout(() => {
+      if (stars === 3) FX.win(); sfx.win();
+      $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+      $('winWhy').textContent = `Уровень ${cur} пройден`;
+      $('winText').textContent = stars === 3 ? `за ${moves} ${movesWord(moves)} — короче не бывает!` : `за ${moves} ${movesWord(moves)}, а можно за ${lvl.opt}`;
+      $('retry').hidden = stars === 3;
+      showBests(); $('win').hidden = false; updateBar();
+    }, 1100);
+  }
+  function undo() {
+    if (state !== 'play' || anim || !hist.length) return;
+    const h = hist.pop(); pos.x = h.x; pos.y = h.y; got = h.got; moves = h.moves; sfx.undo(); updateBar();
+  }
+  function puff(x, y, n, c) { const [px, py] = sp(x, y); for (let i = 0; i < n; i++) parts.push({ x: px, y: py, vx: (Math.random() - 0.5) * 160, vy: (Math.random() - 0.7) * 120, t: 0, life: 0.5, c }); }
+  function update(dt) {
+    time += dt; ripple = Math.max(0, ripple - dt * 0.8);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 300 * dt; } parts = parts.filter((p) => p.t < p.life);
+    if (bump) { bump.t += dt; if (bump.t > 0.2) bump = null; }
+    if (anim) { anim.t += dt; pickFish(); if (Math.random() < 0.5) { const [x, y] = penguinAt(); const [px, py] = sp(x - DIRS[anim.dir][0] * 0.3, y - DIRS[anim.dir][1] * 0.3); parts.push({ x: px, y: py, vx: (Math.random() - 0.5) * 40, vy: -Math.random() * 30, t: 0, life: 0.35, c: '#ffffff' }); } if (anim.t >= anim.dur) finishSlide(); }
+    if (dive) dive = Math.min(1, dive + dt * 1.6);
+  }
+  // where the penguin is now, in cells (fractions while it slides)
+  function penguinAt() {
+    if (!anim) { let x = pos.x, y = pos.y; if (bump) { const k = Math.sin(bump.t / 0.2 * Math.PI) * 0.08; x += DIRS[bump.dir][0] * k; y += DIRS[bump.dir][1] * k; } return [x, y]; }
+    const e = Math.min(1, anim.t / anim.dur), s = 1 - Math.pow(1 - e, 1.6), steps = anim.path.length, f = s * steps, i = Math.floor(f), fr = f - i;
+    const a = i === 0 ? anim.from : anim.path[i - 1], b = anim.path[Math.min(steps - 1, i)];
+    return i >= steps ? anim.path[steps - 1] : [a[0] + (b[0] - a[0]) * fr, a[1] + (b[1] - a[1]) * fr];
+  }
+
+  // ——— 3D ———
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Сыграй в обычного Пингвина.</p><a class="play" style="text-decoration:none;display:block" href="../../pingvin/">Обычный Пингвин ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  // a polar night with an aurora above the dark sea
+  scene.background = canvasTex(512, 256, (c, w, h) => {
+    const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#0a1030'); gr.addColorStop(1, '#123a5a'); c.fillStyle = gr; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 3; i++) { c.strokeStyle = `hsla(${150 + i * 30}, 90%, 65%, 0.18)`; c.lineWidth = 26 - i * 6; c.beginPath(); for (let x = 0; x <= w; x += 8) { const y = h * 0.3 + i * 16 + Math.sin(x / 60 + i) * 18; x ? c.lineTo(x, y) : c.moveTo(x, y); } c.stroke(); }
+    c.fillStyle = '#ffffff'; for (let i = 0; i < 80; i++) c.fillRect((i * 97) % w, (i * 53) % (h * 0.6), 1, 1);
+  });
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
+  scene.add(new THREE.HemisphereLight('#cfe6ff', '#1b3b5a', 0.65));
+  const moon = new THREE.DirectionalLight('#ffffff', 0.75); moon.position.set(-5, 12, 7); moon.castShadow = true; moon.shadow.mapSize.set(1024, 1024);
+  Object.assign(moon.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 40 }); scene.add(moon);
+  // the sea with slow ripples
+  const seaTex = canvasTex(256, 256, (c, w, h) => { c.fillStyle = '#0b3550'; c.fillRect(0, 0, w, h); c.strokeStyle = '#ffffff16'; c.lineWidth = 2; for (let i = 0; i < 40; i++) { const x = (i * 61) % w, y = (i * 37) % h; c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + 14, y - 4, x + 28, y); c.stroke(); } });
+  seaTex.wrapS = seaTex.wrapT = THREE.RepeatWrapping; seaTex.repeat.set(10, 10);
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), new THREE.MeshPhongMaterial({ map: seaTex, shininess: 80, specular: '#3a6b8a' })); sea.rotation.x = -Math.PI / 2; sea.position.y = -0.32; scene.add(sea);
+  // little floes drifting around
+  const bits = []; for (let i = 0; i < 14; i++) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.4 + (i % 4) * 0.25, 0.5 + (i % 4) * 0.25, 0.3, 7), new THREE.MeshLambertMaterial({ color: '#dff3ff' })); const a = i / 14 * Math.PI * 2; b.userData = { a, r: 8 + (i % 3) * 3 }; b.position.y = -0.25; scene.add(b); bits.push(b); }
+  const board = new THREE.Group(); scene.add(board);
+  const iceTopM = new THREE.MeshPhongMaterial({ color: '#e7f7ff', shininess: 90, specular: '#ffffff' }), iceSideM = new THREE.MeshPhongMaterial({ color: '#8fd0ef', shininess: 60, transparent: true, opacity: 0.92 });
+  const rockM = new THREE.MeshLambertMaterial({ color: '#6d7891', flatShading: true }), snowM = new THREE.MeshLambertMaterial({ color: '#ffffff' });
+  const fishM = new THREE.MeshPhongMaterial({ color: '#ff9a3d', shininess: 80 }), finM = new THREE.MeshPhongMaterial({ color: '#ffd23f' });
+  let fishMeshes = [], hole = null;
+  function roundRect(w, h, r) { const s = new THREE.Shape(), x = -w / 2, y = -h / 2; s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h); s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y); return s; }
+  const wx = (x) => x - (lvl.n - 1) / 2, wz = (y) => y - (lvl.n - 1) / 2;
+  function buildBoard() {
+    while (board.children.length) { const c = board.children.pop(); c.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
+    const n = lvl.n, r = rng(cur * 31 + 7);
+    // the floe: a thick slab with rounded corners, the cells drawn on its top
+    const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(roundRect(n + 0.5, n + 0.5, 0.5), { depth: 0.6, bevelEnabled: true, bevelSize: 0.08, bevelThickness: 0.08, bevelSegments: 2 }), [iceTopM, iceSideM]);
+    slab.rotation.x = -Math.PI / 2; slab.position.y = -0.6; slab.receiveShadow = true; board.add(slab);
+    const topTex = canvasTex(64 * n, 64 * n, (c, w) => {
+      const s = w / n; c.fillStyle = '#f2fbff'; c.fillRect(0, 0, w, w); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { c.fillStyle = (x + y) % 2 ? '#d6effc' : '#cbeafb'; c.fillRect(x * s + 1, y * s + 1, s - 2, s - 2); c.strokeStyle = '#ffffffaa'; c.lineWidth = 2; c.beginPath(); c.moveTo(x * s + s * 0.2, y * s + s * 0.25); c.lineTo(x * s + s * 0.45, y * s + s * 0.15); c.stroke(); }
+    });
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(n, n), new THREE.MeshPhongMaterial({ map: topTex, shininess: 100, specular: '#ffffff' })); top.rotation.x = -Math.PI / 2; top.position.y = 0.09; top.receiveShadow = true; board.add(top);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const t = lvl.grid[y][x];
+      if (t === ROCK) {
+        // a grey rock with a cap of snow, each turned its own way
+        const rk = new THREE.Group(); rk.position.set(wx(x), 0.09, wz(y)); rk.rotation.y = r() * 6;
+        const body = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), rockM); body.scale.set(1, 0.85 + r() * 0.2, 1); body.position.y = 0.3; body.castShadow = true; rk.add(body);
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2.6), snowM); cap.position.y = 0.5; cap.scale.y = 0.75; rk.add(cap);
+        board.add(rk);
+      } else if (t === SNOW) {
+        for (const [ox, oz, s] of [[-0.15, 0.1, 0.24], [0.14, 0.05, 0.27], [0, -0.14, 0.22]]) { const m = new THREE.Mesh(new THREE.SphereGeometry(s, 12, 8), snowM); m.scale.y = 0.6; m.position.set(wx(x) + ox, 0.09 + s * 0.3, wz(y) + oz); m.castShadow = true; board.add(m); }
+      }
+    }
+    // the ice hole: closed with thin ice until every fish is eaten
+    hole = new THREE.Group(); hole.position.set(wx(lvl.hole[0]), 0.1, wz(lvl.hole[1])); board.add(hole);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.06, 8, 24), snowM); rim.rotation.x = -Math.PI / 2; rim.scale.y = 0.82; hole.add(rim);
+    hole.userData.water = new THREE.Mesh(new THREE.CircleGeometry(0.35, 24), new THREE.MeshPhongMaterial({ color: '#7d9fb8', shininess: 100 })); hole.userData.water.rotation.x = -Math.PI / 2; hole.userData.water.scale.y = 0.82; hole.userData.water.position.y = 0.002; hole.add(hole.userData.water);
+    hole.userData.ring = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.02, 6, 24), new THREE.MeshBasicMaterial({ color: '#6fe3ff', transparent: true })); hole.userData.ring.rotation.x = -Math.PI / 2; hole.add(hole.userData.ring);
+    fishMeshes = lvl.fish.map(([x, y]) => {
+      const f = new THREE.Group(); f.position.set(wx(x), 0.35, wz(y));
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 10), fishM); body.scale.set(1.3, 0.75, 0.5); body.castShadow = true; f.add(body);
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.2, 4), fishM); tail.rotation.z = Math.PI / 2; tail.position.x = 0.3; f.add(tail);
+      const fin = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), finM); fin.scale.set(1.4, 0.5, 0.6); fin.position.set(-0.02, -0.03, 0.08); f.add(fin);
+      for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 4), new THREE.MeshBasicMaterial({ color: '#1c1a2b' })); e.position.set(-0.17, 0.04, s * 0.08); f.add(e); }
+      board.add(f); return f;
+    });
+  }
+  // the penguin: round black body, white belly, orange beak and feet, a red scarf
+  const peng = new THREE.Group(), pengBody = new THREE.Group(); peng.add(pengBody); scene.add(peng);
+  {
+    const blackM = new THREE.MeshPhongMaterial({ color: '#23263b', shininess: 60 }), whiteM = new THREE.MeshPhongMaterial({ color: '#ffffff', shininess: 40 }), orangeM = new THREE.MeshPhongMaterial({ color: '#ffb02e' });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 18, 14), blackM); body.scale.set(1, 1.2, 0.95); body.position.y = 0.36; body.castShadow = true; pengBody.add(body);
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 12), whiteM); belly.scale.set(0.95, 1.15, 0.6); belly.position.set(0, 0.33, 0.15); pengBody.add(belly);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 12), blackM); head.position.y = 0.78; head.castShadow = true; pengBody.add(head);
+    for (const s of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), whiteM); eye.position.set(s * 0.075, 0.82, 0.16); pengBody.add(eye);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), new THREE.MeshBasicMaterial({ color: '#1c1a2b' })); pupil.position.set(s * 0.075, 0.82, 0.21); pengBody.add(pupil);
+      const flip = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), blackM); flip.scale.set(0.45, 1.6, 0.9); flip.position.set(s * 0.3, 0.38, 0); flip.rotation.z = s * 0.35; flip.name = s < 0 ? 'flipL' : 'flipR'; pengBody.add(flip);
+      const foot = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), orangeM); foot.scale.set(1, 0.4, 1.4); foot.position.set(s * 0.12, 0.03, 0.08); pengBody.add(foot);
+    }
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 8), orangeM); beak.rotation.x = Math.PI / 2; beak.position.set(0, 0.74, 0.24); pengBody.add(beak);
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.05, 8, 20), new THREE.MeshLambertMaterial({ color: '#e0303f' })); scarf.rotation.x = Math.PI / 2; scarf.position.y = 0.6; pengBody.add(scarf);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.24, 0.06), new THREE.MeshLambertMaterial({ color: '#e0303f' })); tail.position.set(0.1, 0.5, 0.2); tail.rotation.z = 0.15; pengBody.add(tail);
+  }
+  const FACE = { D: 0, U: Math.PI, L: -Math.PI / 2, R: Math.PI / 2 };
+
+  const v3 = new THREE.Vector3();
+  const project = (x, y, z) => { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; };
+  // the screen point of a cell: the rules code puts its effects there
+  const sp = (x, y) => project(wx(x), 0.35, wz(y));
+  function place() {
+    if (!lvl) return;
+    // back the camera off until the whole floe fits between the counters and the buttons
+    camera.aspect = W / H; camera.fov = W / H < 0.9 ? 50 : 40; camera.updateProjectionMatrix();
+    const n = lvl.n, half = n / 2 + 0.4, top = 130, bot = 80;
+    for (let d = n * 0.8; d < n * 6; d += 0.1) {
+      camera.position.set(0, d * 0.95, d * 0.62); camera.lookAt(0, 0, 0.35); camera.updateMatrixWorld();
+      const pts = [[-half, -half], [half, -half], [-half, half], [half, half]].map(([x, z]) => project(x, 0, z));
+      if (pts.every(([x, y]) => x > 12 && x < W - 12 && y > top && y < H - bot)) break;
+    }
+    const [ax] = project(-0.5, 0, 0), [bx] = project(0.5, 0, 0); cell = Math.abs(bx - ax);
+  }
+  function draw() {
+    place();
+    for (const b of bits) { const a = b.userData.a + time * 0.02; b.position.x = Math.cos(a) * b.userData.r; b.position.z = Math.sin(a) * b.userData.r; b.rotation.y = a; }
+    seaTex.offset.set(time * 0.01, time * 0.006);
+    if (lvl) {
+      fishMeshes.forEach((f, j) => { f.visible = !(got & (1 << j)); f.position.y = 0.38 + Math.sin(time * 3 + j) * 0.05; f.rotation.y = Math.sin(time * 2 + j) * 0.5; });
+      const open = allFish(), w = hole.userData.water, rg = hole.userData.ring;
+      w.material.color.set(open ? '#0b5d8a' : '#9cc0d8'); rg.visible = open;
+      if (open) { const k = (time * 0.8) % 1; rg.scale.setScalar(0.6 + k * 1.1); rg.material.opacity = 1 - k; }
+      // the penguin: standing and swaying, on its belly while sliding, diving at the end
+      const [x, y] = penguinAt(), dir = anim ? anim.dir : pos.face;
+      peng.position.set(wx(x), 0.09 - dive * 0.9, wz(y)); peng.rotation.y = FACE[dir];
+      const lie = anim ? 1 : 0; pengBody.rotation.x += (lie * 1.35 - pengBody.rotation.x) * 0.35; pengBody.position.y = anim ? 0.18 : 0; pengBody.position.z = anim ? 0.25 : 0;
+      pengBody.rotation.z = anim ? 0 : Math.sin(time * 2.4) * 0.05;
+      const fl = pengBody.getObjectByName('flipL'), fr = pengBody.getObjectByName('flipR'); const flap = anim ? -0.9 : 0.35 + (dive ? Math.sin(time * 30) * 0.4 : 0); fl.rotation.z = -flap; fr.rotation.z = flap;
+      peng.visible = dive < 0.98;
+    }
+    renderer.render(scene, camera);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (!lvl) return;
+    // the fish left to eat, on the closed hole
+    if (!allFish()) { const [hx, hy] = project(wx(lvl.hole[0]), 0.1, wz(lvl.hole[1])); const left = lvl.fish.filter((_, j) => !(got & (1 << j))).length; g.fillStyle = '#ffffff'; g.font = `800 ${Math.round(Math.max(12, cell * 0.26))}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.shadowColor = '#000a'; g.shadowBlur = 6; g.fillText(`🐟${left}`, hx, hy); g.shadowBlur = 0; }
+    if (ripple) { const [hx, hy] = project(wx(lvl.hole[0]), 0.1, wz(lvl.hole[1])); g.globalAlpha = ripple; g.strokeStyle = '#ffffff'; g.lineWidth = 4; g.beginPath(); g.ellipse(hx, hy, cell * (0.4 + (1 - ripple) * 1.2), cell * (0.3 + (1 - ripple) * 0.9), 0, 0, 7); g.stroke(); g.globalAlpha = 1; }
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, 3, 0, 7); g.fill(); }
+    g.globalAlpha = 1;
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    g.fillStyle = '#fff'; g.font = '800 30px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, 92);
+    g.font = '800 14px Manrope, system-ui'; g.fillStyle = '#bfe9ff';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '';
+    g.fillText(`ходов: ${moves} · лучшее решение: ${lvl.opt}${st}`, W / 2, 114);
+    g.shadowBlur = 0;
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+    renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; place();
+  }
+  function updateBar() {
+    $('bar').hidden = state === 'start';
+    $('undo').disabled = !hist.length || state !== 'play';
+    $('prev').disabled = cur <= 1; $('next').disabled = cur > passed();
+  }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'pingvin',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень. Общая с обычным Пингвином.', format: (v) => `🐧 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  let sw = null;
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; sw = { x: e.clientX, y: e.clientY, done: false }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', (e) => {
+    if (!sw || sw.done) return;
+    const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+    if (Math.hypot(dx, dy) > 24) { sw.done = true; move(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'R' : 'L') : (dy > 0 ? 'D' : 'U')); }
+  });
+  cv.addEventListener('pointerup', (e) => {
+    // a tap next to the penguin in a straight line also works
+    if (sw && !sw.done && !anim) {
+      const [px, py] = sp(pos.x, pos.y), dx = e.clientX - px, dy = e.clientY - py;
+      if (Math.hypot(dx, dy) > cell * 0.6 && Math.min(Math.abs(dx), Math.abs(dy)) < cell * 0.5) move(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'R' : 'L') : (dy > 0 ? 'D' : 'U'));
+    }
+    sw = null;
+  });
+  cv.addEventListener('pointercancel', () => { sw = null; });
+  const KEYS = { ArrowLeft: 'L', KeyA: 'L', ArrowRight: 'R', KeyD: 'R', ArrowUp: 'U', KeyW: 'U', ArrowDown: 'D', KeyS: 'D' };
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play') {
+      if (KEYS[e.code]) { e.preventDefault(); move(KEYS[e.code]); return; }
+      if (e.code === 'KeyZ' || e.code === 'Backspace') { e.preventDefault(); undo(); return; }
+      if (e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('undo').addEventListener('click', (e) => { undo(); e.currentTarget.blur(); });
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('pingvin-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  lvl = build(Math.min(cur, passed() + 1)); cur = Math.min(cur, passed() + 1); pos = { x: lvl.start[0], y: lvl.start[1], face: 'D' }; got = 0; buildBoard();
+  resize(); showBests();
+  // #preview: the penguin sliding to a fish on level 9, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(9); got = 1; moves = 3;
+    let shown = null; for (const d of 'LRUD') { const r = slide(lvl, pos.x, pos.y, got, DIRS[d]); if (r.path.length >= 3) { shown = { d, r }; break; } }
+    if (shown) anim = { from: [pos.x, pos.y], path: shown.r.path, t: 0.45 * Math.max(0.12, shown.r.path.length / 13), dur: Math.max(0.12, shown.r.path.length / 13), dir: shown.d, mask: got, picked: 0 };
+    $('bar').hidden = false;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__pingvin3d = { get lvl() { return lvl; }, get pos() { return pos; }, get state() { return state; }, get moves() { return moves; }, get got() { return got; }, build, solve, slide, move, load, DIRS, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
