@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="varezhki"></script>
+<script src="../shared/fx.js" data-mute="varezhki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Варежки — FreasyGames</title>
+<meta name="description" content="Варежки на FreasyGames: на верёвках сушатся варежки — запомни узоры и найди все пары за наименьшее число ходов. Чем дальше, тем больше варежек, а ветер перевешивает их местами.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button">⟲ Заново</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🧤 Новая игра</div>
+    <h1><span>Варежки</span></h1>
+    <p>После прогулки варежки сушатся на верёвках. Сначала они пару секунд висят узором к тебе — запоминай! Потом варежки переворачиваются, и нужно найти все пары: открывай по две.</p>
+    <p>Три звезды — если найдёшь пары почти без ошибок. С каждым уровнем варежек больше, а с четвёртого налетает ветер: он перевешивает две варежки местами — следи, куда они полетели.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Развешивать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на варежку — она перевернётся · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 5 ходов</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const movesWord = (n) => plural(n, 'ход', 'хода', 'ходов');
+  const PATTERNS = ['snow', 'stripes', 'dots', 'heart', 'zigzag', 'star', 'tree', 'checks', 'diamond', 'vstripes'];
+  const COLORS = [['#e0303f', '#ffffff'], ['#3a6bff', '#ffd23f'], ['#2fbf7f', '#ffffff'], ['#9a7bff', '#ffffff'], ['#ffd23f', '#e0303f'], ['#ff8a2b', '#ffffff'], ['#2b2d3d', '#6fe3ff']];
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('varezhki-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('varezhki-level', 1) || 1);
+  let muted = store.get('varezhki-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1;
+  // mitten: {id, design, slot, open (0..1 how far turned), want (0|1), matched, swing, fly}; slot: {x, y} the pin on a rope
+  let state = 'start', mitts = [], slots = [], ropes = [], picked = [], moves = 0, pairs = 0, gusts = 0, wait = 0, peek = 0, time = 0, parts = [], msg = null, size = 80, wind = 0, busy = false;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function whoosh(d, v) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * i / a.length);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 700; f.Q.value = 0.7; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start();
+  }
+  const sfx = {
+    flip: () => { whoosh(0.08, 0.25); tone(500 + Math.random() * 80, 0.05, 'triangle', 0.03); },
+    pair: (n) => [0, 4, 7].forEach((s, i) => tone(587 * Math.pow(2, (s + Math.min(10, n)) / 12), 0.12, 'triangle', 0.05, 1, i * 0.06)),
+    wrong: () => tone(220, 0.16, 'sine', 0.07, 0.8),
+    gust: () => whoosh(0.9, 0.5),
+    win: () => [0, 4, 7, 12, 16].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.16, 'triangle', 0.06, 1, 0.1 + i * 0.08)),
+  };
+
+  // ——— Levels ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  const pairsFor = (level) => Math.min(12, 2 + level);
+  const windOn = (level) => level >= 4;
+  // three stars for almost no mistakes, two for a few
+  const limits = () => [pairs + Math.ceil(pairs * 0.35) + gusts, Math.ceil(pairs * 1.9) + gusts];
+  function load(level) {
+    cur = level; store.set('varezhki-level', cur);
+    const r = rng(level * 104729 + 17), n = pairsFor(level);
+    // early levels: every pair has its own pattern; later ones repeat a pattern in another colour
+    let combos = []; for (let p = 0; p < PATTERNS.length; p++) for (let c = 0; c < COLORS.length; c++) combos.push([p, c]);
+    for (let i = combos.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [combos[i], combos[j]] = [combos[j], combos[i]]; }
+    const designs = [], usedP = new Set(), usedC = new Set();
+    for (const cb of combos) { if (designs.length >= n) break; if (level <= 5 && (usedP.has(cb[0]) || (n <= COLORS.length && usedC.has(cb[1])))) continue; designs.push(cb); usedP.add(cb[0]); usedC.add(cb[1]); }
+    for (const cb of combos) { if (designs.length >= n) break; if (!designs.includes(cb)) designs.push(cb); }
+    const ids = []; designs.forEach((d, i) => ids.push(i, i));
+    for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+    pairs = n; moves = 0; gusts = 0; picked = []; wait = 0; parts = []; msg = null; busy = false;
+    mitts = ids.map((id, i) => ({ id, design: designs[id], slot: i, open: 1, want: 1, matched: false, swing: Math.random() * 6, fly: null, flash: 0 }));
+    peek = 1.4 + n * 0.22; layout();
+    state = 'play'; $('win').hidden = true; updateBar();
+    say('Запоминай!', '#ffffff');
+  }
+  function layout() {
+    // pick the number of ropes that gives the biggest mittens
+    const n = mitts.length, top = W < 560 ? 150 : 110, bottom = 80, aw = W - 24, ah = H - top - bottom;
+    let bestS = 0, bestR = 1;
+    for (let r = 1; r <= 6; r++) { const c = Math.ceil(n / r), s = Math.min(aw / c, ah / r / 1.3, 150); if (s > bestS) { bestS = s; bestR = r; } }
+    size = bestS; const per = Math.ceil(n / bestR), rowH = ah / bestR;
+    slots = []; ropes = [];
+    for (let row = 0; row < bestR; row++) {
+      const cnt = Math.min(per, n - row * per), y = top + row * rowH + rowH * 0.12, x0 = W / 2 - (cnt - 1) / 2 * size + size * 0.05;
+      ropes.push({ y, x0: 0, x1: W, sag: Math.min(30, size * 0.25) });
+      for (let i = 0; i < cnt; i++) { const x = x0 + i * size; slots.push({ x, y: ropeY(ropes[row], x) }); }
+    }
+  }
+  const ropeY = (rp, x) => rp.y + rp.sag * (1 - Math.pow((x - W / 2) / (W / 2), 2));
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function flip(m) {
+    if (state !== 'play' || peek > 0 || busy || m.matched || m.want || m.fly) return;
+    if (picked.length === 2) settle();
+    m.want = 1; picked.push(m); sfx.flip();
+    if (picked.length === 2) {
+      moves++; updateBar();
+      const [a, b] = picked;
+      if (a.id === b.id) {
+        a.matched = b.matched = true; a.flash = b.flash = 1; picked = [];
+        const done = mitts.filter((x) => x.matched).length / 2; sfx.pair(done);
+        for (const x of [a, b]) { const s = slots[x.slot]; for (let i = 0; i < 12; i++) parts.push({ x: s.x, y: s.y + size * 0.6, vx: (Math.random() - 0.5) * 220, vy: (Math.random() - 0.8) * 200, t: 0, life: 0.7, c: i % 2 ? '#ffd23f' : x.design ? COLORS[x.design[1]][0] : '#fff' }); }
+        FX.on('coin', 1, slots[b.slot].x, slots[b.slot].y + size * 0.5);
+        if (mitts.every((x) => x.matched)) setTimeout(win, 650);
+      } else { wait = 0.9; sfx.wrong(); }
+    }
+  }
+  // the two open mittens that did not match turn back; then the wind may come
+  function settle() {
+    if (picked.length < 2) return;
+    for (const m of picked) m.want = 0; picked = []; wait = 0;
+    if (windOn(cur) && Math.random() < 0.4) gust();
+  }
+  function gust() {
+    const free = mitts.filter((m) => !m.matched && !m.want && !m.fly);
+    if (free.length < 3) return;
+    const a = free[Math.floor(Math.random() * free.length)]; let b; do { b = free[Math.floor(Math.random() * free.length)]; } while (b === a);
+    gusts++; busy = true; sfx.gust(); wind = 1; say('Порыв ветра!', '#6fe3ff', 'две варежки поменялись местами');
+    const sa = a.slot, sb = b.slot;
+    a.fly = { from: sa, to: sb, t: 0, up: 1 }; b.fly = { from: sb, to: sa, t: 0, up: -1 };
+    a.slot = sb; b.slot = sa;
+  }
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; const [l3, l2] = limits(), stars = moves <= l3 ? 3 : moves <= l2 ? 2 : 1, was = starsBy[cur] || 0;
+    if (stars > was) starsBy[cur] = stars; store.set('varezhki-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    if (stars === 3) FX.win(); sfx.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = stars === 3 ? `за ${moves} ${movesWord(moves)} — отличная память!` : `за ${moves} ${movesWord(moves)}, на три звезды — ${l3}`;
+    $('retry').hidden = stars === 3;
+    showBests(); $('win').hidden = false; updateBar();
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; wind = Math.max(0, wind - dt * 0.8);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 400 * dt; } parts = parts.filter((p) => p.t < p.life);
+    if (state === 'play' && peek > 0) { peek -= dt; if (peek <= 0) { peek = 0; for (const m of mitts) m.want = 0; sfx.flip(); say('Ищи пары!', '#ffd23f'); } }
+    if (wait > 0) { wait -= dt; if (wait <= 0) settle(); }
+    for (const m of mitts) {
+      m.open += Math.sign(m.want - m.open) * Math.min(Math.abs(m.want - m.open), dt * 5);
+      m.flash = Math.max(0, m.flash - dt * 1.2);
+      if (m.fly) { m.fly.t += dt / 1.1; if (m.fly.t >= 1) m.fly = null; }
+    }
+    if (busy && !mitts.some((m) => m.fly)) busy = false;
+  }
+
+  // ——— Drawing ———
+  function mittenPath(s) {
+    // the pin is at (0, 0): the cuff hangs below it, the fingers point down
+    g.beginPath(); g.moveTo(-0.3 * s, 0.26 * s); g.lineTo(-0.3 * s, 0.84 * s); g.arc(0, 0.84 * s, 0.3 * s, Math.PI, 0, true); g.lineTo(0.3 * s, 0.26 * s); g.closePath();
+    g.moveTo(-0.24 * s, 0.56 * s); g.ellipse(-0.33 * s, 0.56 * s, 0.11 * s, 0.22 * s, -0.45, 0, Math.PI * 2, true);
+  }
+  function pattern(p, s, base, acc) {
+    g.fillStyle = base; g.fillRect(-0.5 * s, 0.2 * s, s, s);
+    g.fillStyle = acc; g.strokeStyle = acc; g.lineWidth = Math.max(1.5, s * 0.035); g.lineCap = 'round'; g.lineJoin = 'round';
+    const cy = 0.74 * s;
+    if (p === 'snow') { for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; g.beginPath(); g.moveTo(0, cy); g.lineTo(Math.cos(a) * 0.2 * s, cy + Math.sin(a) * 0.2 * s); g.stroke(); const mx = Math.cos(a) * 0.12 * s, my = cy + Math.sin(a) * 0.12 * s; g.beginPath(); g.moveTo(mx, my); g.lineTo(mx + Math.cos(a + 0.8) * 0.06 * s, my + Math.sin(a + 0.8) * 0.06 * s); g.moveTo(mx, my); g.lineTo(mx + Math.cos(a - 0.8) * 0.06 * s, my + Math.sin(a - 0.8) * 0.06 * s); g.stroke(); } }
+    else if (p === 'stripes') { for (let y = 0.36; y < 1.2; y += 0.2) g.fillRect(-0.5 * s, y * s, s, 0.08 * s); }
+    else if (p === 'vstripes') { for (let x = -0.4; x < 0.5; x += 0.18) g.fillRect(x * s, 0.2 * s, 0.07 * s, s); }
+    else if (p === 'dots') { for (let y = 0.4, r = 0; y < 1.2; y += 0.15, r++) for (let x = -0.4 + (r % 2) * 0.08; x < 0.45; x += 0.16) { g.beginPath(); g.arc(x * s, y * s, 0.035 * s, 0, 7); g.fill(); } }
+    else if (p === 'heart') { const r = 0.16 * s; g.beginPath(); g.moveTo(0, cy + r * 1.1); g.bezierCurveTo(-r * 1.6, cy - r * 0.1, -r * 0.8, cy - r * 1.3, 0, cy - r * 0.45); g.bezierCurveTo(r * 0.8, cy - r * 1.3, r * 1.6, cy - r * 0.1, 0, cy + r * 1.1); g.fill(); }
+    else if (p === 'zigzag') { for (let y = 0.45; y < 1.15; y += 0.22) { g.beginPath(); for (let x = -0.45, i = 0; x <= 0.5; x += 0.1, i++) { const yy = (y + (i % 2 ? 0.07 : 0)) * s; i ? g.lineTo(x * s, yy) : g.moveTo(x * s, yy); } g.stroke(); } }
+    else if (p === 'star') { const r = 0.2 * s; g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r * 0.45 : r; i ? g.lineTo(Math.cos(a) * q, cy + Math.sin(a) * q) : g.moveTo(Math.cos(a) * q, cy + Math.sin(a) * q); } g.closePath(); g.fill(); }
+    else if (p === 'tree') { g.beginPath(); g.moveTo(0, cy - 0.22 * s); g.lineTo(0.17 * s, cy + 0.14 * s); g.lineTo(-0.17 * s, cy + 0.14 * s); g.closePath(); g.fill(); g.fillRect(-0.03 * s, cy + 0.14 * s, 0.06 * s, 0.07 * s); }
+    else if (p === 'checks') { const q = 0.12 * s; for (let y = 0.3 * s, r = 0; y < 1.2 * s; y += q, r++) for (let x = -0.5 * s + (r % 2) * q; x < 0.5 * s; x += q * 2) g.fillRect(x, y, q, q); }
+    else if (p === 'diamond') { for (const y of [0.5, 0.78, 1.04]) { g.beginPath(); g.moveTo(0, (y - 0.1) * s); g.lineTo(0.12 * s, y * s); g.lineTo(0, (y + 0.1) * s); g.lineTo(-0.12 * s, y * s); g.closePath(); g.fill(); } g.fillRect(-0.5 * s, 0.33 * s, s, 0.04 * s); }
+  }
+  function drawMitten(m, x, y, s) {
+    const open = m.open, k = Math.cos(open * Math.PI), face = open > 0.5, sx = Math.max(0.04, Math.abs(k));
+    const sw = Math.sin(time * 1.6 + m.swing) * 0.05 + wind * Math.sin(time * 9 + m.swing) * 0.25;
+    g.save(); g.translate(x, y); g.rotate(sw); g.scale(sx, 1);
+    if (m.flash) { g.fillStyle = `rgba(255, 230, 140, ${m.flash * 0.35})`; g.beginPath(); g.arc(0, 0.68 * s, 0.5 * s, 0, 7); g.fill(); }
+    // a soft shadow on the wall behind
+    g.save(); g.translate(0.05 * s, 0.05 * s); g.fillStyle = '#00000030'; mittenPath(s); g.fill(); g.restore();
+    g.save(); mittenPath(s); g.clip();
+    if (face) { const [base, acc] = COLORS[m.design[1]]; pattern(PATTERNS[m.design[0]], s, base, acc); }
+    else {
+      // the plain woollen inside
+      g.fillStyle = '#ddd6ee'; g.fillRect(-0.5 * s, 0.2 * s, s, s);
+      g.strokeStyle = '#c4bbdd'; g.lineWidth = Math.max(1, s * 0.02); for (let yy = 0.34; yy < 1.2; yy += 0.08) for (let xx = -0.45; xx < 0.5; xx += 0.1) { g.beginPath(); g.moveTo((xx - 0.03) * s, yy * s); g.lineTo(xx * s, (yy + 0.04) * s); g.lineTo((xx + 0.03) * s, yy * s); g.stroke(); }
+      g.fillStyle = '#b8aed6'; g.font = `800 ${Math.round(s * 0.28)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('?', 0, 0.72 * s);
+    }
+    g.fillStyle = '#ffffff18'; g.fillRect(-0.3 * s, 0.26 * s, 0.12 * s, 0.9 * s);
+    g.restore();
+    g.strokeStyle = '#00000040'; g.lineWidth = 1.5; mittenPath(s); g.stroke();
+    // the knitted cuff
+    const cuff = face ? COLORS[m.design[1]][1] : '#c4bbdd';
+    g.fillStyle = cuff; g.beginPath(); if (g.roundRect) g.roundRect(-0.33 * s, 0.06 * s, 0.66 * s, 0.24 * s, 0.05 * s); else g.rect(-0.33 * s, 0.06 * s, 0.66 * s, 0.24 * s); g.fill();
+    g.strokeStyle = '#00000025'; g.lineWidth = Math.max(1, s * 0.02); for (let xx = -0.27; xx < 0.3; xx += 0.07) { g.beginPath(); g.moveTo(xx * s, 0.08 * s); g.lineTo(xx * s, 0.28 * s); g.stroke(); }
+    g.restore();
+    // the wooden clothes-peg
+    g.fillStyle = '#d9a65a'; g.fillRect(x - s * 0.05, y - s * 0.12, s * 0.1, s * 0.26); g.fillStyle = '#a8763a'; g.fillRect(x - s * 0.01, y - s * 0.12, s * 0.02, s * 0.26);
+    if (m.matched) { g.fillStyle = '#5df2a5'; g.beginPath(); g.arc(x + s * 0.28, y + s * 0.18, s * 0.09, 0, 7); g.fill(); g.strokeStyle = '#1d2a55'; g.lineWidth = Math.max(2, s * 0.03); g.beginPath(); g.moveTo(x + s * 0.24, y + s * 0.18); g.lineTo(x + s * 0.275, y + s * 0.215); g.lineTo(x + s * 0.33, y + s * 0.14); g.stroke(); }
+  }
+  // where a mitten is drawn: on its slot, or on the way between two slots while the wind carries it
+  function posOf(m) {
+    if (!m.fly) { const s = slots[m.slot]; return [s.x, s.y]; }
+    const a = slots[m.fly.from], b = slots[m.fly.to], t = m.fly.t, e = t * t * (3 - 2 * t);
+    return [a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e - Math.sin(Math.PI * t) * size * (0.9 + 0.3 * m.fly.up)];
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // a cosy room: a warm wall, a window with snow falling outside, a lamp glow
+    const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#2a2140'); gr.addColorStop(1, '#3d2b4a'); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#ffffff06'; for (let x = 0; x < W; x += 46) g.fillRect(x, 0, 2, H);
+    const ww = Math.min(260, W * 0.3), wh = ww * 0.8, wxp = W - ww - 30, wyp = H * 0.55;
+    if (W > 700) {
+      g.fillStyle = '#0d1530'; g.fillRect(wxp, wyp, ww, wh);
+      g.fillStyle = '#ffffffc0'; for (let i = 0; i < 30; i++) { const x = wxp + ((i * 37 + Math.sin(time + i) * 8) % ww + ww) % ww, y = wyp + (i * 23 + time * 30 * (1 + (i % 3) * 0.3)) % wh; g.beginPath(); g.arc(x, y, 1.6, 0, 7); g.fill(); }
+      g.fillStyle = '#e8f1ff'; g.fillRect(wxp, wyp + wh - 10, ww, 10);
+      g.strokeStyle = '#8a5a2b'; g.lineWidth = 8; g.strokeRect(wxp, wyp, ww, wh); g.lineWidth = 5; g.beginPath(); g.moveTo(wxp + ww / 2, wyp); g.lineTo(wxp + ww / 2, wyp + wh); g.moveTo(wxp, wyp + wh / 2); g.lineTo(wxp + ww, wyp + wh / 2); g.stroke();
+    }
+    const lg = g.createRadialGradient(W * 0.2, 0, 10, W * 0.2, 0, H * 0.9); lg.addColorStop(0, '#ffd98a30'); lg.addColorStop(1, '#ffd98a00'); g.fillStyle = lg; g.fillRect(0, 0, W, H);
+    if (state === 'start') return;
+    // the ropes from wall to wall
+    g.strokeStyle = '#e8d9b0'; g.lineWidth = 3;
+    for (const rp of ropes) { g.beginPath(); for (let x = 0; x <= W; x += 12) { const y = ropeY(rp, x) + Math.sin(time * 2 + x * 0.02) * wind * 6; x ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); g.fillStyle = '#8a5a2b'; g.fillRect(0, rp.y - 6, 10, 12); g.fillRect(W - 10, rp.y - 6, 10, 12); }
+    const order = [...mitts].sort((a, b) => (a.fly ? 1 : 0) - (b.fly ? 1 : 0));
+    for (const m of order) { const [x, y] = posOf(m); drawMitten(m, x, y, size * 0.9); }
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, 3, 0, 7); g.fill(); } g.globalAlpha = 1;
+    // wind streaks while a gust blows
+    if (wind > 0) { g.strokeStyle = `rgba(200, 235, 255, ${wind * 0.5})`; g.lineWidth = 2; for (let i = 0; i < 12; i++) { const y = (i * 97) % H, x = ((time * 900 + i * 211) % (W + 300)) - 150; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 60, y - 10, x + 120, y); g.stroke(); } }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#e8d9b0';
+    const found = mitts.filter((m) => m.matched).length / 2, [l3] = limits(), st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '';
+    g.fillText(peek > 0 ? `запоминай: ${Math.ceil(peek)}` : `пар: ${found} из ${pairs} · ходов: ${moves} · на три звезды: ${l3}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 1.8) {
+      const a = Math.min(1, (1.8 - msg.t) * 3); g.globalAlpha = a; g.font = '800 30px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430'; g.strokeText(msg.text, W / 2, H - 120); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, H - 120);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, H - 96); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, H - 96); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; if (mitts.length) layout(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'varezhki',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🧤 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    // the mitten under the finger: it hangs from its peg, so test the box below the pin
+    let hitM = null;
+    for (const m of mitts) { const [x, y] = posOf(m); if (e.clientX > x - size * 0.45 && e.clientX < x + size * 0.38 && e.clientY > y - size * 0.1 && e.clientY < y + size * 1.18) hitM = m; }
+    if (hitM) flip(hitM);
+  });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play' && e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('varezhki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // #preview: level 6 halfway through, a pair just found and a gust carrying a mitten, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(6); peek = 0; msg = null;
+    const byId = {}; mitts.forEach((m) => (byId[m.id] = byId[m.id] || []).push(m));
+    [0, 2, 4].forEach((id) => byId[id].forEach((m) => { m.matched = true; m.want = 1; m.open = 1; }));
+    for (const m of mitts) if (!m.matched) { m.want = 0; m.open = 0; }
+    const op = byId[5][0]; op.want = op.open = 1; const op2 = byId[1][0]; op2.want = op2.open = 1; byId[0][1].flash = 0.8;
+    const fl = byId[7][0], other = byId[6][1]; fl.fly = { from: fl.slot, to: other.slot, t: 0.45, up: 1 }; wind = 0.8; moves = 7;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__varezhki = { get mitts() { return mitts; }, get state() { return state; }, get moves() { return moves; }, get peek() { return peek; }, get gusts() { return gusts; }, get busy() { return busy; }, flip, load, begin, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

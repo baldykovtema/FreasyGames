@@ -11,7 +11,7 @@
 <script src="../shared/newyear-timer.js?v=2" data-3d></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0d0f1c">
-  <meta name="description" content="FreasyGames 3D — бесплатные 3D-игры прямо в браузере: RCFCG 3D, Растения против Зомби 3D, Мемный Кот: Прыг 3D, Отель «Полночь», Трасса 3D, Шариковый рекорд 3D, Лиана 3D, Слияние звёзд 3D, Звёздная башня 3D, Кирпичики 3D, Нарезка 3D, Лабиринт 3D, Блоки 3D, Лунка 3D, Аэрохоккей 3D, Бревно 3D, Колбы 3D, Танкодром 3D, Грузчик 3D, Мостик 3D, Посадка 3D, Четыре в ряд 3D, Минное поле 3D, Лампочки 3D, Цветная память 3D, Пятнашки 3D, Звездопад 3D, Бильярд 3D, Судоку 3D, Шашки 3D, Переход 3D, Кроты 3D, Реверси 3D, Косынка 3D, Астероиды 3D, Парковка 3D, Пенальти 3D, Боулинг 3D, Слалом 3D, Снежки 3D и Пингвин 3D.">
+  <meta name="description" content="FreasyGames 3D — бесплатные 3D-игры прямо в браузере: RCFCG 3D, Растения против Зомби 3D, Мемный Кот: Прыг 3D, Отель «Полночь», Трасса 3D, Шариковый рекорд 3D, Лиана 3D, Слияние звёзд 3D, Звёздная башня 3D, Кирпичики 3D, Нарезка 3D, Лабиринт 3D, Блоки 3D, Лунка 3D, Аэрохоккей 3D, Бревно 3D, Колбы 3D, Танкодром 3D, Грузчик 3D, Мостик 3D, Посадка 3D, Четыре в ряд 3D, Минное поле 3D, Лампочки 3D, Цветная память 3D, Пятнашки 3D, Звездопад 3D, Бильярд 3D, Судоку 3D, Шашки 3D, Переход 3D, Кроты 3D, Реверси 3D, Косынка 3D, Астероиды 3D, Парковка 3D, Пенальти 3D, Боулинг 3D, Слалом 3D, Снежки 3D, Пингвин 3D, Кёрлинг 3D и Снеговик 3D.">
   <title>FreasyGames 3D</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -338,6 +338,10 @@
     .art.penguin3d { background: #0b2a45 url(../images/pingvin3d.jpg) 50% 50% / 140% auto no-repeat; }
     .art.snowball3d::after, .art.penguin3d::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 60px; background: linear-gradient(transparent, var(--card)); pointer-events: none; }
     .art .pct.snowball3dp { color: #1d2a55; font-size: 13px; } .art .pct.penguin3dp { color: #6fe3ff; font-size: 13px; }
+    .art.curling3d { background: #dfe9f2 url(../images/kerling3d.jpg) 50% 50% / 140% auto no-repeat; }
+    .art.snowman3d { background: #c9d6f0 url(../images/snegovik3d.jpg) 50% 50% / 140% auto no-repeat; }
+    .art.curling3d::after, .art.snowman3d::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 60px; background: linear-gradient(transparent, var(--card)); pointer-events: none; }
+    .art .pct.curling3dp { color: #e0303f; font-size: 13px; } .art .pct.snowman3dp { color: #1d2a55; font-size: 13px; }
     .art.bulbs3d { background: #120f22 url(../images/lampochki3d.jpg) 50% 45% / 150% auto no-repeat; }
     .art.memory3d { background: #121128 url(../images/pamyat3d.jpg) 50% 50% / 140% auto no-repeat; }
     .art.bulbs3d::after, .art.memory3d::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 60px; background: linear-gradient(transparent, var(--card)); pointer-events: none; }
@@ -402,7 +406,7 @@
     <section class="wrap hero">
       <span class="eyebrow">Только 3D</span>
       <h1>Freasy<span class="three">Games 3D</span></h1>
-      <p>Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже пятьдесят игр, и будут ещё.</p>
+      <p>Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже пятьдесят две игры, и будут ещё.</p>
       <a class="hero-action" href="#games">Смотреть игры ↓</a>
       <div class="hint">Двигай мышкой или пальцем — сцена повернётся</div>
     </section>
@@ -534,6 +538,10 @@
           <span class="tag live">Играть</span><h3>Снежки 3D</h3><p>Стоишь за своей стенкой, а впереди три ряда объёмных снежных крепостей: ребята в вязаных шапках выглядывают и замахиваются, а по полю мчатся сани с подарком. Те же правила и рекорды, что в 2D.</p></div>
         <div class="slot game" data-game="3d-pingvin" data-tags="Головоломка, Логика, Таблица лидеров"><a class="slot-link" href="pingvin/" aria-label="Играть: Пингвин 3D"></a><div class="art penguin3d" aria-hidden="true"><span class="pct penguin3dp">★★★</span></div>
           <span class="tag live">Играть</span><h3>Пингвин 3D</h3><p>Объёмная льдина посреди полярного моря под северным сиянием: пингвин в красном шарфе ложится на живот и катится до камня, а рыбки покачиваются над льдом. Те же уровни и звёзды, что в 2D.</p></div>
+        <div class="slot game" data-game="3d-kerling" data-tags="Спорт, На точность, Таблица лидеров"><a class="slot-link" href="kerling/" aria-label="Играть: Кёрлинг 3D"></a><div class="art curling3d" aria-hidden="true"><span class="pct curling3dp">3 : 1</span></div>
+          <span class="tag live">Играть</span><h3>Кёрлинг 3D</h3><p>Ледовая арена под прожекторами и полные трибуны: гранитные камни с ручками скользят к дому, а щётки трут лёд прямо перед ними. Те же правила, компьютер и рекорды, что в 2D.</p></div>
+        <div class="slot game" data-game="3d-snegovik" data-tags="Аркада, На реакцию, Таблица лидеров"><a class="slot-link" href="snegovik/" aria-label="Играть: Снеговик 3D"></a><div class="art snowman3d" aria-hidden="true"><span class="pct snowman3dp">180 см</span></div>
+          <span class="tag live">Играть</span><h3>Снеговик 3D</h3><p>Объёмный двор у домиков с горящими окнами: ком растёт и прокладывает тропинку до травы, за ним носится собака, а в конце снеговик встаёт посреди двора в ведре и шарфе. Те же правила и рекорды, что в 2D.</p></div>
       </div>
     </section>
 

@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="podarki"></script>
+<script src="../shared/fx.js" data-mute="podarki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Подарки — FreasyGames</title>
+<meta name="description" content="Подарки на FreasyGames: сани Деда Мороза летят над ночным городом. Бросай подарки точно в трубы домов, где ждут дети, бери поправку на скорость и ветер и собирай серии точных попаданий.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🎁 Новая игра</div>
+    <h1><span>Подарки</span></h1>
+    <p>Сани Деда Мороза летят над ночным городом. Там, где над трубой горит звёздочка, ждут подарка — нажми, и подарок полетит вниз. Он летит вперёд вместе с санями, так что бросай заранее!</p>
+    <p>Попал в трубу — очки, в самую середину — вдвое больше, а серия точных попаданий умножает очки. Пропустил дом, где ждали, — минус сердечко. Золотая звезда — тройной подарок. Дальше сани летят быстрее, а ветер сносит подарки в сторону.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · домов за полёт: <b id="housesStart">0</b></p>
+    <button class="play" id="go" type="button">В полёт ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми или тапни — бросить подарок · пробел тоже работает</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Полёт окончен</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Домов с подарками: <b id="housesOver">0</b> · лучшая серия: <b id="comboOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · домов за полёт: <b id="bestHousesOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё полёт ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // The world is measured in units: the screen is 100 units tall. The sleigh flies to the right at a fixed height.
+  const SLEIGH_Y = 20, GROUND = 94, GRAV = 70, LIVES = 3, COOL = 0.22, MAX_AIR = 4, HELP_HOUSES = 3;
+
+  let best = +store.get('podarki-best', 0) || 0, bestHouses = +store.get('podarki-best-houses', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('podarki-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('podarki-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, u = 7, oy = 0;
+  // house: {x, w, h, chim: {dx, w, h}, wants, gold, got, passed, color, roof, seed}; gift: {x, y, vx, vy, rot, vr, color, ribbon, dead}
+  let state = 'start', camX = 0, sx0 = 0, speed = 32, houses = [], gifts = [], parts = [], pops = [], score = 0, lives = LIVES, combo = 0, bestCombo = 0, delivered = 0, cool = 0, time = 0, wind = 0, windWant = 0, windT = 0, nextX = 0, shake = 0, bob = 0, msg = null;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function thud(d, v, freq) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 3);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start();
+  }
+  const bell = (f, delay = 0, v = 0.05) => { tone(f, 0.5, 'sine', v, 1, delay); tone(f * 2.76, 0.25, 'sine', v * 0.3, 1, delay); };
+  const sfx = {
+    drop: () => tone(700, 0.12, 'triangle', 0.05, 0.6),
+    hit: (perfect, n) => { const b = 523 * Math.pow(2, Math.min(12, n) / 12); bell(b); bell(b * 1.5, 0.07); if (perfect) bell(b * 2, 0.14, 0.06); thud(0.15, 0.3, 500); },
+    roof: () => thud(0.2, 0.5, 900),
+    miss: () => [4, 0].forEach((s, i) => tone(330 * Math.pow(2, s / 12), 0.18, 'triangle', 0.05, 1, i * 0.1)),
+    gold: () => [0, 4, 7, 12, 16, 19].forEach((s, i) => bell(659 * Math.pow(2, s / 12), i * 0.05, 0.04)),
+    jingle: () => [0, 0, 0].forEach((_, i) => tone(1800 + Math.random() * 300, 0.05, 'sine', 0.015, 1, i * 0.04)),
+  };
+
+  // ——— The town ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const WALLS = ['#c9785a', '#d9c08a', '#8fb3d9', '#b78ad9', '#7fc9a5', '#e0a0a0', '#a5b0c9'], ROOFS = ['#7a3b3b', '#3b4a7a', '#4a6b3b', '#6b3b6b', '#2b2d3d'];
+  const GIFTS = [['#e0303f', '#ffd23f'], ['#3a6bff', '#ffffff'], ['#5df2a5', '#e0303f'], ['#bca0ff', '#ffd23f'], ['#ffd23f', '#e0303f']];
+  function addHouse() {
+    const w = rnd(17, 28), h = rnd(20, 42), level = delivered;
+    const wants = Math.random() < Math.min(0.9, 0.62 + level * 0.006), gold = wants && level > 3 && Math.random() < 0.09;
+    // the chimney gets narrower as the flight goes on
+    const cw = Math.max(4.2, 7.2 - level * 0.05), ch = rnd(5, 9);
+    houses.push({ x: nextX, w, h, chim: { dx: rnd(w * 0.2, w * 0.8 - cw), w: cw, h: ch }, wants, gold, got: false, passed: false, color: WALLS[Math.floor(Math.random() * WALLS.length)], roof: ROOFS[Math.floor(Math.random() * ROOFS.length)], seed: Math.random() * 100, flash: 0 });
+    nextX += w + rnd(6, 16) + Math.max(0, 14 - level * 0.2);
+  }
+  // the top of a house: a flat roof edge at GROUND - h, a pitched roof above it; the chimney stands on the roof
+  const roofY = (hs) => GROUND - hs.h;
+  const chimTop = (hs) => roofY(hs) - hs.chim.h - 3;
+
+  // ——— Game ———
+  function reset() {
+    camX = 0; sx0 = 0; speed = 32; houses = []; gifts = []; parts = []; pops = []; score = 0; lives = LIVES; combo = 0; bestCombo = 0; delivered = 0; cool = 0; wind = 0; windWant = 0; windT = 8; msg = null; shake = 0;
+    nextX = 60; while (nextX < 400) addHouse();
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function drop() {
+    if (state !== 'play' || cool > 0 || gifts.filter((gf) => !gf.dead).length >= MAX_AIR) return;
+    cool = COOL; const [c, r] = GIFTS[Math.floor(Math.random() * GIFTS.length)];
+    gifts.push({ x: sx0 + 3, y: SLEIGH_Y + 4, vx: speed, vy: 4, rot: 0, vr: rnd(-3, 3), color: c, ribbon: r, dead: false });
+    sfx.drop();
+  }
+  function hit(hs, gf, off) {
+    hs.got = true; hs.flash = 1; delivered++; gf.dead = true;
+    const perfect = Math.abs(off) < hs.chim.w * 0.18;
+    combo = perfect ? combo + 1 : Math.max(1, Math.floor(combo / 2) + 1); bestCombo = Math.max(bestCombo, combo);
+    const pts = Math.round((perfect ? 20 : 10) * (hs.gold ? 3 : 1) * Math.min(5, 1 + (combo - 1) * 0.25));
+    score += pts; sfx.hit(perfect, combo); if (hs.gold) sfx.gold();
+    const cx = hs.x + hs.chim.dx + hs.chim.w / 2;
+    pops.push({ x: cx, y: chimTop(hs) - 4, text: `+${pts}`, sub: perfect ? 'в самую середину!' : '', color: hs.gold ? '#ffd23f' : '#ffffff', t: 0 });
+    for (let i = 0; i < 16; i++) parts.push({ x: cx, y: chimTop(hs), vx: rnd(-14, 14), vy: rnd(-26, -8), t: 0, life: rnd(0.5, 0.9), c: i % 2 ? '#ffd23f' : '#ffffff' });
+    FX.on('coin', pts, ...scr(cx, chimTop(hs)));
+    if (combo >= 3 && combo % 3 === 0) { say(`Серия ×${combo}!`, '#ffd23f'); FX.on('combo', combo, W / 2, H * 0.35); }
+    // a little faster with every delivered gift
+    speed = Math.min(64, 32 + delivered * 0.5);
+  }
+  function loseLife(hs) {
+    lives--; combo = 0; sfx.miss(); FX.shake(6, 220); shake = 0.3;
+    pops.push({ x: hs.x + hs.w / 2, y: roofY(hs) - 14, text: 'Без подарка!', color: '#ff9a9a', t: 0 });
+    if (lives <= 0) over();
+  }
+  function over() {
+    state = 'over';
+    const run = { new_score: score, new_houses: delivered }, record = score > best;
+    if (record) { best = score; store.set('podarki-best', best); runs.score = run; if (score) setTimeout(() => FX.record(), 400); }
+    if (delivered > bestHouses) { bestHouses = delivered; store.set('podarki-best-houses', bestHouses); runs.houses = run; }
+    store.set('podarki-runs', JSON.stringify(runs));
+    if (score) lb.submit(run);
+    FX.over();
+    $('overWhy').textContent = delivered >= 40 ? 'Настоящий Дед Мороз!' : 'Полёт окончен';
+    $('final').textContent = score;
+    $('overText').innerHTML = (record && score ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('housesOver').textContent = delivered; $('comboOver').textContent = bestCombo;
+    showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 700);
+  }
+  function start() { unlockAudio(); reset(); state = 'play'; $('start').hidden = true; $('over').hidden = true; say('Бросай в трубы со звёздочкой', '#ffffff', 'подарок летит вперёд — бросай заранее'); }
+
+  // where a gift dropped now would cross the top of a chimney: for the first houses only
+  function landing() {
+    let x = sx0 + 3, y = SLEIGH_Y + 4, vx = speed, vy = 4;
+    const target = houses.find((hs) => hs.wants && !hs.got && hs.x + hs.chim.dx + hs.chim.w > x);
+    const ty = target ? chimTop(target) : GROUND - 30;
+    for (let i = 0; i < 400 && y < ty; i++) { const dt = 1 / 120; vy += GRAV * dt; vx += wind * 14 * dt; x += vx * dt; y += vy * dt; }
+    return [x, ty];
+  }
+  function update(dt) {
+    time += dt; bob += dt; if (msg) msg.t += dt; shake = Math.max(0, shake - dt);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 50 * dt; } parts = parts.filter((p) => p.t < p.life);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    for (const hs of houses) hs.flash = Math.max(0, hs.flash - dt * 1.5);
+    if (state !== 'play') { if (state === 'over') { sx0 += speed * dt * 0.6; camX = sx0 - 30; } return; }
+    cool -= dt;
+    sx0 += speed * dt; camX = sx0 - Math.min(40, viewW() * 0.16);
+    if (Math.random() < dt * 3) sfx.jingle();
+    // the wind starts after the first houses and changes now and then
+    if (delivered >= 8) { windT -= dt; if (windT <= 0) { windWant = Math.round(rnd(-1, 1) * Math.min(1, 0.4 + delivered * 0.012) * 10) / 10; windT = rnd(7, 12); if (Math.abs(windWant) > 0.25) say(windWant > 0 ? 'Попутный ветер →' : '← Встречный ветер', '#6fe3ff'); } }
+    wind += (windWant - wind) * Math.min(1, dt * 0.8);
+    while (nextX < camX + viewW() + 120) addHouse();
+    for (const gf of gifts) {
+      if (gf.dead) continue;
+      const py = gf.y; gf.vy += GRAV * dt; gf.vx += wind * 14 * dt; gf.x += gf.vx * dt; gf.y += gf.vy * dt; gf.rot += gf.vr * dt;
+      for (const hs of houses) {
+        const cx0 = hs.x + hs.chim.dx, cy = chimTop(hs);
+        // into the chimney: crossing its top between the walls
+        if (py < cy && gf.y >= cy && gf.x > cx0 + 0.6 && gf.x < cx0 + hs.chim.w - 0.6) {
+          if (hs.wants && !hs.got) hit(hs, gf, gf.x - (cx0 + hs.chim.w / 2));
+          else { gf.dead = true; pops.push({ x: gf.x, y: cy - 4, text: hs.got ? 'Уже есть!' : 'Тут не ждали', color: '#bfe9ff', t: 0 }); combo = 0; sfx.roof(); }
+          break;
+        }
+        // onto the chimney walls or the roof: the gift bounces off and is lost
+        const onChim = gf.x > cx0 - 1 && gf.x < cx0 + hs.chim.w + 1 && gf.y > cy && gf.y < roofY(hs);
+        if (onChim || (gf.x > hs.x && gf.x < hs.x + hs.w && gf.y >= roofRoofAt(hs, gf.x))) {
+          gf.dead = true; combo = 0; sfx.roof();
+          for (let i = 0; i < 8; i++) parts.push({ x: gf.x, y: gf.y, vx: rnd(-10, 10), vy: rnd(-16, -4), t: 0, life: 0.5, c: '#ffffff' });
+          pops.push({ x: gf.x, y: gf.y - 5, text: 'Мимо', color: '#bfe9ff', t: 0 });
+          break;
+        }
+      }
+      if (gf.y > GROUND) { gf.dead = true; combo = 0; for (let i = 0; i < 6; i++) parts.push({ x: gf.x, y: GROUND, vx: rnd(-8, 8), vy: rnd(-12, -4), t: 0, life: 0.5, c: '#ffffff' }); }
+    }
+    gifts = gifts.filter((gf) => !gf.dead);
+    // a house that wanted a gift and has slid past the left edge is a sad house
+    for (const hs of houses) if (!hs.passed && hs.x + hs.w < camX + 2) { hs.passed = true; if (hs.wants && !hs.got) { loseLife(hs); if (state !== 'play') return; } }
+    houses = houses.filter((hs) => hs.x + hs.w > camX - 60);
+  }
+  // the pitched roof: a triangle over the house from GROUND - h up by a third of the width
+  function roofRoofAt(hs, x) { const k = (x - hs.x) / hs.w, peak = hs.w * 0.32; return roofY(hs) - peak * (1 - Math.abs(k - 0.5) * 2); }
+
+  // ——— Drawing ———
+  const viewW = () => W / u;
+  const scr = (x, y) => [(x - camX) * u, oy + y * u];
+  let sky = null, far = null;
+  function makeSky() {
+    sky = document.createElement('canvas'); sky.width = 4; sky.height = 256; const c = sky.getContext('2d');
+    const gr = c.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#0a0f2c'); gr.addColorStop(0.6, '#1d2a6b'); gr.addColorStop(1, '#3b3f8a'); c.fillStyle = gr; c.fillRect(0, 0, 4, 256);
+    // a far city silhouette with a few lit windows, tiled as the sleigh flies on
+    far = document.createElement('canvas'); far.width = 600; far.height = 200; const f = far.getContext('2d');
+    let x = 0; while (x < 600) { const w = 20 + Math.random() * 40, h = 40 + Math.random() * 120; f.fillStyle = '#18204d'; f.fillRect(x, 200 - h, w, h); f.fillStyle = '#ffd98a55'; for (let yy = 200 - h + 8; yy < 190; yy += 12) for (let xx = x + 5; xx < x + w - 6; xx += 9) if (Math.random() < 0.25) f.fillRect(xx, yy, 4, 5); x += w + 2; }
+  }
+  function drawHouse(hs) {
+    const [x, y] = scr(hs.x, roofY(hs)), w = hs.w * u, h = hs.h * u, peak = hs.w * 0.32 * u;
+    if (x > W + 20 || x + w < -20) return;
+    // the walls and lit windows
+    g.fillStyle = hs.color; g.fillRect(x, y, w, h + 6 * u);
+    g.fillStyle = '#00000022'; g.fillRect(x + w * 0.82, y, w * 0.18, h + 6 * u);
+    const lit = hs.wants || hs.got, rows = Math.max(1, Math.floor(hs.h / 11)), cols = Math.max(2, Math.floor(hs.w / 8));
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const wx = x + (c + 0.5) * w / cols - 2.2 * u, wy = y + 5 * u + r * 11 * u;
+      if (wy + 6 * u > oy + GROUND * u) continue;
+      const on = lit && ((c + r + Math.floor(hs.seed)) % 3 !== 0 || hs.got);
+      g.fillStyle = on ? (hs.flash > 0 ? '#fff6c0' : '#ffd98a') : '#2b2d4d'; g.fillRect(wx, wy, 4.4 * u, 5.6 * u);
+      g.fillStyle = '#00000033'; g.fillRect(wx + 2 * u, wy, 0.4 * u, 5.6 * u); g.fillRect(wx, wy + 2.6 * u, 4.4 * u, 0.4 * u);
+    }
+    // the chimney behind the roof
+    const cx = x + hs.chim.dx * u, cw = hs.chim.w * u, cy = scr(0, chimTop(hs))[1];
+    g.fillStyle = '#8a4b3b'; g.fillRect(cx, cy, cw, y - cy);
+    g.fillStyle = '#6b3528'; for (let yy = cy + 2.5 * u; yy < y; yy += 2.5 * u) g.fillRect(cx, yy, cw, 0.35 * u);
+    g.fillStyle = '#5a2c22'; g.fillRect(cx - 0.6 * u, cy - 1.2 * u, cw + 1.2 * u, 1.6 * u);
+    g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(cx + cw / 2, cy - 1.3 * u, cw * 0.62, 0.9 * u, 0, 0, 7); g.fill();
+    g.fillStyle = '#1c1a2b'; g.fillRect(cx + 0.6 * u, cy - 0.5 * u, cw - 1.2 * u, 0.7 * u);
+    // the pitched roof with a thick layer of snow
+    g.fillStyle = hs.roof; g.beginPath(); g.moveTo(x - 1.5 * u, y + 0.5 * u); g.lineTo(x + w / 2, y - peak); g.lineTo(x + w + 1.5 * u, y + 0.5 * u); g.closePath(); g.fill();
+    g.fillStyle = '#f4f8ff'; g.beginPath(); g.moveTo(x - 1.8 * u, y + 0.6 * u); g.lineTo(x + w / 2, y - peak - 0.8 * u); g.lineTo(x + w + 1.8 * u, y + 0.6 * u); g.lineTo(x + w + 0.5 * u, y + 1.6 * u); g.lineTo(x + w / 2, y - peak + 1.6 * u); g.lineTo(x - 0.5 * u, y + 1.6 * u); g.closePath(); g.fill();
+    // icicles along the eaves
+    g.fillStyle = '#cfeaff'; for (let i = 0; i < hs.w / 3; i++) { const ix = x + (i + 0.5) * 3 * u, l = (1 + ((i * 7 + hs.seed) % 3)) * u; g.beginPath(); g.moveTo(ix - 0.5 * u, y + 1.4 * u); g.lineTo(ix + 0.5 * u, y + 1.4 * u); g.lineTo(ix, y + 1.4 * u + l); g.fill(); }
+    // a glowing star over the chimney where a gift is awaited, a tick where one was delivered
+    if (hs.wants && !hs.got) {
+      const sx = cx + cw / 2, sy = cy - 6 * u + Math.sin(time * 3 + hs.seed) * 0.6 * u, r = (hs.gold ? 3.2 : 2.4) * u;
+      g.fillStyle = hs.gold ? '#ffd23f44' : '#ffffff22'; g.beginPath(); g.arc(sx, sy, r * 1.8, 0, 7); g.fill();
+      star(sx, sy, r, hs.gold ? '#ffd23f' : '#fff3b0');
+    } else if (hs.got) {
+      g.fillStyle = '#5df2a5'; g.font = `800 ${Math.round(4 * u)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('✓', cx + cw / 2, cy - 5 * u - hs.flash * 3 * u);
+    }
+  }
+  function star(x, y, r, c) { g.fillStyle = c; g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r * 0.45 : r; i ? g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q) : g.moveTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } g.closePath(); g.fill(); }
+  function drawGift(x, y, s, rot, c, rb) {
+    g.save(); g.translate(x, y); g.rotate(rot);
+    g.fillStyle = c; g.fillRect(-s, -s, s * 2, s * 2);
+    g.fillStyle = '#00000022'; g.fillRect(s * 0.3, -s, s * 0.7, s * 2);
+    g.fillStyle = rb; g.fillRect(-s * 0.2, -s, s * 0.4, s * 2); g.fillRect(-s, -s * 0.2, s * 2, s * 0.4);
+    g.beginPath(); g.ellipse(-s * 0.4, -s * 1.15, s * 0.45, s * 0.3, -0.4, 0, 7); g.ellipse(s * 0.4, -s * 1.15, s * 0.45, s * 0.3, 0.4, 0, 7); g.fill();
+    g.restore();
+  }
+  function drawSleigh(x, y) {
+    const s = u;
+    g.save(); g.translate(x, y + Math.sin(bob * 2.4) * 0.8 * u); g.rotate(Math.sin(bob * 2.4 + 1) * 0.03);
+    // two reindeer in front, on a golden harness
+    for (let i = 0; i < 2; i++) {
+      const rx = 16 * s + i * 9 * s, ry = -2 * s + Math.sin(bob * 6 + i) * 0.8 * s, leg = Math.sin(bob * 12 + i * 2) * 1.6 * s;
+      g.strokeStyle = '#ffd23f'; g.lineWidth = 0.4 * s; g.beginPath(); g.moveTo(9 * s, 0); g.lineTo(rx - 2 * s, ry); g.stroke();
+      g.strokeStyle = '#6b4220'; g.lineWidth = 0.9 * s; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(rx - 2 * s, ry + 1.6 * s); g.lineTo(rx - 3 * s + leg, ry + 4.4 * s); g.moveTo(rx + 2 * s, ry + 1.6 * s); g.lineTo(rx + 3 * s - leg, ry + 4.4 * s); g.stroke();
+      g.fillStyle = '#a86a32'; g.beginPath(); g.ellipse(rx, ry, 3.6 * s, 1.9 * s, 0, 0, 7); g.fill();
+      g.beginPath(); g.ellipse(rx + 4 * s, ry - 2.2 * s, 1.5 * s, 1.1 * s, -0.4, 0, 7); g.fill();
+      g.strokeStyle = '#6b4220'; g.lineWidth = 0.5 * s; g.beginPath(); g.moveTo(rx + 3.6 * s, ry - 3 * s); g.lineTo(rx + 3 * s, ry - 5.6 * s); g.lineTo(rx + 1.8 * s, ry - 6.4 * s); g.moveTo(rx + 3.2 * s, ry - 4.6 * s); g.lineTo(rx + 4.4 * s, ry - 5.8 * s); g.stroke();
+      g.fillStyle = i ? '#e0303f' : '#1c1a2b'; g.beginPath(); g.arc(rx + 5.4 * s, ry - 2 * s, (i ? 0.6 : 0.35) * s, 0, 7); g.fill();
+      if (i) { g.fillStyle = '#e0303f44'; g.beginPath(); g.arc(rx + 5.4 * s, ry - 2 * s, 1.4 * s, 0, 7); g.fill(); }
+    }
+    // the sleigh: a red body with a curled golden runner
+    g.strokeStyle = '#ffd23f'; g.lineWidth = 0.7 * s; g.beginPath(); g.moveTo(-8 * s, 4.6 * s); g.lineTo(7 * s, 4.6 * s); g.quadraticCurveTo(10 * s, 4.6 * s, 9.5 * s, 2 * s); g.stroke();
+    g.fillStyle = '#c4202f'; g.beginPath(); g.moveTo(-8 * s, -1 * s); g.lineTo(6 * s, -1 * s); g.quadraticCurveTo(9 * s, -1 * s, 8 * s, 3.6 * s); g.lineTo(-7 * s, 3.6 * s); g.quadraticCurveTo(-10 * s, 2 * s, -8 * s, -1 * s); g.fill();
+    g.fillStyle = '#ffd23f'; g.fillRect(-7 * s, 0.4 * s, 13 * s, 0.6 * s);
+    // the sack of presents behind
+    g.fillStyle = '#8a6a3b'; g.beginPath(); g.ellipse(-5.5 * s, -2.6 * s, 3.2 * s, 3 * s, 0, 0, 7); g.fill();
+    drawGift(-6.5 * s, -5.6 * s, 1.1 * s, -0.3, '#3a6bff', '#ffd23f'); drawGift(-4 * s, -5.2 * s, 0.9 * s, 0.2, '#5df2a5', '#e0303f');
+    // Grandfather Frost: a red coat with white fur, a long white beard
+    g.fillStyle = '#e0303f'; g.beginPath(); g.ellipse(1.5 * s, -3 * s, 2.6 * s, 3 * s, 0, 0, 7); g.fill();
+    g.fillStyle = '#ffffff'; g.fillRect(-0.6 * s, -1.2 * s, 4.2 * s, 0.8 * s);
+    g.fillStyle = '#f1c7a3'; g.beginPath(); g.arc(2 * s, -6.6 * s, 1.5 * s, 0, 7); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(0.6 * s, -6.4 * s); g.quadraticCurveTo(2.6 * s, -1.4 * s, 4 * s, -6 * s); g.closePath(); g.fill();
+    g.fillStyle = '#e0303f'; g.beginPath(); g.ellipse(2 * s, -7.8 * s, 1.8 * s, 1.1 * s, 0, Math.PI, 0); g.fill();
+    g.fillStyle = '#ffffff'; g.fillRect(0.1 * s, -7.9 * s, 3.8 * s, 0.7 * s);
+    g.fillStyle = '#1c1a2b'; g.beginPath(); g.arc(2.7 * s, -6.9 * s, 0.25 * s, 0, 7); g.fill();
+    // the arm, swinging down when a gift is dropped
+    const arm = cool > 0 ? 1 : 0;
+    g.strokeStyle = '#e0303f'; g.lineWidth = 1.2 * s; g.lineCap = 'round'; g.beginPath(); g.moveTo(2.5 * s, -3.6 * s); g.lineTo(4.6 * s, -3.6 * s + arm * 3 * s); g.stroke();
+    g.restore();
+  }
+  function heart(x, y, r, on) { g.fillStyle = on ? '#ff5d7a' : '#ffffff33'; g.beginPath(); g.moveTo(x, y + r * 0.9); g.bezierCurveTo(x - r * 1.4, y - r * 0.1, x - r * 0.7, y - r * 1.2, x, y - r * 0.4); g.bezierCurveTo(x + r * 0.7, y - r * 1.2, x + r * 1.4, y - r * 0.1, x, y + r * 0.9); g.fill(); }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (shake > 0) g.translate((Math.random() - 0.5) * 6 * shake, (Math.random() - 0.5) * 6 * shake);
+    g.drawImage(sky, 0, 0, W, H);
+    // the moon and the stars
+    g.fillStyle = '#fff6d8'; g.beginPath(); g.arc(W * 0.82, oy * 0.6 + 16 * u, 7 * u, 0, 7); g.fill(); g.fillStyle = '#fff6d822'; g.beginPath(); g.arc(W * 0.82, oy * 0.6 + 16 * u, 11 * u, 0, 7); g.fill();
+    g.fillStyle = '#ffffff'; for (let i = 0; i < 70; i++) { const x = ((i * 137.3 - camX * u * 0.03) % W + W) % W, y = (i * 61.7) % (H * 0.55); g.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(time * 1.3 + i)); g.fillRect(x, y, 1.6, 1.6); } g.globalAlpha = 1;
+    // the far town moves slower than the near houses
+    const fh = H * 0.42, fw = fh * 3, off = ((camX * u * 0.3) % fw + fw) % fw; for (let x = -off; x < W; x += fw) g.drawImage(far, x, H - fh - 4 * u, fw, fh);
+    for (const hs of houses) drawHouse(hs);
+    // the snowy street
+    g.fillStyle = '#e8f1ff'; g.fillRect(0, oy + GROUND * u, W, H - oy - GROUND * u); g.fillStyle = '#cfdcf0'; g.fillRect(0, oy + GROUND * u, W, 0.8 * u);
+    if (state === 'play' && delivered < HELP_HOUSES) {
+      // a hint for the first houses: where a gift dropped right now would land
+      const [lx, ly] = landing(), [px, py] = scr(lx, ly);
+      g.strokeStyle = '#ffffff88'; g.setLineDash([4, 6]); g.lineWidth = 2; g.beginPath(); g.moveTo(px - 2 * u, py); g.lineTo(px + 2 * u, py); g.moveTo(px, py - 2 * u); g.lineTo(px, py + 2 * u); g.stroke(); g.setLineDash([]);
+    }
+    for (const gf of gifts) { const [x, y] = scr(gf.x, gf.y); drawGift(x, y, 1.5 * u, gf.rot, gf.color, gf.ribbon); }
+    if (state === 'play' || state === 'over') { const [x, y] = scr(sx0, SLEIGH_Y); drawSleigh(x, y); }
+    // sparkling trail behind the sleigh
+    if (state === 'play') for (let i = 0; i < 10; i++) { const [x, y] = scr(sx0 - 9 - i * 3, SLEIGH_Y + 4 + Math.sin(time * 5 + i) * 0.8); g.fillStyle = `rgba(255, 230, 150, ${0.5 - i * 0.05})`; g.beginPath(); g.arc(x, y, (1.2 - i * 0.08) * u * 0.5, 0, 7); g.fill(); }
+    for (const p of parts) { const [x, y] = scr(p.x, p.y); g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(x, y, 2.4, 0, 7); g.fill(); } g.globalAlpha = 1;
+    // falling snow, blown by the wind
+    g.fillStyle = '#ffffffb0'; for (let i = 0; i < 80; i++) { const x = (((i * 131 + Math.sin(time + i) * 20 + time * wind * 60 - camX * u * 0.5) % W) + W) % W, y = (i * 71 + time * (24 + (i % 5) * 8)) % H; g.beginPath(); g.arc(x, y, 1 + (i % 3) * 0.6, 0, 7); g.fill(); }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    for (const p of pops) { const [x, y] = scr(p.x, p.y - p.t * 8); g.globalAlpha = Math.min(1, (1.2 - p.t) * 3); g.font = `800 ${Math.round(Math.max(14, 3.6 * u))}px Manrope, system-ui`; g.lineWidth = 5; g.strokeStyle = '#1d2a55'; g.strokeText(p.text, x, y); g.fillStyle = p.color; g.fillText(p.text, x, y); if (p.sub) { g.font = '800 13px Manrope, system-ui'; g.lineWidth = 4; g.strokeText(p.sub, x, y + 18); g.fillStyle = '#ffd23f'; g.fillText(p.sub, x, y + 18); } }
+    g.globalAlpha = 1;
+    if (state !== 'start') hud();
+    if (msg && msg.t < 2.4 && state === 'play') {
+      const a = Math.min(1, (2.4 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.strokeText(msg.text, W / 2, H * 0.44); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, H * 0.44);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, H * 0.44 + 24); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, H * 0.44 + 24); }
+      g.globalAlpha = 1;
+    }
+  }
+  function hud() {
+    const phone = W < 560, ty = phone ? 92 : 40;
+    g.fillStyle = '#1d1e31d9'; g.beginPath(); if (g.roundRect) g.roundRect(W / 2 - 100, ty - 28, 200, 62, 16); else g.rect(W / 2 - 100, ty - 28, 200, 62); g.fill();
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.font = '800 26px Manrope, system-ui'; g.fillStyle = '#ffffff'; g.fillText(score, W / 2, ty);
+    for (let i = 0; i < LIVES; i++) heart(W / 2 - 64 + i * 18, ty + 18, 6, i < lives);
+    g.font = '800 12px Manrope, system-ui'; g.fillStyle = combo >= 2 ? '#ffd23f' : '#bfe9ff'; g.textAlign = 'right'; g.fillText(combo >= 2 ? `серия ×${combo}` : `домов: ${delivered}`, W / 2 + 88, ty + 22);
+    // the wind vane
+    if (Math.abs(wind) > 0.08) {
+      const wx = phone ? W - 46 : W / 2 + 150, wy = ty + (phone ? 60 : 2), len = 14 + Math.abs(wind) * 22, d = Math.sign(wind);
+      g.fillStyle = '#1d1e31b0'; g.beginPath(); g.arc(wx, wy, 26, 0, 7); g.fill();
+      g.strokeStyle = '#6fe3ff'; g.fillStyle = '#6fe3ff'; g.lineWidth = 3; g.beginPath(); g.moveTo(wx - d * len / 2, wy); g.lineTo(wx + d * len / 2, wy); g.stroke();
+      g.beginPath(); g.moveTo(wx + d * (len / 2 + 6), wy); g.lineTo(wx + d * len / 2 - d * 2, wy - 6); g.lineTo(wx + d * len / 2 - d * 2, wy + 6); g.fill();
+      g.font = '800 10px Manrope, system-ui'; g.textAlign = 'center'; g.fillStyle = '#ffffff'; g.fillText('ветер', wx, wy + 18);
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; u = Math.min(H / 100, W / 78); oy = H - 100 * u; if (!sky) makeSky(); }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('housesStart').textContent = $('bestHousesOver').textContent = bestHouses; }
+
+  const lb = FreasyLeaderboard({
+    key: 'podarki',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за один полёт.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'houses', title: 'Дома', column: 'best_houses', order: 'desc', note: 'Больше всего домов с подарками за один полёт.', format: (v) => `🎁 ${v}` },
+    ],
+    bests: () => [runs.score, runs.houses].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; drop(); });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (state === 'play' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowDown' || e.code === 'KeyS')) { e.preventDefault(); if (!e.repeat) drop(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('podarki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset();
+  // #preview: the sleigh over the town with gifts in the air and a delivered house behind, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); lives = 99;
+    for (let i = 0; i < 260; i++) update(1 / 60);
+    msg = null; pops = []; score = 340; combo = 4; delivered = 12; lives = 2; wind = 0.5; windWant = 0.5;
+    houses.forEach((hs, i) => { if (hs.x < sx0 - 4 && hs.wants) { hs.got = true; } });
+    gifts = [{ x: sx0 + 14, y: SLEIGH_Y + 22, vx: speed, vy: 24, rot: 0.5, vr: 0, color: '#e0303f', ribbon: '#ffd23f' }, { x: sx0 + 4, y: SLEIGH_Y + 7, vx: speed, vy: 6, rot: -0.3, vr: 0, color: '#3a6bff', ribbon: '#ffffff' }];
+    const gold = houses.find((hs) => hs.x > sx0 + 20 && hs.wants); if (gold) gold.gold = true;
+    update = (dt) => { time += dt; bob += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__podarki = { get state() { return state; }, get houses() { return houses; }, get gifts() { return gifts; }, get score() { return score; }, get lives() { return lives; }, get delivered() { return delivered; }, get sx0() { return sx0; }, get speed() { return speed; }, start, drop, landing, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

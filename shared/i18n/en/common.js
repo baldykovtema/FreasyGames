@@ -829,5 +829,22 @@ FreasyI18n.add({
 "Играть: Снежки 3D": "Play: Snowball Fight 3D",
 "Пингвин 3D": "Penguin 3D",
 "Объёмная льдина посреди полярного моря под северным сиянием: пингвин в красном шарфе ложится на живот и катится до камня, а рыбки покачиваются над льдом. Те же уровни и звёзды, что в 2D.": "A solid ice floe in a polar sea under the northern lights: the penguin in a red scarf drops onto its belly and slides to the next rock while fish bob above the ice. The same levels and stars as in 2D.",
-"Играть: Пингвин 3D": "Play: Penguin 3D"
+"Играть: Пингвин 3D": "Play: Penguin 3D",
+"65 бесплатных игр": "65 free games",
+"Подарки": "Presents",
+"Варежки": "Mittens",
+"Скриншот Подарков: сани Деда Мороза с оленями летят над ночным городом, подарки падают к трубам со звёздочками": "Presents screenshot: Grandfather Frost's reindeer sleigh flies over the town at night as presents fall towards chimneys marked with stars",
+"Сани Деда Мороза летят над ночным городом. Бросай подарки точно в трубы, над которыми горит звёздочка: они летят вперёд вместе с санями, а ветер сносит их в сторону. Серии точных попаданий умножают очки.": "Grandfather Frost's sleigh flies over the town at night. Drop presents right into the chimneys with a glowing star: they keep flying forward with the sleigh and the wind blows them aside. Streaks of accurate drops multiply your score.",
+"Открыть Подарки в новой вкладке": "Open Presents in a new tab",
+"Скриншот Варежек: на двух верёвках висят вязаные варежки с узорами — снежинки, ёлки, полоски — и несколько перевёрнутых": "Mittens screenshot: knitted mittens with snowflake, fir tree and stripe patterns hang on two lines, some of them turned over",
+"На верёвках сушатся вязаные варежки. Запомни узоры, пока они видны, и найди все пары за наименьшее число ходов. С каждым уровнем варежек больше, а ветер перевешивает их местами.": "Knitted mittens are drying on the lines. Remember the patterns while you can see them and find every pair in as few moves as possible. Every level has more mittens, and the wind swaps them around.",
+"Открыть Варежки в новой вкладке": "Open Mittens in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже пятьдесят две игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Fifty-two games already, with more to come.",
+"Кёрлинг 3D": "Curling 3D",
+"Ледовая арена под прожекторами и полные трибуны: гранитные камни с ручками скользят к дому, а щётки трут лёд прямо перед ними. Те же правила, компьютер и рекорды, что в 2D.": "An ice arena under the floodlights with packed stands: granite stones slide towards the house while brooms sweep the ice right in front of them. The same rules, computer and records as in 2D.",
+"Играть: Кёрлинг 3D": "Play: Curling 3D",
+"Снеговик 3D": "Snowman 3D",
+"Объёмный двор у домиков с горящими окнами: ком растёт и прокладывает тропинку до травы, за ним носится собака, а в конце снеговик встаёт посреди двора в ведре и шарфе. Те же правила и рекорды, что в 2D.": "A solid yard by little houses with lit windows: the snowball grows and carves a path down to the grass, a dog chases it, and at the end the snowman stands in the middle of the yard in a bucket and scarf. The same rules and records as in 2D.",
+"Играть: Снеговик 3D": "Play: Snowman 3D",
+"180 см": "180 cm"
 });
