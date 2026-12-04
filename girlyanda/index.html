@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="girlyanda"></script>
+<script src="../shared/fx.js" data-mute="girlyanda-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Гирлянда — FreasyGames</title>
+<meta name="description" content="Гирлянда на FreasyGames: протяни одну гирлянду от розетки через все клетки окна, не пересекая её саму. Снежинка велит пройти прямо, бантик — повернуть. Уровни всё больше, звёзды за скорость.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 420px) { .bar { gap: 6px; } .bar button { padding: 11px 11px; font-size: 14px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button">⟲ Заново</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">💡 Новая игра</div>
+    <h1><span>Гирлянда</span></h1>
+    <p>Повесь гирлянду на окно! Веди пальцем от розетки: гирлянда должна пройти через каждую клетку ровно один раз и нигде не пересечься. Там, где она прошла, загораются лампочки.</p>
+    <p>Подарки на окне обходи. Снежинка ❄ велит пройти клетку прямо, бантик 🎀 — повернуть в ней. Реши уровень быстро — получишь три звезды, а подсказка покажет следующие шаги.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Вешать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Веди пальцем по клеткам · нажми на гирлянду — обрежешь её там · Z — шаг назад · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const BULBS = ['#ff4d5e', '#ffd23f', '#5df2a5', '#6fb1ff', '#c28bff', '#ff9a3c'];
+  const SIZES = [[4, 4], [4, 5], [5, 5], [5, 6], [6, 6], [6, 7], [7, 7], [7, 8], [8, 8], [8, 9]];
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('girlyanda-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('girlyanda-level', 1) || 1);
+  let muted = store.get('girlyanda-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1, cs = 60, gx = 0, gy = 0;
+  // cells are numbered r * cols + c; kind: 0 free, 1 gift (blocked); mark: '' | 'straight' | 'turn'
+  let state = 'start', cols = 4, rows = 4, kind = [], mark = [], sol = [], path = [], lit = [], plug = 0, free = 0, time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, drag = null, warn = 0;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  // a pentatonic step for every bulb, so a long garland plays a little tune
+  const PENTA = [0, 2, 4, 7, 9];
+  const sfx = {
+    step: (n) => tone(440 * Math.pow(2, (PENTA[n % 5] + 12 * (Math.floor(n / 5) % 3)) / 12), 0.09, 'triangle', 0.035),
+    back: () => tone(260, 0.05, 'sine', 0.03),
+    bad: () => tone(180, 0.14, 'sine', 0.06, 0.8),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => [0, 4, 7, 12, 16, 19, 24].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.05, 1, 0.05 + i * 0.07)),
+  };
+
+  // ——— Levels ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  const nbrs = (i) => { const c = i % cols, r = (i / cols) | 0, out = []; if (c > 0) out.push(i - 1); if (c < cols - 1) out.push(i + 1); if (r > 0) out.push(i - cols); if (r < rows - 1) out.push(i + cols); return out; };
+  const adj = (a, b) => nbrs(a).includes(b);
+  // a random path through every cell: start from a snake and shake it with "backbite" moves
+  function hamilton(r) {
+    let p = []; for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) p.push(y * cols + (y % 2 ? cols - 1 - x : x));
+    const n = p.length, moves = n * n * 6;
+    for (let k = 0; k < moves; k++) {
+      if (r() < 0.5) p.reverse();
+      const end = p[n - 1], ns = nbrs(end), v = ns[Math.floor(r() * ns.length)];
+      if (v === p[n - 2]) continue;
+      const i = p.indexOf(v); const tail = p.slice(i + 1).reverse(); p = p.slice(0, i + 1).concat(tail);
+    }
+    return p;
+  }
+  function turnAt(p, k) { const a = p[k - 1], b = p[k], c = p[k + 1]; return (b - a) !== (c - b); }
+  function load(level) {
+    cur = level; store.set('girlyanda-level', cur);
+    const r = rng(level * 7919 + 3), sz = SIZES[Math.min(SIZES.length - 1, level - 1)];
+    cols = sz[0]; rows = sz[1];
+    const full = hamilton(r), n = full.length;
+    // the last few cells of the path become presents on the window ledge
+    const gifts = level < 2 ? 0 : Math.min(Math.floor(n * 0.12), 1 + Math.floor(level / 2));
+    sol = full.slice(0, n - gifts); kind = new Array(n).fill(0); for (const i of full.slice(n - gifts)) kind[i] = 1;
+    mark = new Array(n).fill('');
+    // snowflakes (go straight) from level 3, bows (turn) from level 5; taken from the solution, so it always works out
+    const want = level < 3 ? 0 : Math.min(Math.round(sol.length / 9), 2 + Math.floor(level / 3));
+    const ks = []; for (let k = 2; k < sol.length - 2; k++) ks.push(k);
+    for (let i = ks.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [ks[i], ks[j]] = [ks[j], ks[i]]; }
+    let put = 0; for (const k of ks) { if (put >= want) break; const t = turnAt(sol, k); if (!t) { mark[sol[k]] = 'straight'; put++; } else if (level >= 5) { mark[sol[k]] = 'turn'; put++; } }
+    plug = sol[0]; free = sol.length; path = [plug]; lit = new Array(n).fill(-1); lit[plug] = 0; played = 0; hints = 0; parts = []; won = 0; drag = null; warn = 0;
+    layout(); state = 'play'; $('win').hidden = true; updateBar();
+    say(level === 1 ? 'Веди от розетки' : `Уровень ${level}`, '#ffffff', level === 1 ? 'через все клетки, по одному разу' : mark.some((m) => m === 'turn') && level === 5 ? '🎀 — здесь гирлянда поворачивает' : mark.some((m) => m) && level === 3 ? '❄ — здесь гирлянда идёт прямо' : '');
+  }
+  function layout() {
+    const top = W < 560 ? 150 : 110, bottom = 90, aw = W - 24, ah = H - top - bottom;
+    cs = Math.max(20, Math.min(aw / cols, ah / rows, 96)); gx = (W - cs * cols) / 2; gy = top + (ah - cs * rows) / 2;
+  }
+  const center = (i) => [gx + (i % cols + 0.5) * cs, gy + (((i / cols) | 0) + 0.5) * cs];
+  function cellAt(x, y) { const c = Math.floor((x - gx) / cs), r = Math.floor((y - gy) / cs); return c < 0 || r < 0 || c >= cols || r >= rows ? -1 : r * cols + c; }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+
+  // ——— Moves ———
+  const endOf = () => path[path.length - 1];
+  function cut(k) { for (const i of path.slice(k + 1)) lit[i] = -1; path.length = k + 1; }
+  function extend(i) {
+    if (kind[i] || lit[i] >= 0 || !adj(endOf(), i)) return false;
+    lit[i] = time; path.push(i); sfx.step(path.length - 1);
+    if (path.length === free) check();
+    return true;
+  }
+  // a mark is happy when the garland goes through it the right way
+  function markOk(i) {
+    const k = path.indexOf(i); if (k <= 0 || k >= path.length - 1) return null;
+    return mark[i] === 'turn' ? turnAt(path, k) : !turnAt(path, k);
+  }
+  function check() {
+    const bad = path.filter((i) => mark[i] && markOk(i) === false);
+    if (bad.length) { warn = 1.4; sfx.bad(); say(mark[bad[0]] === 'turn' ? 'У бантика нужно повернуть' : 'Через снежинку — только прямо', '#ff9a9a'); return; }
+    win();
+  }
+  function touch(i) {
+    // tap on the garland: cut it there and keep drawing from that bulb
+    if (i < 0 || state !== 'play') return;
+    const k = path.indexOf(i);
+    if (k >= 0) { if (k < path.length - 1) { cut(k); sfx.back(); } return; }
+    extend(i);
+  }
+  function moveTo(i) {
+    if (i < 0 || state !== 'play' || i === endOf()) return;
+    if (path.length > 1 && i === path[path.length - 2]) { cut(path.length - 2); sfx.back(); return; }
+    extend(i);
+  }
+  function undo() { if (state === 'play' && path.length > 1) { cut(path.length - 2); sfx.back(); } }
+  function hint() {
+    if (state !== 'play') return;
+    let k = 0; while (k < path.length && path[k] === sol[k]) k++;
+    cut(Math.max(0, k - 1));
+    for (let j = 0; j < 3 && path.length < sol.length; j++) { const i = sol[path.length]; lit[i] = time; path.push(i); }
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    for (const i of path.slice(-3)) { const [x, y] = center(i); for (let q = 0; q < 6; q++) parts.push({ x, y, vx: (Math.random() - 0.5) * 120, vy: (Math.random() - 0.5) * 120, t: 0, life: 0.6, c: '#ffd23f' }); }
+    if (path.length === free) check();
+    updateBar();
+  }
+  const par = () => [Math.round(free * 1.4 + 8), Math.round(free * 3 + 20)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; drag = null;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('girlyanda-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — гирлянда горит!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 1300);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; warn = Math.max(0, warn - dt);
+    if (state === 'play' && path.length > 1) played += dt;
+    if (state === 'won') won += dt;
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 200 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— Drawing ———
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function snowflake(x, y, r, c) {
+    g.strokeStyle = c; g.lineWidth = Math.max(1.5, r * 0.16); g.lineCap = 'round';
+    for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); g.stroke();
+      const mx = x + Math.cos(a) * r * 0.6, my = y + Math.sin(a) * r * 0.6; g.beginPath(); g.moveTo(mx, my); g.lineTo(mx + Math.cos(a + 0.8) * r * 0.3, my + Math.sin(a + 0.8) * r * 0.3); g.moveTo(mx, my); g.lineTo(mx + Math.cos(a - 0.8) * r * 0.3, my + Math.sin(a - 0.8) * r * 0.3); g.stroke(); }
+  }
+  function bow(x, y, r, c) {
+    g.fillStyle = c; g.beginPath(); g.ellipse(x - r * 0.55, y, r * 0.55, r * 0.38, -0.3, 0, 7); g.ellipse(x + r * 0.55, y, r * 0.55, r * 0.38, 0.3, 0, 7); g.fill();
+    g.beginPath(); g.moveTo(x - r * 0.1, y); g.lineTo(x - r * 0.5, y + r * 0.9); g.lineTo(x - r * 0.15, y + r * 0.75); g.lineTo(x, y); g.lineTo(x + r * 0.15, y + r * 0.75); g.lineTo(x + r * 0.5, y + r * 0.9); g.lineTo(x + r * 0.1, y); g.fill();
+    g.fillStyle = '#00000033'; g.beginPath(); g.arc(x, y, r * 0.22, 0, 7); g.fill(); g.fillStyle = c; g.beginPath(); g.arc(x, y, r * 0.17, 0, 7); g.fill();
+  }
+  function gift(x, y, s, seed) {
+    const cols2 = [['#e0303f', '#ffd23f'], ['#3a6bff', '#ffffff'], ['#2fbf7f', '#e0303f'], ['#9a7bff', '#ffd23f']][seed % 4];
+    g.fillStyle = cols2[0]; rr(x - s * 0.34, y - s * 0.26, s * 0.68, s * 0.6, s * 0.06); g.fill();
+    g.fillStyle = '#00000022'; g.fillRect(x + s * 0.12, y - s * 0.26, s * 0.22, s * 0.6);
+    g.fillStyle = cols2[1]; g.fillRect(x - s * 0.06, y - s * 0.26, s * 0.12, s * 0.6); g.fillRect(x - s * 0.38, y - s * 0.32, s * 0.76, s * 0.14);
+    g.beginPath(); g.ellipse(x - s * 0.13, y - s * 0.38, s * 0.13, s * 0.08, -0.5, 0, 7); g.ellipse(x + s * 0.13, y - s * 0.38, s * 0.13, s * 0.08, 0.5, 0, 7); g.fill();
+  }
+  function socket(x, y, s) {
+    g.fillStyle = '#f1ead8'; rr(x - s * 0.32, y - s * 0.32, s * 0.64, s * 0.64, s * 0.12); g.fill();
+    g.fillStyle = '#d6cdb4'; g.beginPath(); g.arc(x, y, s * 0.22, 0, 7); g.fill();
+    g.fillStyle = '#2b2d3d'; g.beginPath(); g.arc(x - s * 0.08, y, s * 0.04, 0, 7); g.arc(x + s * 0.08, y, s * 0.04, 0, 7); g.fill();
+    // the plug pushed in
+    g.fillStyle = '#2f6b45'; rr(x - s * 0.15, y - s * 0.15, s * 0.3, s * 0.3, s * 0.07); g.fill();
+  }
+  function bulb(x, y, s, color, on, ang, flash) {
+    g.save(); g.translate(x, y); g.rotate(ang);
+    if (on) { const gl = g.createRadialGradient(0, s * 0.18, 1, 0, s * 0.18, s * (0.55 + flash * 0.3)); gl.addColorStop(0, color + 'aa'); gl.addColorStop(1, color + '00'); g.fillStyle = gl; g.beginPath(); g.arc(0, s * 0.18, s * (0.55 + flash * 0.3), 0, 7); g.fill(); }
+    g.fillStyle = '#2f6b45'; g.fillRect(-s * 0.06, -s * 0.02, s * 0.12, s * 0.1);
+    g.fillStyle = on ? color : '#3a3550'; g.beginPath(); g.ellipse(0, s * 0.2, s * 0.09, s * 0.14, 0, 0, 7); g.fill();
+    if (on) { g.fillStyle = '#ffffffaa'; g.beginPath(); g.ellipse(-s * 0.03, s * 0.16, s * 0.025, s * 0.05, 0, 0, 7); g.fill(); }
+    g.restore();
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // an evening room: the window with falling snow is the board
+    const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#231a3a'); gr.addColorStop(1, '#3a2542'); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#ffffff05'; for (let x = 0; x < W; x += 40) g.fillRect(x, 0, 2, H);
+    if (state === 'start') return;
+    const pad = Math.max(10, cs * 0.25), wx = gx - pad, wy = gy - pad, ww = cs * cols + pad * 2, wh = cs * rows + pad * 2;
+    g.fillStyle = '#8a5a2b'; rr(wx - 10, wy - 10, ww + 20, wh + 20, 12); g.fill();
+    const sky = g.createLinearGradient(0, wy, 0, wy + wh); sky.addColorStop(0, '#0b1433'); sky.addColorStop(1, '#22306a'); g.fillStyle = sky; rr(wx, wy, ww, wh, 6); g.fill();
+    g.save(); rr(wx, wy, ww, wh, 6); g.clip();
+    g.fillStyle = '#ffffffb0'; for (let i = 0; i < 50; i++) { const x = wx + ((i * 53 + Math.sin(time + i) * 10) % ww + ww) % ww, y = wy + (i * 37 + time * (18 + (i % 4) * 6)) % wh; g.beginPath(); g.arc(x, y, 1.2 + (i % 3) * 0.5, 0, 7); g.fill(); }
+    g.fillStyle = '#e8f1ff'; g.beginPath(); g.moveTo(wx, wy + wh); for (let x = 0; x <= ww; x += 12) g.lineTo(wx + x, wy + wh - 8 - Math.sin(x * 0.05) * 4); g.lineTo(wx + ww, wy + wh); g.fill();
+    g.restore();
+    // the cells: faint frost circles where a bulb can hang
+    for (let i = 0; i < cols * rows; i++) {
+      const [x, y] = center(i);
+      if (kind[i]) { gift(x, y + cs * 0.05, cs, i * 7 + cur); continue; }
+      g.fillStyle = '#ffffff10'; rr(x - cs * 0.44, y - cs * 0.44, cs * 0.88, cs * 0.88, cs * 0.14); g.fill();
+      if (lit[i] < 0) { g.fillStyle = '#ffffff22'; g.beginPath(); g.arc(x, y, cs * 0.06, 0, 7); g.fill(); }
+    }
+    // the wire: two twisted green strands through the cell centres
+    if (path.length > 1) {
+      g.lineJoin = 'round'; g.lineCap = 'round';
+      g.strokeStyle = '#0f2b1c'; g.lineWidth = Math.max(4, cs * 0.13); g.beginPath(); path.forEach((i, k) => { const [x, y] = center(i); k ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
+      g.strokeStyle = '#2f6b45'; g.lineWidth = Math.max(2.5, cs * 0.08); g.stroke();
+      g.strokeStyle = '#4f9a68'; g.lineWidth = Math.max(1, cs * 0.03); g.setLineDash([cs * 0.08, cs * 0.1]); g.stroke(); g.setLineDash([]);
+    }
+    // marks under the bulbs
+    for (let i = 0; i < cols * rows; i++) if (mark[i]) {
+      const [x, y] = center(i), ok = markOk(i), c = ok === false && warn > 0 ? '#ff5d5d' : ok ? '#bfe9ff' : '#ffffff';
+      g.globalAlpha = lit[i] >= 0 ? 0.55 : 0.95;
+      if (mark[i] === 'straight') snowflake(x, y, cs * 0.26, ok === false && warn > 0 ? '#ff5d5d' : '#9fdcff'); else bow(x, y - cs * 0.05, cs * 0.26, ok === false && warn > 0 ? '#ff5d5d' : '#ff4d8a');
+      g.globalAlpha = 1; void c;
+    }
+    // the bulbs, each lit as the garland reaches it; after a win they twinkle in a wave
+    path.forEach((i, k) => {
+      if (k === 0) return;
+      const [x, y] = center(i), age = time - lit[i], pop = Math.max(0, 1 - age * 4);
+      const wave = state === 'won' ? Math.max(0, Math.sin(won * 8 - k * 0.5)) : 0;
+      const on = state !== 'won' || wave > 0.1 || won > 2.5;
+      bulb(x, y - cs * 0.06, cs * (1 + pop * 0.4), BULBS[k % BULBS.length], on, Math.sin(k * 1.7) * 0.35, wave);
+    });
+    { const [x, y] = center(plug); socket(x, y, cs); }
+    // the end of the garland pulses so it is clear where to go on
+    if (state === 'play') { const [x, y] = center(endOf()); g.strokeStyle = `rgba(255, 210, 63, ${0.5 + Math.sin(time * 6) * 0.3})`; g.lineWidth = 3; rr(x - cs * 0.44, y - cs * 0.44, cs * 0.88, cs * 0.88, cs * 0.14); g.stroke(); }
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, 3, 0, 7); g.fill(); } g.globalAlpha = 1;
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '';
+    g.fillText(`💡 ${path.length - 1} из ${free - 1} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.2) {
+      const a = Math.min(1, (2.2 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = Math.min(H - 110, gy + rows * cs + pad + 40);
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 22); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 22); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; layout(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'girlyanda',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `💡 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0) return;
+    drag = { id: e.pointerId }; cv.setPointerCapture(e.pointerId); touch(i);
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id || state !== 'play') return;
+    // only react near the middle of a cell, so a diagonal swipe does not jump the corner
+    const i = cellAt(e.clientX, e.clientY); if (i < 0) return;
+    const [x, y] = center(i); if (Math.abs(e.clientX - x) > cs * 0.42 || Math.abs(e.clientY - y) > cs * 0.42) return;
+    moveTo(i);
+  });
+  const up = (e) => { if (drag && e.pointerId === drag.id) drag = null; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play') {
+      if (e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+      if (e.code === 'KeyZ' || e.code === 'Backspace') { e.preventDefault(); undo(); return; }
+      const d = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1, ArrowUp: -cols, KeyW: -cols, ArrowDown: cols, KeyS: cols }[e.code];
+      if (d) { e.preventDefault(); const i = endOf() + d; if (i >= 0 && i < cols * rows && adj(endOf(), i)) moveTo(i); return; }
+    }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('girlyanda-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // #preview: level 6, the garland most of the way through, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(6); msg = null;
+    for (let k = 1; k < sol.length - 7; k++) { lit[sol[k]] = -5; path.push(sol[k]); }
+    played = 31;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__girlyanda = { get state() { return state; }, get path() { return path; }, get sol() { return sol; }, get kind() { return kind; }, get mark() { return mark; }, get dims() { return [cols, rows]; }, get free() { return free; }, center, touch, moveTo, hint, undo, load, begin, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

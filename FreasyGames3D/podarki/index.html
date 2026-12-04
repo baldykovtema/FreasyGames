@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-podarki"></script>
+<script src="../../shared/fx.js" data-mute="podarki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Подарки 3D — FreasyGames 3D</title>
+<meta name="description" content="Подарки 3D на FreasyGames: объёмные сани Деда Мороза с оленями летят над ночным городом. Бросай подарки в трубы домов, где горит звёздочка, бери поправку на скорость и ветер. Общие рекорды с обычными Подарками.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Подарки <span>3D</span></h1>
+    <p>Сани Деда Мороза летят над объёмным ночным городом. Там, где над трубой горит звёздочка, ждут подарка — нажми, и подарок полетит вниз. Он летит вперёд вместе с санями, так что бросай заранее!</p>
+    <p>Попал в трубу — очки, в самую середину — вдвое больше, серия точных попаданий умножает очки. Пропустил дом, где ждали, — минус сердечко. Золотая звезда — тройной подарок. Правила и рекорды общие с обычными Подарками.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · домов за полёт: <b id="housesStart">0</b></p>
+    <button class="play" id="go" type="button">В полёт ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми или тапни — бросить подарок · пробел тоже работает</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Полёт окончен</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Домов с подарками: <b id="housesOver">0</b> · лучшая серия: <b id="comboOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · домов за полёт: <b id="bestHousesOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё полёт ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // The same world as in 2D: units, the screen is 100 units tall, y grows downwards. In 3D the height is GROUND - y.
+  const SLEIGH_Y = 20, GROUND = 94, GRAV = 70, LIVES = 3, COOL = 0.22, MAX_AIR = 4, HELP_HOUSES = 3, DROP_Z = 2;
+
+  let best = +store.get('podarki-best', 0) || 0, bestHouses = +store.get('podarki-best-houses', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('podarki-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('podarki-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1;
+  let state = 'start', camX = 0, sx0 = 0, speed = 32, houses = [], gifts = [], parts = [], pops = [], score = 0, lives = LIVES, combo = 0, bestCombo = 0, delivered = 0, cool = 0, time = 0, wind = 0, windWant = 0, windT = 0, nextX = 0, shake = 0, bob = 0, msg = null;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function thud(d, v, freq) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 3);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start();
+  }
+  const bell = (f, delay = 0, v = 0.05) => { tone(f, 0.5, 'sine', v, 1, delay); tone(f * 2.76, 0.25, 'sine', v * 0.3, 1, delay); };
+  const sfx = {
+    drop: () => tone(700, 0.12, 'triangle', 0.05, 0.6),
+    hit: (perfect, n) => { const b = 523 * Math.pow(2, Math.min(12, n) / 12); bell(b); bell(b * 1.5, 0.07); if (perfect) bell(b * 2, 0.14, 0.06); thud(0.15, 0.3, 500); },
+    roof: () => thud(0.2, 0.5, 900),
+    miss: () => [4, 0].forEach((s, i) => tone(330 * Math.pow(2, s / 12), 0.18, 'triangle', 0.05, 1, i * 0.1)),
+    gold: () => [0, 4, 7, 12, 16, 19].forEach((s, i) => bell(659 * Math.pow(2, s / 12), i * 0.05, 0.04)),
+    jingle: () => [0, 0, 0].forEach((_, i) => tone(1800 + Math.random() * 300, 0.05, 'sine', 0.015, 1, i * 0.04)),
+  };
+
+  // ——— The town (the same rules as in 2D) ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const WALLS = ['#c9785a', '#d9c08a', '#8fb3d9', '#b78ad9', '#7fc9a5', '#e0a0a0', '#a5b0c9'], ROOFS = ['#7a3b3b', '#3b4a7a', '#4a6b3b', '#6b3b6b', '#2b2d3d'];
+  const GIFTS = [['#e0303f', '#ffd23f'], ['#3a6bff', '#ffffff'], ['#5df2a5', '#e0303f'], ['#bca0ff', '#ffd23f'], ['#ffd23f', '#e0303f']];
+  function addHouse() {
+    const w = rnd(17, 28), h = rnd(20, 42), level = delivered;
+    const wants = Math.random() < Math.min(0.9, 0.62 + level * 0.006), gold = wants && level > 3 && Math.random() < 0.09;
+    const cw = Math.max(4.2, 7.2 - level * 0.05), ch = rnd(5, 9);
+    houses.push({ x: nextX, w, h, chim: { dx: rnd(w * 0.2, w * 0.8 - cw), w: cw, h: ch }, wants, gold, got: false, passed: false, color: WALLS[Math.floor(Math.random() * WALLS.length)], roof: ROOFS[Math.floor(Math.random() * ROOFS.length)], seed: Math.random() * 100, flash: 0 });
+    nextX += w + rnd(6, 16) + Math.max(0, 14 - level * 0.2);
+  }
+  const roofY = (hs) => GROUND - hs.h;
+  const chimTop = (hs) => roofY(hs) - hs.chim.h - 3;
+  function roofRoofAt(hs, x) { const k = (x - hs.x) / hs.w, peak = hs.w * 0.32; return roofY(hs) - peak * (1 - Math.abs(k - 0.5) * 2); }
+
+  // ——— Game ———
+  function reset() {
+    camX = 0; sx0 = 0; speed = 32; houses = []; gifts = []; parts = []; pops = []; score = 0; lives = LIVES; combo = 0; bestCombo = 0; delivered = 0; cool = 0; wind = 0; windWant = 0; windT = 8; msg = null; shake = 0;
+    nextX = 60; while (nextX < 400) addHouse();
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function drop() {
+    if (state !== 'play' || cool > 0 || gifts.filter((gf) => !gf.dead).length >= MAX_AIR) return;
+    cool = COOL; const [c, r] = GIFTS[Math.floor(Math.random() * GIFTS.length)];
+    gifts.push({ x: sx0 + 3, y: SLEIGH_Y + 4, vx: speed, vy: 4, rot: 0, vr: rnd(-3, 3), color: c, ribbon: r, dead: false });
+    sfx.drop();
+  }
+  function hit(hs, gf, off) {
+    hs.got = true; hs.flash = 1; delivered++; gf.dead = true;
+    const perfect = Math.abs(off) < hs.chim.w * 0.18;
+    combo = perfect ? combo + 1 : Math.max(1, Math.floor(combo / 2) + 1); bestCombo = Math.max(bestCombo, combo);
+    const pts = Math.round((perfect ? 20 : 10) * (hs.gold ? 3 : 1) * Math.min(5, 1 + (combo - 1) * 0.25));
+    score += pts; sfx.hit(perfect, combo); if (hs.gold) sfx.gold();
+    const cx = hs.x + hs.chim.dx + hs.chim.w / 2;
+    pops.push({ x: cx, y: chimTop(hs) - 4, text: `+${pts}`, sub: perfect ? 'в самую середину!' : '', color: hs.gold ? '#ffd23f' : '#ffffff', t: 0 });
+    for (let i = 0; i < 16; i++) parts.push({ x: cx, y: chimTop(hs), vx: rnd(-14, 14), vy: rnd(-26, -8), t: 0, life: rnd(0.5, 0.9), c: i % 2 ? '#ffd23f' : '#ffffff' });
+    FX.on('coin', pts, ...scr(cx, chimTop(hs)));
+    if (combo >= 3 && combo % 3 === 0) { say(`Серия ×${combo}!`, '#ffd23f'); FX.on('combo', combo, W / 2, H * 0.35); }
+    speed = Math.min(64, 32 + delivered * 0.5);
+  }
+  function loseLife(hs) {
+    lives--; combo = 0; sfx.miss(); FX.shake(6, 220); shake = 0.3;
+    pops.push({ x: hs.x + hs.w / 2, y: roofY(hs) - 14, text: 'Без подарка!', color: '#ff9a9a', t: 0 });
+    if (lives <= 0) over();
+  }
+  function over() {
+    state = 'over';
+    const run = { new_score: score, new_houses: delivered }, record = score > best;
+    if (record) { best = score; store.set('podarki-best', best); runs.score = run; if (score) setTimeout(() => FX.record(), 400); }
+    if (delivered > bestHouses) { bestHouses = delivered; store.set('podarki-best-houses', bestHouses); runs.houses = run; }
+    store.set('podarki-runs', JSON.stringify(runs));
+    if (score) lb.submit(run);
+    FX.over();
+    $('overWhy').textContent = delivered >= 40 ? 'Настоящий Дед Мороз!' : 'Полёт окончен';
+    $('final').textContent = score;
+    $('overText').innerHTML = (record && score ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('housesOver').textContent = delivered; $('comboOver').textContent = bestCombo;
+    showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 700);
+  }
+  function start() { unlockAudio(); reset(); state = 'play'; $('start').hidden = true; $('over').hidden = true; say('Бросай в трубы со звёздочкой', '#ffffff', 'подарок летит вперёд — бросай заранее'); }
+  function landing() {
+    let x = sx0 + 3, y = SLEIGH_Y + 4, vx = speed, vy = 4;
+    const target = houses.find((hs) => hs.wants && !hs.got && hs.x + hs.chim.dx + hs.chim.w > x);
+    const ty = target ? chimTop(target) : GROUND - 30;
+    for (let i = 0; i < 400 && y < ty; i++) { const dt = 1 / 120; vy += GRAV * dt; vx += wind * 14 * dt; x += vx * dt; y += vy * dt; }
+    return [x, ty];
+  }
+  function update(dt) {
+    time += dt; bob += dt; if (msg) msg.t += dt; shake = Math.max(0, shake - dt);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 50 * dt; } parts = parts.filter((p) => p.t < p.life);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    for (const hs of houses) hs.flash = Math.max(0, hs.flash - dt * 1.5);
+    if (state !== 'play') { if (state === 'over') { sx0 += speed * dt * 0.6; camX = sx0 - 30; } return; }
+    cool -= dt;
+    sx0 += speed * dt; camX = sx0 - Math.min(40, viewW() * 0.16);
+    if (Math.random() < dt * 3) sfx.jingle();
+    if (delivered >= 8) { windT -= dt; if (windT <= 0) { windWant = Math.round(rnd(-1, 1) * Math.min(1, 0.4 + delivered * 0.012) * 10) / 10; windT = rnd(7, 12); if (Math.abs(windWant) > 0.25) say(windWant > 0 ? 'Попутный ветер →' : '← Встречный ветер', '#6fe3ff'); } }
+    wind += (windWant - wind) * Math.min(1, dt * 0.8);
+    while (nextX < camX + viewW() + 120) addHouse();
+    for (const gf of gifts) {
+      if (gf.dead) continue;
+      const py = gf.y; gf.vy += GRAV * dt; gf.vx += wind * 14 * dt; gf.x += gf.vx * dt; gf.y += gf.vy * dt; gf.rot += gf.vr * dt;
+      for (const hs of houses) {
+        const cx0 = hs.x + hs.chim.dx, cy = chimTop(hs);
+        if (py < cy && gf.y >= cy && gf.x > cx0 + 0.6 && gf.x < cx0 + hs.chim.w - 0.6) {
+          if (hs.wants && !hs.got) hit(hs, gf, gf.x - (cx0 + hs.chim.w / 2));
+          else { gf.dead = true; pops.push({ x: gf.x, y: cy - 4, text: hs.got ? 'Уже есть!' : 'Тут не ждали', color: '#bfe9ff', t: 0 }); combo = 0; sfx.roof(); }
+          break;
+        }
+        const onChim = gf.x > cx0 - 1 && gf.x < cx0 + hs.chim.w + 1 && gf.y > cy && gf.y < roofY(hs);
+        if (onChim || (gf.x > hs.x && gf.x < hs.x + hs.w && gf.y >= roofRoofAt(hs, gf.x))) {
+          gf.dead = true; combo = 0; sfx.roof();
+          for (let i = 0; i < 8; i++) parts.push({ x: gf.x, y: gf.y, vx: rnd(-10, 10), vy: rnd(-16, -4), t: 0, life: 0.5, c: '#ffffff' });
+          pops.push({ x: gf.x, y: gf.y - 5, text: 'Мимо', color: '#bfe9ff', t: 0 });
+          break;
+        }
+      }
+      if (gf.y > GROUND) { gf.dead = true; combo = 0; for (let i = 0; i < 6; i++) parts.push({ x: gf.x, y: GROUND, vx: rnd(-8, 8), vy: rnd(-12, -4), t: 0, life: 0.5, c: '#ffffff' }); }
+    }
+    gifts = gifts.filter((gf) => !gf.dead);
+    for (const hs of houses) if (!hs.passed && hs.x + hs.w < camX + 2) { hs.passed = true; if (hs.wants && !hs.got) { loseLife(hs); if (state !== 'play') return; } }
+    houses = houses.filter((hs) => hs.x + hs.w > camX - 60);
+  }
+
+  // ——— 3D ———
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Сыграй в обычные Подарки.</p><a class="play" style="text-decoration:none;display:block" href="../../podarki/">Обычные Подарки ↗</a></div></div>');
+    return;
+  }
+  const scene = new THREE.Scene();
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  scene.background = canvasTex(16, 256, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#070b24'); gr.addColorStop(0.55, '#1d2a6b'); gr.addColorStop(1, '#3b3f8a'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  scene.fog = new THREE.Fog('#1d2a6b', 170, 520);
+  const camera = new THREE.PerspectiveCamera(40, 1, 1, 900);
+  scene.add(new THREE.HemisphereLight('#9fb4ff', '#2a2650', 0.75));
+  const moonLight = new THREE.DirectionalLight('#dfe6ff', 0.55); scene.add(moonLight, moonLight.target);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const snowM = new THREE.MeshLambertMaterial({ color: '#f4f8ff', emissive: '#28306a', emissiveIntensity: 0.35 });
+  // the moon, stars and a far town; they travel with the camera, so they always stay in view
+  const sky = new THREE.Group(); scene.add(sky);
+  const moon = new THREE.Mesh(new THREE.SphereGeometry(16, 24, 16), new THREE.MeshBasicMaterial({ color: '#fff6d8', fog: false })); moon.position.set(120, 190, -520); sky.add(moon);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTex(64, 64, (c) => { const gr = c.createRadialGradient(32, 32, 4, 32, 32, 32); gr.addColorStop(0, '#fff6d8aa'); gr.addColorStop(1, '#fff6d800'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); }), transparent: true, depthWrite: false, fog: false })); halo.scale.set(90, 90, 1); halo.position.copy(moon.position); sky.add(halo);
+  { const a = new Float32Array(400 * 3); for (let i = 0; i < a.length; i += 3) { a[i] = (Math.random() - 0.5) * 1600; a[i + 1] = 40 + Math.random() * 500; a[i + 2] = -600; } const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(a, 3)); sky.add(new THREE.Points(geo, new THREE.PointsMaterial({ color: '#ffffff', size: 2.2, sizeAttenuation: false, fog: false }))); }
+  const farTex = canvasTex(64, 128, (c, w, h) => { c.fillStyle = '#18204d'; c.fillRect(0, 0, w, h); for (let y = 6; y < h - 6; y += 12) for (let x = 4; x < w - 6; x += 10) if (Math.random() < 0.3) { c.fillStyle = '#ffd98a'; c.fillRect(x, y, 5, 6); } });
+  const farM = new THREE.MeshBasicMaterial({ map: farTex, color: '#8a90c0', fog: true }), far = [];
+  for (let i = 0; i < 26; i++) { const w = rnd(24, 50), h = rnd(60, 190), m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 20), farM); m.position.set(i * 46, h / 2 - 4, -260 - Math.random() * 60); scene.add(m); far.push(m); }
+  // the snowy street and the pavement in front of the houses
+  const street = new THREE.Mesh(new THREE.PlaneGeometry(1400, 600), snowM); street.rotation.x = -Math.PI / 2; street.position.y = 0; scene.add(street);
+  const walk = new THREE.Mesh(new THREE.PlaneGeometry(1400, 6), M('#b9c6e6')); walk.rotation.x = -Math.PI / 2; walk.position.set(0, 0.05, 14); scene.add(walk);
+  const lamps = []; for (let i = 0; i < 8; i++) { const l = new THREE.Group(); const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.5, 18, 8), M('#2b2d3d')); pole.position.y = 9; l.add(pole); const b = new THREE.Mesh(new THREE.SphereGeometry(1.4, 12, 8), new THREE.MeshBasicMaterial({ color: '#ffe7a8' })); b.position.y = 18.5; l.add(b); const gl = new THREE.Sprite(halo.material.clone()); gl.material.color.set('#ffd98a'); gl.scale.set(12, 12, 1); gl.position.y = 18.5; l.add(gl); l.position.set(i * 60, 0, 17); scene.add(l); lamps.push(l); }
+  // houses: walls, a pitched roof with snow, lit windows and the chimney with its star
+  const winOn = new THREE.MeshBasicMaterial({ color: '#ffd98a' }), winFlash = new THREE.MeshBasicMaterial({ color: '#fff6c0' }), winOff = new THREE.MeshLambertMaterial({ color: '#2b2d4d' });
+  const starTex = (c1, c2) => canvasTex(128, 128, (c) => {
+    const gr = c.createRadialGradient(64, 64, 6, 64, 64, 64); gr.addColorStop(0, c2); gr.addColorStop(1, c2.slice(0, 7) + '00'); c.fillStyle = gr; c.fillRect(0, 0, 128, 128);
+    c.fillStyle = c1; c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? 16 : 36; c.lineTo(64 + Math.cos(a) * q, 64 + Math.sin(a) * q); } c.closePath(); c.fill();
+  });
+  const starM = new THREE.SpriteMaterial({ map: starTex('#fff3b0', '#ffffff55'), transparent: true, depthWrite: false }), goldM = new THREE.SpriteMaterial({ map: starTex('#ffd23f', '#ffd23f88'), transparent: true, depthWrite: false });
+  const tickM = new THREE.SpriteMaterial({ map: canvasTex(64, 64, (c) => { c.fillStyle = '#5df2a5'; c.font = '800 54px Manrope, system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('✓', 32, 34); }), transparent: true, depthWrite: false });
+  const DEPTH = 12, houseMeshes = new Map();
+  function houseMesh(hs) {
+    const grp = new THREE.Group(); grp.position.set(hs.x, 0, 0);
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(hs.w, hs.h, DEPTH), M(hs.color)); wall.position.set(hs.w / 2, hs.h / 2, 0); grp.add(wall);
+    const peak = hs.w * 0.32, roofShape = new THREE.Shape(); roofShape.moveTo(-1.5, -0.5); roofShape.lineTo(hs.w / 2, peak); roofShape.lineTo(hs.w + 1.5, -0.5); roofShape.closePath();
+    const roof = new THREE.Mesh(new THREE.ExtrudeGeometry(roofShape, { depth: DEPTH + 2, bevelEnabled: false }), M(hs.roof)); roof.position.set(0, hs.h, -DEPTH / 2 - 1); grp.add(roof);
+    // a thick layer of snow on both slopes
+    for (const s of [-1, 1]) {
+      const run = hs.w / 2 + 1.8, len = Math.hypot(run, peak + 0.6), ang = Math.atan2(peak + 0.6, run);
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(len, 1.1, DEPTH + 2.6), snowM);
+      slab.position.set(hs.w / 2 - s * run / 2, hs.h + (peak + 0.6) / 2 - 0.1, 0); slab.rotation.z = s * ang; grp.add(slab);
+    }
+    // icicles under the gable eaves at the front
+    for (let i = 0; i < 6; i++) { const ic = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1.2 + (i % 3) * 0.6, 5), M('#cfeaff')); ic.rotation.x = Math.PI; ic.position.set((i + 0.5) * hs.w / 6, hs.h - 0.6 - (i % 3) * 0.3, DEPTH / 2 + 0.6); grp.add(ic); }
+    const rows = Math.max(1, Math.floor(hs.h / 11)), cols = Math.max(2, Math.floor(hs.w / 8)), wins = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const y = hs.h - 5 - r * 11 - 2.8; if (y - 2.8 < 0.5) continue;
+      const wm = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 5.6), winOff); wm.position.set((c + 0.5) * hs.w / cols, y, DEPTH / 2 + 0.05); wm.userData.k = c + r; grp.add(wm); wins.push(wm);
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.5, 0.8), snowM); sill.position.set(wm.position.x, y - 3, DEPTH / 2 + 0.3); grp.add(sill);
+    }
+    const door = new THREE.Mesh(new THREE.PlaneGeometry(4, 7), M('#6b4220')); door.position.set(hs.w * 0.5, 3.5, DEPTH / 2 + 0.04); grp.add(door);
+    const ch = hs.chim.h + 3 + peak, cx = hs.chim.dx + hs.chim.w / 2;
+    const chim = new THREE.Mesh(new THREE.BoxGeometry(hs.chim.w, ch, 3.4), M('#8a4b3b')); chim.position.set(cx, hs.h + hs.chim.h + 3 - ch / 2, DROP_Z); grp.add(chim);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(hs.chim.w + 1.2, 1.6, 4.6), M('#5a2c22')); cap.position.set(cx, hs.h + hs.chim.h + 3 - 0.4, DROP_Z); grp.add(cap);
+    const capSnow = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), snowM); capSnow.scale.set(hs.chim.w * 0.62, 0.9, 2.4); capSnow.position.set(cx, hs.h + hs.chim.h + 3 + 0.4, DROP_Z); grp.add(capSnow);
+    const hole = new THREE.Mesh(new THREE.PlaneGeometry(hs.chim.w - 1.2, 2.2), new THREE.MeshBasicMaterial({ color: '#1c1a2b' })); hole.rotation.x = -Math.PI / 2; hole.position.set(cx, hs.h + hs.chim.h + 3 + 0.45, DROP_Z); grp.add(hole);
+    const star = new THREE.Sprite(hs.gold ? goldM : starM); star.scale.setScalar(hs.gold ? 13 : 10); star.position.set(cx, hs.h + hs.chim.h + 3 + 6, DROP_Z); grp.add(star);
+    const tick = new THREE.Sprite(tickM); tick.scale.setScalar(6); tick.position.set(cx, hs.h + hs.chim.h + 3 + 5, DROP_Z); grp.add(tick);
+    grp.userData = { wins, star, tick, gold: hs.gold };
+    scene.add(grp); return grp;
+  }
+  // a present: a box with a ribbon cross and a bow
+  const giftMeshes = new Map(), giftMats = {};
+  const gm = (c) => giftMats[c] || (giftMats[c] = M(c));
+  function giftMesh(gf, s = 1.5) {
+    const grp = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(s * 2, s * 2, s * 2), gm(gf.color)); grp.add(box);
+    for (const [w, h, d] of [[s * 0.4, s * 2.04, s * 2.04], [s * 2.04, s * 2.04, s * 0.4], [s * 2.04, s * 0.4, s * 2.04]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), gm(gf.ribbon)); grp.add(b); }
+    for (const sx of [-1, 1]) { const loop = new THREE.Mesh(new THREE.TorusGeometry(s * 0.4, s * 0.14, 6, 12), gm(gf.ribbon)); loop.position.set(sx * s * 0.4, s * 1.2, 0); loop.rotation.y = Math.PI / 2; loop.rotation.x = sx * 0.5; grp.add(loop); }
+    scene.add(grp); return grp;
+  }
+  // the sleigh: red body with golden runners, the sack, Grandfather Frost and two reindeer in front
+  const sleigh = new THREE.Group(); scene.add(sleigh); let arm, deer = [];
+  {
+    const red = M('#c4202f'), gold = M('#ffd23f', { emissive: '#4a3a00' }), coat = M('#e0303f'), white = M('#ffffff'), skin = M('#f1c7a3'), fur = M('#a86a32'), dark = M('#6b4220');
+    const sh = new THREE.Shape(); sh.moveTo(-8, 1); sh.lineTo(6, 1); sh.quadraticCurveTo(9, 1, 8, -3.6); sh.lineTo(-7, -3.6); sh.quadraticCurveTo(-10, -2, -8, 1);
+    const body = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 4, bevelEnabled: true, bevelSize: 0.3, bevelThickness: 0.3, bevelSegments: 2 }), red); body.position.z = -2; sleigh.add(body);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(13, 0.6, 4.8), gold); stripe.position.set(-0.5, -0.7, 0); sleigh.add(stripe);
+    for (const z of [-1.8, 1.8]) {
+      const run = new THREE.Mesh(new THREE.BoxGeometry(15, 0.5, 0.5), gold); run.position.set(-0.5, -4.6, z); sleigh.add(run);
+      const curl = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.25, 6, 14, Math.PI), gold); curl.position.set(7, -3.2, z); curl.rotation.z = -Math.PI / 2; sleigh.add(curl);
+      for (const x of [-5, 3]) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.2, 0.4), gold); st.position.set(x, -4, z); sleigh.add(st); }
+    }
+    const sack = new THREE.Mesh(new THREE.SphereGeometry(3.1, 14, 10), M('#8a6a3b')); sack.position.set(-5.5, 2.5, 0); sack.scale.set(1, 0.95, 0.9); sleigh.add(sack);
+    [[-6.5, 5.6, 1.1, '#3a6bff', '#ffd23f'], [-4, 5.2, 0.9, '#5df2a5', '#e0303f']].forEach(([x, y, s, c, r]) => { const gg = giftMesh({ color: c, ribbon: r }, s); scene.remove(gg); gg.position.set(x, y, 0.4); gg.rotation.z = 0.3; sleigh.add(gg); });
+    const coatM = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), coat); coatM.scale.set(2.6, 3, 2.2); coatM.position.set(1.5, 3, 0); sleigh.add(coatM);
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(2.3, 0.4, 8, 20), white); belt.rotation.x = Math.PI / 2; belt.position.set(1.5, 1.6, 0); sleigh.add(belt);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(1.5, 16, 12), skin); head.position.set(2, 6.6, 0); sleigh.add(head);
+    const beard = new THREE.Mesh(new THREE.ConeGeometry(1.5, 3.4, 12), white); beard.rotation.z = Math.PI; beard.position.set(2.5, 5, 0.2); sleigh.add(beard);
+    const hat = new THREE.Mesh(new THREE.ConeGeometry(1.6, 2.6, 14), coat); hat.position.set(1.8, 8.6, 0); hat.rotation.z = 0.25; sleigh.add(hat);
+    const brim = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.45, 8, 18), white); brim.rotation.x = Math.PI / 2; brim.position.set(2, 7.6, 0); sleigh.add(brim);
+    const pom = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), white); pom.position.set(1.1, 9.8, 0); sleigh.add(pom);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), new THREE.MeshBasicMaterial({ color: '#1c1a2b' })); eye.position.set(3.3, 6.9, 0.6); sleigh.add(eye);
+    arm = new THREE.Group(); arm.position.set(2.5, 3.6, 1.6); const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.6, 2.6, 8), coat); sleeve.rotation.z = Math.PI / 2; sleeve.position.x = 1.2; arm.add(sleeve); const mitt = new THREE.Mesh(new THREE.SphereGeometry(0.6, 8, 6), white); mitt.position.x = 2.6; arm.add(mitt); sleigh.add(arm);
+    for (let i = 0; i < 2; i++) {
+      const d = new THREE.Group(); d.position.set(16 + i * 9, 2, 0);
+      const b = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), fur); b.scale.set(3.6, 1.9, 1.6); d.add(b);
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.9, 2.6, 8), fur); neck.position.set(3, 1.3, 0); neck.rotation.z = -0.8; d.add(neck);
+      const hd = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), fur); hd.scale.set(1.6, 1.1, 1); hd.position.set(4, 2.2, 0); d.add(hd);
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(i ? 0.6 : 0.35, 10, 8), i ? new THREE.MeshBasicMaterial({ color: '#ff3040' }) : new THREE.MeshBasicMaterial({ color: '#1c1a2b' })); nose.position.set(5.5, 2, 0); d.add(nose);
+      if (i) { const ng = new THREE.Sprite(halo.material.clone()); ng.material.color.set('#ff3040'); ng.scale.set(5, 5, 1); ng.position.copy(nose.position); d.add(ng); }
+      for (const z of [-0.6, 0.6]) {
+        const ant = new THREE.Group(); ant.position.set(3.6, 3, z);
+        const a1 = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 3, 5), dark); a1.position.y = 1.4; a1.rotation.z = 0.3; ant.add(a1);
+        const a2 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.6, 5), dark); a2.position.set(-0.6, 2.4, 0); a2.rotation.z = 1.1; ant.add(a2);
+        const a3 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.4, 5), dark); a3.position.set(0.3, 2.2, 0); a3.rotation.z = -0.6; ant.add(a3);
+        ant.rotation.x = z * 0.4; d.add(ant);
+      }
+      const legs = [];
+      for (const [lx, lz] of [[-2, -0.8], [-2, 0.8], [2, -0.8], [2, 0.8]]) { const l = new THREE.Group(); l.position.set(lx, -1.2, lz); const m = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.25, 3, 6), dark); m.position.y = -1.4; l.add(m); d.add(l); legs.push(l); }
+      const tail = new THREE.Mesh(new THREE.SphereGeometry(0.6, 8, 6), white); tail.position.set(-3.6, 0.6, 0); d.add(tail);
+      const harness = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 9, 5), gold); harness.rotation.z = Math.PI / 2; harness.position.set(-5.5, 0.2, 0); d.add(harness);
+      d.userData.legs = legs; sleigh.add(d); deer.push(d);
+    }
+    sleigh.traverse((m) => { if (m.isMesh) m.castShadow = false; });
+  }
+  // the sparkling trail, falling snow and the hint mark for the first houses
+  const trail = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: '#ffe696', size: 1.4, transparent: true, opacity: 0.8, depthWrite: false }));
+  trail.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12 * 3), 3)); scene.add(trail);
+  const flakes = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: '#ffffff', size: 0.9, transparent: true, opacity: 0.85, depthWrite: false }));
+  { const a = new Float32Array(1400 * 3); for (let i = 0; i < a.length; i += 3) { a[i] = Math.random() * 260 - 60; a[i + 1] = Math.random() * 150; a[i + 2] = Math.random() * 80 - 40; } flakes.geometry.setAttribute('position', new THREE.BufferAttribute(a, 3)); } scene.add(flakes);
+  const aim = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.2, 32), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide })); aim.rotation.x = -Math.PI / 2; scene.add(aim);
+
+  const v3 = new THREE.Vector3();
+  const project = (x, y, z) => { v3.set(x, y, z).project(camera); return v3.z > 1 ? [-999, -999] : [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; };
+  const scr = (x, y, z = DROP_Z) => project(x, GROUND - y, z);
+  // how much of the world is visible: like in 2D, at least 100 units tall and 78 wide
+  const visH = () => Math.max(100, 78 / (W / H));
+  const viewW = () => visH() * W / H;
+  function placeCamera() {
+    camera.aspect = W / H; camera.updateProjectionMatrix();
+    const vh = visH(), d = vh / 2 / Math.tan(camera.fov * Math.PI / 360), cx = camX + viewW() / 2, cy = -6 + vh / 2 + 3;
+    let sx = 0, sy = 0; if (shake > 0) { sx = (Math.random() - 0.5) * 4 * shake; sy = (Math.random() - 0.5) * 4 * shake; }
+    camera.position.set(cx - 14 + sx, cy + 10 + sy, DROP_Z + d); camera.lookAt(cx, cy, DROP_Z);
+  }
+  function draw(dt = 0.016) {
+    placeCamera();
+    const cx = camX + viewW() / 2;
+    sky.position.x = cx; moonLight.position.set(cx + 60, 200, 120); moonLight.target.position.set(cx, 0, 0);
+    street.position.x = cx; walk.position.x = cx;
+    for (const m of far) if (m.position.x < cx - 600) m.position.x += 26 * 46;
+    for (const l of lamps) if (l.position.x < camX - 40) l.position.x += 8 * 60;
+    // houses: create the new ones, drop the gone ones, light the windows
+    const seen = new Set(houses);
+    for (const [hs, m] of houseMeshes) if (!seen.has(hs)) { scene.remove(m); m.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); houseMeshes.delete(hs); }
+    for (const hs of houses) {
+      let m = houseMeshes.get(hs); if (!m) houseMeshes.set(hs, m = houseMesh(hs));
+      if (m.userData.gold !== hs.gold) { m.userData.gold = hs.gold; m.userData.star.material = hs.gold ? goldM : starM; m.userData.star.scale.setScalar(hs.gold ? 13 : 10); }
+      const lit = hs.wants || hs.got;
+      for (const w of m.userData.wins) w.material = lit && ((w.userData.k + Math.floor(hs.seed)) % 3 !== 0 || hs.got) ? (hs.flash > 0 ? winFlash : winOn) : winOff;
+      const st = m.userData.star; st.visible = hs.wants && !hs.got; st.position.y = hs.h + hs.chim.h + 9 + Math.sin(time * 3 + hs.seed) * 0.8; st.material.rotation = Math.sin(time * 2 + hs.seed) * 0.2;
+      const tk = m.userData.tick; tk.visible = hs.got; tk.position.y = hs.h + hs.chim.h + 8 + hs.flash * 3;
+    }
+    const alive = new Set(gifts);
+    for (const [gf, m] of giftMeshes) if (!alive.has(gf)) { scene.remove(m); giftMeshes.delete(gf); }
+    for (const gf of gifts) { let m = giftMeshes.get(gf); if (!m) giftMeshes.set(gf, m = giftMesh(gf)); m.position.set(gf.x, GROUND - gf.y, DROP_Z); m.rotation.set(0.3, 0.5, -gf.rot); }
+    sleigh.visible = state === 'play' || state === 'over';
+    if (sleigh.visible) {
+      sleigh.position.set(sx0, GROUND - SLEIGH_Y - Math.sin(bob * 2.4) * 0.8, DROP_Z); sleigh.rotation.z = -Math.sin(bob * 2.4 + 1) * 0.03; sleigh.rotation.y = -0.12;
+      arm.rotation.z = cool > 0 ? -1.1 : 0.2;
+      deer.forEach((d, i) => { d.position.y = 2 + Math.sin(bob * 6 + i) * 0.8; d.userData.legs.forEach((l, k) => { l.rotation.z = Math.sin(bob * 12 + i * 2 + (k % 2) * Math.PI) * 0.6; }); });
+      const tp = trail.geometry.attributes.position; for (let i = 0; i < 12; i++) tp.setXYZ(i, sx0 - 9 - i * 3, GROUND - SLEIGH_Y - 4 - Math.sin(time * 5 + i) * 0.8, DROP_Z - 1); tp.needsUpdate = true;
+    }
+    trail.visible = state === 'play';
+    aim.visible = state === 'play' && delivered < HELP_HOUSES;
+    if (aim.visible) { const [lx, ly] = landing(); aim.position.set(lx, GROUND - ly + 0.2, DROP_Z); }
+    const fp = flakes.geometry.attributes.position;
+    for (let i = 0; i < fp.count; i++) { let y = fp.getY(i) - dt * (14 + (i % 5) * 4), x = fp.getX(i) + dt * wind * 30; if (y < 0) y += 150; if (x < camX - 60) x += 260; if (x > camX + 200) x -= 260; fp.setXYZ(i, x, y, fp.getZ(i)); } fp.needsUpdate = true;
+    renderer.render(scene, camera);
+    // the flat layer on top: sparks, scores, the HUD and messages
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    for (const p of parts) { const [x, y] = scr(p.x, p.y); g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); } g.globalAlpha = 1;
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    for (const p of pops) { const [x, y] = scr(p.x, p.y - p.t * 8); g.globalAlpha = Math.min(1, (1.2 - p.t) * 3); g.font = '800 24px Manrope, system-ui'; g.lineWidth = 5; g.strokeStyle = '#1d2a55'; g.strokeText(p.text, x, y); g.fillStyle = p.color; g.fillText(p.text, x, y); if (p.sub) { g.font = '800 13px Manrope, system-ui'; g.lineWidth = 4; g.strokeText(p.sub, x, y + 18); g.fillStyle = '#ffd23f'; g.fillText(p.sub, x, y + 18); } }
+    g.globalAlpha = 1;
+    if (state !== 'start') hud();
+    if (msg && msg.t < 2.4 && state === 'play') {
+      const a = Math.min(1, (2.4 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.strokeText(msg.text, W / 2, H * 0.44); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, H * 0.44);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, H * 0.44 + 24); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, H * 0.44 + 24); }
+      g.globalAlpha = 1;
+    }
+  }
+  function heart(x, y, r, on) { g.fillStyle = on ? '#ff5d7a' : '#ffffff33'; g.beginPath(); g.moveTo(x, y + r * 0.9); g.bezierCurveTo(x - r * 1.4, y - r * 0.1, x - r * 0.7, y - r * 1.2, x, y - r * 0.4); g.bezierCurveTo(x + r * 0.7, y - r * 1.2, x + r * 1.4, y - r * 0.1, x, y + r * 0.9); g.fill(); }
+  function hud() {
+    const phone = W < 560, ty = phone ? 92 : 40;
+    g.fillStyle = '#1d1e31d9'; g.beginPath(); if (g.roundRect) g.roundRect(W / 2 - 100, ty - 28, 200, 62, 16); else g.rect(W / 2 - 100, ty - 28, 200, 62); g.fill();
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.font = '800 26px Manrope, system-ui'; g.fillStyle = '#ffffff'; g.fillText(score, W / 2, ty);
+    for (let i = 0; i < LIVES; i++) heart(W / 2 - 64 + i * 18, ty + 18, 6, i < lives);
+    g.font = '800 12px Manrope, system-ui'; g.fillStyle = combo >= 2 ? '#ffd23f' : '#bfe9ff'; g.textAlign = 'right'; g.fillText(combo >= 2 ? `серия ×${combo}` : `домов: ${delivered}`, W / 2 + 88, ty + 22);
+    if (Math.abs(wind) > 0.08) {
+      const wx = phone ? W - 46 : W / 2 + 150, wy = ty + (phone ? 60 : 2), len = 14 + Math.abs(wind) * 22, d = Math.sign(wind);
+      g.fillStyle = '#1d1e31b0'; g.beginPath(); g.arc(wx, wy, 26, 0, 7); g.fill();
+      g.strokeStyle = '#6fe3ff'; g.fillStyle = '#6fe3ff'; g.lineWidth = 3; g.beginPath(); g.moveTo(wx - d * len / 2, wy); g.lineTo(wx + d * len / 2, wy); g.stroke();
+      g.beginPath(); g.moveTo(wx + d * (len / 2 + 6), wy); g.lineTo(wx + d * len / 2 - d * 2, wy - 6); g.lineTo(wx + d * len / 2 - d * 2, wy + 6); g.fill();
+      g.font = '800 10px Manrope, system-ui'; g.textAlign = 'center'; g.fillStyle = '#ffffff'; g.fillText('ветер', wx, wy + 18);
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600;
+    renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr;
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('housesStart').textContent = $('bestHousesOver').textContent = bestHouses; }
+
+  const lb = FreasyLeaderboard({
+    key: 'podarki',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за один полёт.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'houses', title: 'Дома', column: 'best_houses', order: 'desc', note: 'Больше всего домов с подарками за один полёт.', format: (v) => `🎁 ${v}` },
+    ],
+    bests: () => [runs.score, runs.houses].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; drop(); });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (state === 'play' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowDown' || e.code === 'KeyS')) { e.preventDefault(); if (!e.repeat) drop(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('podarki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset();
+  // #preview: the sleigh over the town with presents in the air and a delivered house behind, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); lives = 99;
+    for (let i = 0; i < 260; i++) update(1 / 60);
+    msg = null; pops = []; score = 340; combo = 4; delivered = 12; lives = 2; wind = 0.5; windWant = 0.5;
+    houses.forEach((hs) => { if (hs.x < sx0 - 4 && hs.wants) hs.got = true; });
+    gifts = [{ x: sx0 + 14, y: SLEIGH_Y + 22, vx: speed, vy: 24, rot: 0.5, vr: 0, color: '#e0303f', ribbon: '#ffd23f' }, { x: sx0 + 4, y: SLEIGH_Y + 7, vx: speed, vy: 6, rot: -0.3, vr: 0, color: '#3a6bff', ribbon: '#ffffff' }];
+    const gold = houses.find((hs) => hs.x > sx0 + 20 && hs.wants); if (gold) gold.gold = true;
+    update = (dt) => { time += dt; bob += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__podarki3d = { get state() { return state; }, get houses() { return houses; }, get gifts() { return gifts; }, get score() { return score; }, get lives() { return lives; }, get delivered() { return delivered; }, get sx0() { return sx0; }, get speed() { return speed; }, start, drop, landing, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

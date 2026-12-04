@@ -846,5 +846,21 @@ FreasyI18n.add({
 "Снеговик 3D": "Snowman 3D",
 "Объёмный двор у домиков с горящими окнами: ком растёт и прокладывает тропинку до травы, за ним носится собака, а в конце снеговик встаёт посреди двора в ведре и шарфе. Те же правила и рекорды, что в 2D.": "A solid yard by little houses with lit windows: the snowball grows and carves a path down to the grass, a dog chases it, and at the end the snowman stands in the middle of the yard in a bucket and scarf. The same rules and records as in 2D.",
 "Играть: Снеговик 3D": "Play: Snowman 3D",
-"180 см": "180 cm"
+"180 см": "180 cm",
+"67 бесплатных игр": "67 free games",
+"Санки": "Sledding",
+"Гирлянда": "Garland",
+"Скриншот Санок: мальчик в красной куртке крутит сальто на санках над трамплином с флажками, впереди снежинки и заснеженные горы": "Sledding screenshot: a boy in a red jacket does a backflip on his sled over a ramp with flags, with snowflakes and snowy mountains ahead",
+"Мчись с горы на санках: прыгай через камни и пеньки, сбивай снеговиков, а на трамплинах крути сальто назад. Приземлись ровно — получишь очки за трюк, а серия чистых трюков их умножает.": "Race downhill on a sled: jump over rocks and stumps, knock down snowmen and do backflips off the ramps. Land level for trick points, and a streak of clean tricks multiplies them.",
+"Открыть Санки в новой вкладке": "Open Sledding in a new tab",
+"Скриншот Гирлянды: на ночном окне зелёный провод с разноцветными горящими лампочками петляет по клеткам от розетки, рядом подарки, снежинки и бантики": "Garland screenshot: on a night window a green wire with glowing coloured bulbs winds through the cells from the socket, next to presents, snowflakes and bows",
+"Протяни гирлянду от розетки через все клетки окна, не пересекая её саму, — и лампочки загорятся. Подарки обходи, через снежинку иди прямо, у бантика поворачивай. Решай быстро, чтобы получить три звезды.": "Run the garland from the socket through every cell of the window without crossing itself and the bulbs light up. Go around the presents, straight through snowflakes and turn at bows. Solve it fast for three stars.",
+"Открыть Гирлянду в новой вкладке": "Open Garland in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже пятьдесят четыре игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Fifty-four games already, with more to come.",
+"Подарки 3D": "Presents 3D",
+"Объёмный ночной город под луной: сани Деда Мороза с оленями летят над крышами, подарки с бантами кувыркаются к трубам, а над домами, где ждут, горят звёзды. Те же правила и рекорды, что в 2D.": "A solid town at night under the moon: Grandfather Frost's reindeer sleigh flies over the roofs, presents with bows tumble towards the chimneys and stars glow over the houses that are waiting. The same rules and records as in 2D.",
+"Играть: Подарки 3D": "Play: Presents 3D",
+"Варежки 3D": "Mittens 3D",
+"Уютная комната с гирляндой и окном в зимнюю ночь: объёмные вязаные варежки на прищепках переворачиваются и качаются на верёвках, а ветер уносит их на другое место. Те же уровни и звёзды, что в 2D.": "A cosy room with a garland and a window onto the winter night: chunky knitted mittens on pegs turn over and sway on the lines, and the wind carries them to another spot. The same levels and stars as in 2D.",
+"Играть: Варежки 3D": "Play: Mittens 3D"
 });

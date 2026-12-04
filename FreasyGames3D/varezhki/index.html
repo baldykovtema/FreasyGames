@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-varezhki"></script>
+<script src="../../shared/fx.js" data-mute="varezhki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Варежки 3D — FreasyGames 3D</title>
+<meta name="description" content="Варежки 3D на FreasyGames: объёмные вязаные варежки сушатся на верёвках в уютной комнате. Запомни узоры, найди все пары, а ветер перевешивает варежки местами. Общие уровни и звёзды с обычными Варежками.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button">⟲ Заново</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Варежки <span>3D</span></h1>
+    <p>После прогулки объёмные вязаные варежки сушатся на верёвках посреди уютной комнаты. Сначала они висят узором к тебе — запоминай! Потом варежки переворачиваются, и нужно найти все пары: открывай по две.</p>
+    <p>Три звезды — если найдёшь пары почти без ошибок. С каждым уровнем варежек больше, а с четвёртого налетает ветер и перевешивает две варежки местами. Уровни и звёзды общие с обычными Варежками.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Развешивать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на варежку — она перевернётся · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 5 ходов</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const movesWord = (n) => plural(n, 'ход', 'хода', 'ходов');
+  const PATTERNS = ['snow', 'stripes', 'dots', 'heart', 'zigzag', 'star', 'tree', 'checks', 'diamond', 'vstripes'];
+  const COLORS = [['#e0303f', '#ffffff'], ['#3a6bff', '#ffd23f'], ['#2fbf7f', '#ffffff'], ['#9a7bff', '#ffffff'], ['#ffd23f', '#e0303f'], ['#ff8a2b', '#ffffff'], ['#2b2d3d', '#6fe3ff']];
+
+  // levels and stars are shared with the 2D game
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('varezhki-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('varezhki-level', 1) || 1);
+  let muted = store.get('varezhki-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1;
+  // the board is laid out in screen pixels like in 2D, then put on the plane z = 0 in front of the camera
+  let state = 'start', mitts = [], slots = [], ropes = [], picked = [], moves = 0, pairs = 0, gusts = 0, wait = 0, peek = 0, time = 0, parts = [], msg = null, size = 80, wind = 0, busy = false;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function whoosh(d, v) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * i / a.length);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 700; f.Q.value = 0.7; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start();
+  }
+  const sfx = {
+    flip: () => { whoosh(0.08, 0.25); tone(500 + Math.random() * 80, 0.05, 'triangle', 0.03); },
+    pair: (n) => [0, 4, 7].forEach((s, i) => tone(587 * Math.pow(2, (s + Math.min(10, n)) / 12), 0.12, 'triangle', 0.05, 1, i * 0.06)),
+    wrong: () => tone(220, 0.16, 'sine', 0.07, 0.8),
+    gust: () => whoosh(0.9, 0.5),
+    win: () => [0, 4, 7, 12, 16].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.16, 'triangle', 0.06, 1, 0.1 + i * 0.08)),
+  };
+
+  // ——— Levels (the same as in 2D) ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  const pairsFor = (level) => Math.min(12, 2 + level);
+  const windOn = (level) => level >= 4;
+  const limits = () => [pairs + Math.ceil(pairs * 0.35) + gusts, Math.ceil(pairs * 1.9) + gusts];
+  function load(level) {
+    cur = level; store.set('varezhki-level', cur);
+    const r = rng(level * 104729 + 17), n = pairsFor(level);
+    let combos = []; for (let p = 0; p < PATTERNS.length; p++) for (let c = 0; c < COLORS.length; c++) combos.push([p, c]);
+    for (let i = combos.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [combos[i], combos[j]] = [combos[j], combos[i]]; }
+    const designs = [], usedP = new Set(), usedC = new Set();
+    for (const cb of combos) { if (designs.length >= n) break; if (level <= 5 && (usedP.has(cb[0]) || (n <= COLORS.length && usedC.has(cb[1])))) continue; designs.push(cb); usedP.add(cb[0]); usedC.add(cb[1]); }
+    for (const cb of combos) { if (designs.length >= n) break; if (!designs.includes(cb)) designs.push(cb); }
+    const ids = []; designs.forEach((d, i) => ids.push(i, i));
+    for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+    pairs = n; moves = 0; gusts = 0; picked = []; wait = 0; parts = []; msg = null; busy = false;
+    mitts = ids.map((id, i) => ({ id, design: designs[id], slot: i, open: 1, want: 1, matched: false, swing: Math.random() * 6, fly: null, flash: 0 }));
+    peek = 1.4 + n * 0.22; layout();
+    state = 'play'; $('win').hidden = true; updateBar();
+    say('Запоминай!', '#ffffff');
+  }
+  function layout() {
+    const n = mitts.length, top = W < 560 ? 150 : 110, bottom = 80, aw = W - 24, ah = H - top - bottom;
+    let bestS = 0, bestR = 1;
+    for (let r = 1; r <= 6; r++) { const c = Math.ceil(n / r), s = Math.min(aw / c, ah / r / 1.3, 150); if (s > bestS) { bestS = s; bestR = r; } }
+    size = bestS; const per = Math.ceil(n / bestR), rowH = ah / bestR;
+    slots = []; ropes = [];
+    for (let row = 0; row < bestR; row++) {
+      const cnt = Math.min(per, n - row * per), y = top + row * rowH + rowH * 0.12, x0 = W / 2 - (cnt - 1) / 2 * size + size * 0.05;
+      ropes.push({ y, x0: 0, x1: W, sag: Math.min(30, size * 0.25) });
+      for (let i = 0; i < cnt; i++) { const x = x0 + i * size; slots.push({ x, y: ropeY(ropes[row], x) }); }
+    }
+    ropesDirty = true;
+  }
+  const ropeY = (rp, x) => rp.y + rp.sag * (1 - Math.pow((x - W / 2) / (W / 2), 2));
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function flip(m) {
+    if (state !== 'play' || peek > 0 || busy || m.matched || m.want || m.fly) return;
+    if (picked.length === 2) settle();
+    m.want = 1; picked.push(m); sfx.flip();
+    if (picked.length === 2) {
+      moves++; updateBar();
+      const [a, b] = picked;
+      if (a.id === b.id) {
+        a.matched = b.matched = true; a.flash = b.flash = 1; picked = [];
+        const done = mitts.filter((x) => x.matched).length / 2; sfx.pair(done);
+        for (const x of [a, b]) { const s = slots[x.slot]; for (let i = 0; i < 12; i++) parts.push({ x: s.x, y: s.y + size * 0.6, vx: (Math.random() - 0.5) * 220, vy: (Math.random() - 0.8) * 200, t: 0, life: 0.7, c: i % 2 ? '#ffd23f' : COLORS[x.design[1]][0] }); }
+        FX.on('coin', 1, slots[b.slot].x, slots[b.slot].y + size * 0.5);
+        if (mitts.every((x) => x.matched)) setTimeout(win, 650);
+      } else { wait = 0.9; sfx.wrong(); }
+    }
+  }
+  function settle() {
+    if (picked.length < 2) return;
+    for (const m of picked) m.want = 0; picked = []; wait = 0;
+    if (windOn(cur) && Math.random() < 0.4) gust();
+  }
+  function gust() {
+    const free = mitts.filter((m) => !m.matched && !m.want && !m.fly);
+    if (free.length < 3) return;
+    const a = free[Math.floor(Math.random() * free.length)]; let b; do { b = free[Math.floor(Math.random() * free.length)]; } while (b === a);
+    gusts++; busy = true; sfx.gust(); wind = 1; say('Порыв ветра!', '#6fe3ff', 'две варежки поменялись местами');
+    const sa = a.slot, sb = b.slot;
+    a.fly = { from: sa, to: sb, t: 0, up: 1 }; b.fly = { from: sb, to: sa, t: 0, up: -1 };
+    a.slot = sb; b.slot = sa;
+  }
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; const [l3, l2] = limits(), stars = moves <= l3 ? 3 : moves <= l2 ? 2 : 1, was = starsBy[cur] || 0;
+    if (stars > was) starsBy[cur] = stars; store.set('varezhki-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    if (stars === 3) FX.win(); sfx.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = stars === 3 ? `за ${moves} ${movesWord(moves)} — отличная память!` : `за ${moves} ${movesWord(moves)}, на три звезды — ${l3}`;
+    $('retry').hidden = stars === 3;
+    showBests(); $('win').hidden = false; updateBar();
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; wind = Math.max(0, wind - dt * 0.8);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 400 * dt; } parts = parts.filter((p) => p.t < p.life);
+    if (state === 'play' && peek > 0) { peek -= dt; if (peek <= 0) { peek = 0; for (const m of mitts) m.want = 0; sfx.flip(); say('Ищи пары!', '#ffd23f'); } }
+    if (wait > 0) { wait -= dt; if (wait <= 0) settle(); }
+    for (const m of mitts) {
+      m.open += Math.sign(m.want - m.open) * Math.min(Math.abs(m.want - m.open), dt * 5);
+      m.flash = Math.max(0, m.flash - dt * 1.2);
+      if (m.fly) { m.fly.t += dt / 1.1; if (m.fly.t >= 1) m.fly = null; }
+    }
+    if (busy && !mitts.some((m) => m.fly)) busy = false;
+  }
+  function posOf(m) {
+    if (!m.fly) { const s = slots[m.slot]; return [s.x, s.y, 0]; }
+    const a = slots[m.fly.from], b = slots[m.fly.to], t = m.fly.t, e = t * t * (3 - 2 * t);
+    return [a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e - Math.sin(Math.PI * t) * size * (0.9 + 0.3 * m.fly.up), Math.sin(Math.PI * t) * (m.fly.up > 0 ? 1 : -0.5)];
+  }
+
+  // ——— 3D ———
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Сыграй в обычные Варежки.</p><a class="play" style="text-decoration:none;display:block" href="../../varezhki/">Обычные Варежки ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene(); scene.background = new THREE.Color('#1d1530');
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  const D = 100, camera = new THREE.PerspectiveCamera(45, 1, 1, 600);
+  const k = () => 2 * D * Math.tan(22.5 * Math.PI / 180) / H; // world units per screen pixel on the plane z = 0
+  const toW = (x, y) => [(x - W / 2) * k(), -(y - H / 2) * k()];
+  scene.add(new THREE.HemisphereLight('#ffe9d0', '#3a2a4a', 0.42));
+  const lamp = new THREE.PointLight('#ffd9a0', 0.85, 400, 1.4); scene.add(lamp);
+  const key = new THREE.DirectionalLight('#fff1dc', 0.45); key.castShadow = true; key.shadow.mapSize.set(1024, 1024); scene.add(key, key.target);
+  Object.assign(key.shadow.camera, { left: -90, right: 90, top: 70, bottom: -70, near: 10, far: 300 });
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  // the room: striped wallpaper, a wooden floor with a rug, a window with snow, posts for the ropes and a garland
+  const room = new THREE.Group(); scene.add(room);
+  const paper = canvasTex(128, 128, (c, w, h) => { c.fillStyle = '#3a2a52'; c.fillRect(0, 0, w, h); c.fillStyle = '#43305e'; c.fillRect(0, 0, w / 2, h); c.fillStyle = '#ffffff10'; for (let y = 10; y < h; y += 32) for (let x = 16; x < w; x += 64) { c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); } });
+  paper.wrapS = paper.wrapT = THREE.RepeatWrapping;
+  const wallM = new THREE.MeshLambertMaterial({ map: paper }), wall = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), wallM); wall.receiveShadow = true; room.add(wall);
+  const woodTex = canvasTex(256, 64, (c, w, h) => { c.fillStyle = '#6b4220'; c.fillRect(0, 0, w, h); for (let y = 0; y < h; y += 16) { c.fillStyle = y % 32 ? '#7a4d26' : '#5e3a1c'; c.fillRect(0, y, w, 15); } c.fillStyle = '#00000022'; for (let i = 0; i < 40; i++) c.fillRect(Math.random() * w, Math.random() * h, 20, 1); });
+  woodTex.wrapS = woodTex.wrapT = THREE.RepeatWrapping;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshLambertMaterial({ map: woodTex })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; room.add(floor);
+  const rug = new THREE.Mesh(new THREE.CircleGeometry(1, 40), new THREE.MeshLambertMaterial({ map: canvasTex(128, 128, (c) => { for (let r = 64; r > 0; r -= 10) { c.fillStyle = (r / 10) % 2 ? '#a83a4a' : '#e8d9b0'; c.beginPath(); c.arc(64, 64, r, 0, 7); c.fill(); } }) })); rug.rotation.x = -Math.PI / 2; rug.visible = false;
+  const winG = new THREE.Group(); room.add(winG);
+  const nightTex = canvasTex(128, 128, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#0d1530'); gr.addColorStop(1, '#22306a'); c.fillStyle = gr; c.fillRect(0, 0, w, h); c.fillStyle = '#e8f1ff'; c.beginPath(); c.moveTo(0, h); for (let x = 0; x <= w; x += 8) c.lineTo(x, h - 14 - Math.sin(x * 0.08) * 5); c.lineTo(w, h); c.fill(); c.fillStyle = '#2c5a4a'; for (const x of [24, 90]) { c.beginPath(); c.moveTo(x, h - 60); c.lineTo(x + 16, h - 16); c.lineTo(x - 16, h - 16); c.fill(); } c.fillStyle = '#fff6d8'; c.beginPath(); c.arc(100, 26, 10, 0, 7); c.fill(); });
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: nightTex })); winG.add(glass);
+  const frameM = M('#8a5a2b'), frames = [];
+  for (let i = 0; i < 6; i++) { const f = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), frameM); f.castShadow = true; winG.add(f); frames.push(f); }
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), M('#e8d9b0')); winG.add(sill);
+  const winFlakes = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: '#ffffff', size: 0.5, transparent: true, opacity: 0.9 }));
+  winFlakes.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(40 * 3), 3)); winG.add(winFlakes);
+  const posts = [0, 1].map(() => { const p = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 1, 10), M('#8a5a2b')); p.castShadow = true; room.add(p); return p; });
+  const ropeM = M('#e8d9b0'); let ropeMeshes = [], ropesDirty = true;
+  const shade = new THREE.Mesh(new THREE.ConeGeometry(4.5, 3.4, 24, 1, true), new THREE.MeshLambertMaterial({ color: '#c96b3b', side: THREE.DoubleSide, emissive: '#5a2a10' })); room.add(shade);
+  const bulbGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTex(64, 64, (c) => { const gr = c.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, '#fff3d0'); gr.addColorStop(0.3, '#ffd98a88'); gr.addColorStop(1, '#ffd98a00'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); }), transparent: true, depthWrite: false })); room.add(bulbGlow);
+  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 1, 6), M('#1c1a2b')); room.add(cord);
+  const GARL = ['#ff4d5e', '#ffd23f', '#5df2a5', '#6fb1ff', '#c28bff'], garland = [];
+  for (let i = 0; i < 26; i++) { const b = new THREE.Sprite(new THREE.SpriteMaterial({ map: bulbGlow.material.map, color: GARL[i % GARL.length], transparent: true, depthWrite: false })); room.add(b); garland.push(b); }
+  // a mitten: a knitted body with its pattern on the front and the plain inside on the back, a thumb, a ribbed cuff and a peg
+  function bodyShape() {
+    const s = new THREE.Shape(); s.moveTo(-0.3, -0.26); s.lineTo(-0.3, -0.84); s.absarc(0, -0.84, 0.3, Math.PI, 2 * Math.PI, false); s.lineTo(0.3, -0.26); s.closePath(); return s;
+  }
+  function withUV(geo, mirror) {
+    // the texture covers x in [-0.5, 0.5] and y in [-1.2, -0.2], like the 2D drawing; the back is seen from behind, so mirrored
+    const p = geo.attributes.position, uv = new Float32Array(p.count * 2);
+    for (let i = 0; i < p.count; i++) { uv[i * 2] = (mirror ? -p.getX(i) : p.getX(i)) + 0.5; uv[i * 2 + 1] = 1.2 + p.getY(i); }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); return geo;
+  }
+  const bodyGeo = withUV(new THREE.ShapeGeometry(bodyShape(), 24)), backGeo = withUV(new THREE.ShapeGeometry(bodyShape(), 24), true);
+  const rimGeo = new THREE.ExtrudeGeometry(bodyShape(), { depth: 0.1, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.025, bevelSegments: 2, curveSegments: 24 }); rimGeo.translate(0, 0, -0.05);
+  const thumbShape = new THREE.Shape(); thumbShape.absellipse(0, 0, 0.11, 0.22, 0, Math.PI * 2, false, 0);
+  const thumbFace = new THREE.ShapeGeometry(thumbShape, 16);
+  const thumbGeo = new THREE.ExtrudeGeometry(thumbShape, { depth: 0.08, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.02, bevelSegments: 2, curveSegments: 16 }); thumbGeo.translate(0, 0, -0.04);
+  function pattern(c, p, s, base, acc) {
+    // the same patterns as in 2D, drawn on a canvas s pixels for one unit, with (0, 0) at the peg
+    c.fillStyle = base; c.fillRect(-0.5 * s, 0.2 * s, s, s);
+    c.fillStyle = acc; c.strokeStyle = acc; c.lineWidth = s * 0.035; c.lineCap = 'round'; c.lineJoin = 'round';
+    const cy = 0.74 * s;
+    if (p === 'snow') { for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; c.beginPath(); c.moveTo(0, cy); c.lineTo(Math.cos(a) * 0.2 * s, cy + Math.sin(a) * 0.2 * s); c.stroke(); const mx = Math.cos(a) * 0.12 * s, my = cy + Math.sin(a) * 0.12 * s; c.beginPath(); c.moveTo(mx, my); c.lineTo(mx + Math.cos(a + 0.8) * 0.06 * s, my + Math.sin(a + 0.8) * 0.06 * s); c.moveTo(mx, my); c.lineTo(mx + Math.cos(a - 0.8) * 0.06 * s, my + Math.sin(a - 0.8) * 0.06 * s); c.stroke(); } }
+    else if (p === 'stripes') { for (let y = 0.36; y < 1.2; y += 0.2) c.fillRect(-0.5 * s, y * s, s, 0.08 * s); }
+    else if (p === 'vstripes') { for (let x = -0.4; x < 0.5; x += 0.18) c.fillRect(x * s, 0.2 * s, 0.07 * s, s); }
+    else if (p === 'dots') { for (let y = 0.4, r = 0; y < 1.2; y += 0.15, r++) for (let x = -0.4 + (r % 2) * 0.08; x < 0.45; x += 0.16) { c.beginPath(); c.arc(x * s, y * s, 0.035 * s, 0, 7); c.fill(); } }
+    else if (p === 'heart') { const r = 0.16 * s; c.beginPath(); c.moveTo(0, cy + r * 1.1); c.bezierCurveTo(-r * 1.6, cy - r * 0.1, -r * 0.8, cy - r * 1.3, 0, cy - r * 0.45); c.bezierCurveTo(r * 0.8, cy - r * 1.3, r * 1.6, cy - r * 0.1, 0, cy + r * 1.1); c.fill(); }
+    else if (p === 'zigzag') { for (let y = 0.45; y < 1.15; y += 0.22) { c.beginPath(); for (let x = -0.45, i = 0; x <= 0.5; x += 0.1, i++) { const yy = (y + (i % 2 ? 0.07 : 0)) * s; i ? c.lineTo(x * s, yy) : c.moveTo(x * s, yy); } c.stroke(); } }
+    else if (p === 'star') { const r = 0.2 * s; c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r * 0.45 : r; i ? c.lineTo(Math.cos(a) * q, cy + Math.sin(a) * q) : c.moveTo(Math.cos(a) * q, cy + Math.sin(a) * q); } c.closePath(); c.fill(); }
+    else if (p === 'tree') { c.beginPath(); c.moveTo(0, cy - 0.22 * s); c.lineTo(0.17 * s, cy + 0.14 * s); c.lineTo(-0.17 * s, cy + 0.14 * s); c.closePath(); c.fill(); c.fillRect(-0.03 * s, cy + 0.14 * s, 0.06 * s, 0.07 * s); }
+    else if (p === 'checks') { const q = 0.12 * s; for (let y = 0.3 * s, r = 0; y < 1.2 * s; y += q, r++) for (let x = -0.5 * s + (r % 2) * q; x < 0.5 * s; x += q * 2) c.fillRect(x, y, q, q); }
+    else if (p === 'diamond') { for (const y of [0.5, 0.78, 1.04]) { c.beginPath(); c.moveTo(0, (y - 0.1) * s); c.lineTo(0.12 * s, y * s); c.lineTo(0, (y + 0.1) * s); c.lineTo(-0.12 * s, y * s); c.closePath(); c.fill(); } c.fillRect(-0.5 * s, 0.33 * s, s, 0.04 * s); }
+  }
+  // a knitted look on top: little V stitches
+  function knit(c, s, col) { c.strokeStyle = col; c.lineWidth = s * 0.008; for (let y = 0.22; y < 1.2; y += 0.05) for (let x = -0.48; x < 0.5; x += 0.05) { c.beginPath(); c.moveTo((x - 0.015) * s, y * s); c.lineTo(x * s, (y + 0.025) * s); c.lineTo((x + 0.015) * s, y * s); c.stroke(); } }
+  const S = 256, frontTex = {};
+  function front(d) {
+    const key2 = d.join(':'); if (frontTex[key2]) return frontTex[key2];
+    const [base, acc] = COLORS[d[1]];
+    return (frontTex[key2] = canvasTex(S, S, (c) => { c.translate(S / 2, -0.2 * S); pattern(c, PATTERNS[d[0]], S, base, acc); knit(c, S, '#00000026'); }));
+  }
+  const backTex = canvasTex(S, S, (c) => { c.translate(S / 2, -0.2 * S); c.fillStyle = '#ddd6ee'; c.fillRect(-S / 2, 0.2 * S, S, S); knit(c, S, '#b8aed6'); c.fillStyle = '#b8aed6'; c.font = `800 ${S * 0.28}px Manrope, system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('?', 0, 0.72 * S); });
+  const backM = new THREE.MeshLambertMaterial({ map: backTex }), rimM = M('#cfc6e4'), woolBack = M('#ddd6ee'), pegM = M('#d9a65a'), pegDark = M('#a8763a');
+  const tickTex = canvasTex(64, 64, (c) => { c.fillStyle = '#5df2a5'; c.beginPath(); c.arc(32, 32, 28, 0, 7); c.fill(); c.strokeStyle = '#1d2a55'; c.lineWidth = 7; c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath(); c.moveTo(19, 33); c.lineTo(28, 42); c.lineTo(45, 22); c.stroke(); });
+  const tickM = new THREE.SpriteMaterial({ map: tickTex, transparent: true, depthWrite: false });
+  const meshes = new Map(); let meshesFor = null;
+  function mittenMesh(m) {
+    const grp = new THREE.Group(), inner = new THREE.Group(); grp.add(inner);
+    const [base, acc] = COLORS[m.design[1]];
+    const fm = new THREE.MeshLambertMaterial({ map: front(m.design), emissive: '#ffd98a', emissiveIntensity: 0 });
+    const f = new THREE.Mesh(bodyGeo, fm); f.position.z = 0.081; f.userData.m = m; inner.add(f);
+    const b = new THREE.Mesh(backGeo, backM); b.rotation.y = Math.PI; b.position.z = -0.081; b.userData.m = m; inner.add(b);
+    const rim = new THREE.Mesh(rimGeo, [rimM, rimM]); rim.castShadow = true; rim.userData.m = m; inner.add(rim);
+    // the thumb: its colour only on the front, so a turned mitten gives nothing away
+    const th = new THREE.Group(); th.position.set(-0.33, -0.56, -0.01); th.rotation.z = 0.45; inner.add(th);
+    const thr = new THREE.Mesh(thumbGeo, [rimM, rimM]); thr.castShadow = true; thr.userData.m = m; th.add(thr);
+    const thf = new THREE.Mesh(thumbFace, fm.clone()); thf.material.map = null; thf.material.color.set(base); thf.position.z = 0.071; thf.userData.m = m; th.add(thf);
+    const thb = new THREE.Mesh(thumbFace, woolBack); thb.rotation.y = Math.PI; thb.position.z = -0.071; thb.userData.m = m; th.add(thb);
+    // the cuff: the accent colour on the front, the plain wool on the back
+    const cm = M(acc), cuff = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.24, 0.24), [woolBack, woolBack, woolBack, woolBack, cm, woolBack]); cuff.position.y = -0.18; cuff.castShadow = true; cuff.userData.m = m; inner.add(cuff);
+    for (let i = 0; i < 8; i++) { const r = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.2, 0.25), new THREE.MeshLambertMaterial({ color: '#000000', transparent: true, opacity: 0.12 })); r.position.set(-0.28 + i * 0.08, -0.18, 0); inner.add(r); }
+    const peg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.28, 0.16), pegM); peg.position.y = -0.01; grp.add(peg);
+    const pegLine = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.28, 0.17), pegDark); pegLine.position.y = -0.01; grp.add(pegLine);
+    const tick = new THREE.Sprite(tickM); tick.scale.setScalar(0.22); tick.position.set(0.3, -0.18, 0.25); grp.add(tick);
+    grp.userData = { inner, fm, tick, rim, th };
+    scene.add(grp); return grp;
+  }
+  function buildRopes() {
+    for (const r of ropeMeshes) { scene.remove(r); r.geometry.dispose(); }
+    ropeMeshes = ropes.map((rp) => {
+      const pts = []; for (let x = 0; x <= W; x += W / 30) { const [wx, wy] = toW(x, ropeY(rp, x) + Math.sin(time * 2 + x * 0.02) * wind * 6); pts.push(new THREE.Vector3(wx, wy, -0.1)); }
+      const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 60, 0.18 * Math.max(0.6, k() * 2.5), 6, false), ropeM); m.castShadow = true; scene.add(m); return m;
+    });
+    ropesDirty = false;
+  }
+  let roomFor = '';
+  function buildRoom() {
+    // everything is fitted to what the camera sees on the plane of the wall
+    const kk = k(), hw = W / 2 * kk, hh = H / 2 * kk, zw = -24, f = (D - zw) / D;
+    wall.scale.set(hw * 2 * f + 20, hh * 2 * f + 20, 1); wall.position.set(0, 0, zw); paper.repeat.set(wall.scale.x / 18, wall.scale.y / 18);
+    const fy = -hh * 1.02; floor.scale.set(hw * 2 * f + 60, 140, 1); floor.position.set(0, fy, zw + 70); woodTex.repeat.set(floor.scale.x / 30, 140 / 30);
+    rug.scale.set(Math.min(hw * 0.8, 40), Math.min(hw * 0.8, 40) * 0.5, 1); rug.position.set(0, fy + 0.05, zw + 30);
+    winG.visible = W > 700;
+    if (winG.visible) {
+      const ww = Math.min(260, W * 0.3) * kk * f, wh = ww * 0.8, wx = (W / 2 - Math.min(260, W * 0.3) / 2 - 30) * kk * f, wy = -(H * 0.55 + Math.min(260, W * 0.3) * 0.4 - H / 2) * kk * f;
+      winG.position.set(wx, wy, zw + 0.1); glass.scale.set(ww, wh, 1);
+      const t = 1.4;
+      [[0, wh / 2, ww + t * 2, t], [0, -wh / 2, ww + t * 2, t], [-ww / 2, 0, t, wh], [ww / 2, 0, t, wh], [0, 0, t * 0.6, wh], [0, 0, ww, t * 0.6]].forEach(([x, y, w, h], i) => { frames[i].scale.set(w, h, 1.6); frames[i].position.set(x, y, 0.8); });
+      sill.scale.set(ww + 6, 1.2, 4); sill.position.set(0, -wh / 2 - 1.2, 2);
+      winG.userData = { ww, wh };
+    }
+    posts.forEach((p, i) => { const x = (i ? 1 : -1) * (hw - 1.5); p.scale.y = hh * 2 + 10; p.position.set(x, 0, -0.5); });
+    // a pendant lamp in the top left corner, a garland along the top of the wall
+    const lx = -hw * 0.62, ly = hh * 0.86;
+    shade.position.set(lx, ly - 2, 6); bulbGlow.position.set(lx, ly - 3.6, 6.5); bulbGlow.scale.set(13, 13, 1); cord.scale.y = 30; cord.position.set(lx, ly + 13, 6);
+    lamp.position.set(lx, ly - 6, 20); key.position.set(lx + 20, ly + 40, 80); key.target.position.set(0, 0, 0);
+    garland.forEach((b, i) => { const t = i / (garland.length - 1), x = (-hw + 4 + t * (hw * 2 - 8)) * f, y = (hh * 1.0 - 1.5 - Math.sin(t * Math.PI * 3) * 3 - 2) * f; b.position.set(x, y, zw + 0.5); b.scale.set(3.4, 3.4, 1); });
+    roomFor = `${W}x${H}`; ropesDirty = true;
+  }
+
+  const ray = new THREE.Raycaster();
+  function placeCamera() {
+    camera.aspect = W / H; camera.updateProjectionMatrix();
+    camera.position.set(Math.sin(time * 0.25) * 0.8, Math.cos(time * 0.2) * 0.5, D); camera.lookAt(0, 0, 0);
+  }
+  function draw(dt = 0.016) {
+    if (roomFor !== `${W}x${H}`) buildRoom();
+    placeCamera();
+    if (ropesDirty || wind > 0) buildRopes();
+    for (const r of ropeMeshes) r.visible = state !== 'start';
+    if (meshesFor !== mitts) { for (const g3 of meshes.values()) scene.remove(g3); meshes.clear(); for (const m of mitts) meshes.set(m, mittenMesh(m)); meshesFor = mitts; }
+    const kk = k();
+    for (const m of mitts) {
+      const g3 = meshes.get(m), [x, y, zf] = posOf(m), [wx, wy] = toW(x, y), s = size * 0.9 * kk;
+      g3.visible = state !== 'start';
+      g3.position.set(wx, wy, zf * s * 1.4); g3.scale.setScalar(s);
+      const sw = Math.sin(time * 1.6 + m.swing) * 0.05 + wind * Math.sin(time * 9 + m.swing) * 0.25;
+      g3.rotation.z = sw; g3.userData.inner.rotation.y = (1 - m.open) * Math.PI + (m.fly ? Math.sin(m.fly.t * Math.PI) * 0.6 : 0); g3.userData.inner.rotation.x = Math.sin(time * 1.3 + m.swing) * 0.06 + wind * 0.3;
+      g3.userData.fm.emissiveIntensity = m.flash * 0.45;
+      g3.userData.tick.visible = m.matched;
+    }
+    if (winG.visible) { const fp = winFlakes.geometry.attributes.position, { ww, wh } = winG.userData; for (let i = 0; i < 40; i++) fp.setXYZ(i, ((i * 37 + Math.sin(time + i) * 3) % ww + ww) % ww - ww / 2, wh / 2 - ((i * 23 + time * 6 * (1 + (i % 3) * 0.3)) % wh), 0.2); fp.needsUpdate = true; }
+    garland.forEach((b, i) => { b.material.opacity = 0.55 + 0.45 * Math.max(0, Math.sin(time * 2.2 + i * 0.9)); });
+    renderer.render(scene, camera);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (state === 'start') return;
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, 3, 0, 7); g.fill(); } g.globalAlpha = 1;
+    if (wind > 0) { g.strokeStyle = `rgba(200, 235, 255, ${wind * 0.5})`; g.lineWidth = 2; for (let i = 0; i < 12; i++) { const y = (i * 97) % H, x = ((time * 900 + i * 211) % (W + 300)) - 150; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 60, y - 10, x + 120, y); g.stroke(); } }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#e8d9b0';
+    const found = mitts.filter((m) => m.matched).length / 2, [l3] = limits(), st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '';
+    g.fillText(peek > 0 ? `запоминай: ${Math.ceil(peek)}` : `пар: ${found} из ${pairs} · ходов: ${moves} · на три звезды: ${l3}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 1.8) {
+      const a = Math.min(1, (1.8 - msg.t) * 3); g.globalAlpha = a; g.font = '800 30px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430'; g.strokeText(msg.text, W / 2, H - 120); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, H - 120);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, H - 96); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, H - 96); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600;
+    renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr;
+    if (mitts.length) layout();
+  }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'varezhki',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🧤 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    // the mitten under the finger: the 3D one first, then the box under its peg as in 2D
+    ray.setFromCamera({ x: e.clientX / W * 2 - 1, y: -(e.clientY / H) * 2 + 1 }, camera);
+    const hits = ray.intersectObjects([...meshes.values()], true).filter((h) => h.object.userData.m);
+    let hitM = hits.length ? hits[0].object.userData.m : null;
+    if (!hitM) for (const m of mitts) { const [x, y] = posOf(m); if (e.clientX > x - size * 0.45 && e.clientX < x + size * 0.38 && e.clientY > y - size * 0.1 && e.clientY < y + size * 1.18) hitM = m; }
+    if (hitM) flip(hitM);
+  });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play' && e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('varezhki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // #preview: level 6 halfway through, a pair just found and a gust carrying a mitten, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(6); peek = 0; msg = null;
+    const byId = {}; mitts.forEach((m) => (byId[m.id] = byId[m.id] || []).push(m));
+    [0, 2, 4].forEach((id) => byId[id].forEach((m) => { m.matched = true; m.want = 1; m.open = 1; }));
+    for (const m of mitts) if (!m.matched) { m.want = 0; m.open = 0; }
+    const op = byId[5][0]; op.want = op.open = 1; const op2 = byId[1][0]; op2.want = op2.open = 0.78; byId[0][1].flash = 0.8;
+    const fl = byId[7][0], other = byId[6][1]; fl.fly = { from: fl.slot, to: other.slot, t: 0.45, up: 1 }; wind = 0.8; moves = 7;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__varezhki3d = { get mitts() { return mitts; }, get state() { return state; }, get moves() { return moves; }, get peek() { return peek; }, get gusts() { return gusts; }, get busy() { return busy; }, flip, load, begin, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
