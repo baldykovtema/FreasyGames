@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="katok"></script>
+<script src="../shared/fx.js" data-mute="katok-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Каток — FreasyGames</title>
+<meta name="description" content="Каток на FreasyGames: катайся по ночному катку и рисуй коньком петли. Всё, что окажется внутри петли, — твоё: чем больше снежинок в одной петле, тем больше очков. Не врезайся в бортик, детей и полыньи.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">⛸️ Новая игра</div>
+    <h1><span>Каток</span></h1>
+    <p>Ночной каток под гирляндами! Фигуристка катится сама — держи левую или правую половину экрана, чтобы повернуть. Коньки оставляют на льду след.</p>
+    <p>Замкни след в петлю — и все снежинки внутри неё твои. Чем больше снежинок в одной петле, тем больше очков за каждую, а петли подряд умножают очки. Бортик, дети и полыньи — минус сердечко.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · лучшая петля: <b id="loopStart">0</b> ❄</p>
+    <button class="play" id="go" type="button">На лёд ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Держи слева — поворот влево, справа — вправо · стрелки и A/D тоже работают</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Каток закрывается</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Петель: <b id="loopsOver">0</b> · лучшая петля: <b id="bigOver">0</b> ❄ · на льду: <b id="timeOver">0:00</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · лучшая петля: <b id="bestLoopOver">0</b> ❄</p>
+    <button class="play" id="again" type="button">Ещё раз ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // the rink is measured in metres around its centre; y grows downwards, like on the screen
+  const TURN = 2.7, TRAIL = 3.6, RC = 4.5, KID_COLS = [['#3a6bff', '#ffd23f'], ['#2fbf7f', '#ffffff'], ['#9a7bff', '#ff8a2b'], ['#ff8a2b', '#3a6bff']];
+  const BULBS = ['#ff4d5e', '#ffd23f', '#5df2a5', '#6fb1ff', '#c28bff'];
+
+  let best = +store.get('katok-best', 0) || 0, bestLoop = +store.get('katok-best-loop', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('katok-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('katok-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, u = 20, ox = 0, oy = 0, RX = 20, RY = 12;
+  // skater: {x, y, a (heading), v, inv, fall}; flake: {x, y, gold, t, life, got}; kid: {cx, cy, r, w, ph, col}; hole: {x, y, r, t, life}
+  let state = 'start', sk = null, trail = [], flakes = [], kids = [], holes = [], loopsFx = [], parts = [], pops = [], msg = null;
+  let score = 0, hearts = 3, loops = 0, bigLoop = 0, streak = 0, streakT = 0, time = 0, played = 0, spawnT = 0, holeT = 0, turnL = false, turnR = false, shake = 0;
+  const pointers = new Map();
+
+  // ——— Sound ———
+  let ac = null, scrN = null, scrG = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass') {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start();
+  }
+  // the blades scraping the ice: louder in a turn
+  function scrape(level) {
+    if (!ac) return;
+    if (level > 0 && !scrN && !muted) {
+      const b = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), a = b.getChannelData(0); for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1;
+      scrN = ac.createBufferSource(); scrN.buffer = b; scrN.loop = true; const f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 3800;
+      scrG = ac.createGain(); scrG.gain.value = 0; scrN.connect(f).connect(scrG).connect(ac.destination); scrN.start();
+    }
+    if (scrG) scrG.gain.setTargetAtTime(level > 0 && !muted ? Math.min(0.06, level) : 0, ac.currentTime, 0.06);
+  }
+  const PENTA = [0, 2, 4, 7, 9, 12, 14, 16];
+  const sfx = {
+    flake: () => tone(1400 + Math.random() * 300, 0.07, 'sine', 0.04),
+    loop: (n) => PENTA.slice(0, Math.min(8, 2 + n)).forEach((s, i) => tone(587 * Math.pow(2, s / 12), 0.16, 'triangle', 0.05, 1, i * 0.05)),
+    empty: () => tone(700, 0.08, 'sine', 0.03, 1.2),
+    fall: () => { noise(0.5, 0.8, 700); tone(260, 0.4, 'sawtooth', 0.04, 0.4); },
+    crack: () => { noise(0.25, 0.5, 2500, 'bandpass'); tone(90, 0.3, 'square', 0.03, 0.6); },
+    splash: () => noise(0.7, 0.8, 600),
+  };
+
+  // ——— Rink ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  function sdf(x, y) { const qx = Math.abs(x) - (RX - RC), qy = Math.abs(y) - (RY - RC); return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - RC; }
+  const level = () => 1 + Math.floor(played / 25);
+  const speed = () => Math.min(12, 7 + (level() - 1) * 0.7);
+  function freeSpot(margin, away) {
+    for (let i = 0; i < 60; i++) {
+      const x = rnd(-RX + margin, RX - margin), y = rnd(-RY + margin, RY - margin);
+      if (sdf(x, y) > -margin) continue;
+      if (away && sk && Math.hypot(x - sk.x, y - sk.y) < away) continue;
+      if (holes.some((h) => Math.hypot(x - h.x, y - h.y) < h.r + margin)) continue;
+      return [x, y];
+    }
+    return [0, 0];
+  }
+  function spawnCluster() {
+    const n = Math.min(7, 3 + Math.floor(Math.random() * (2 + level()))), [cx, cy] = freeSpot(4, 7), gold = level() >= 2 && Math.random() < 0.3;
+    for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2 + Math.random() * 0.5, r = i ? rnd(1, 2.6) : 0; flakes.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r, gold: gold && i === 0, t: 0, life: 14, got: false, ph: Math.random() * 6 }); }
+  }
+  function addKid() {
+    const r = rnd(2.5, Math.min(RX, RY) * 0.55), [cx, cy] = freeSpot(r + 2, r + 6);
+    kids.push({ cx, cy, r, w: rnd(0.35, 0.6) * (Math.random() < 0.5 ? -1 : 1), ph: Math.random() * 7, col: KID_COLS[kids.length % KID_COLS.length], x: cx, y: cy, a: 0 });
+  }
+
+  // ——— Game ———
+  function reset() {
+    const port = H > W * 1.05; RX = port ? 10 : 16; RY = port ? 16 : 10;
+    sk = { x: 0, y: RY * 0.4, a: -Math.PI / 2, v: 7, inv: 1.5, fall: 0, spin: 0 };
+    trail = []; flakes = []; kids = []; holes = []; loopsFx = []; parts = []; pops = []; msg = null;
+    score = 0; hearts = 3; loops = 0; bigLoop = 0; streak = 0; streakT = 0; played = 0; spawnT = 0; holeT = 8; shake = 0;
+    spawnCluster(); spawnCluster(); layout();
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function start() { unlockAudio(); reset(); state = 'play'; $('start').hidden = true; $('over').hidden = true; say('На лёд!', '#ffffff', 'замкни след вокруг снежинок'); }
+  function fall(why) {
+    if (sk.fall > 0 || sk.inv > 0) return;
+    hearts--; streak = 0; sk.fall = 1.3; sk.spin = rnd(8, 12) * (Math.random() < 0.5 ? -1 : 1); trail = [];
+    sfx.fall(); FX.shake(8, 260); shake = 0.3; say(why, '#ff9a9a', hearts > 0 ? '❤'.repeat(hearts) : '');
+    for (let i = 0; i < 20; i++) parts.push({ x: sk.x, y: sk.y, vx: rnd(-6, 6), vy: rnd(-6, 6), t: 0, life: rnd(0.4, 0.8), c: '#e8f6ff', s: rnd(2, 4) });
+  }
+  function getUp() {
+    if (hearts <= 0) { over(); return; }
+    // back on the ice somewhere safe, heading for the middle
+    let bestP = [0, 0], bestD = -1;
+    for (let i = 0; i < 30; i++) { const [x, y] = freeSpot(4, 0); const d = Math.min(...kids.map((k) => Math.hypot(x - k.x, y - k.y)), 99); if (d > bestD) { bestD = d; bestP = [x, y]; } }
+    sk.x = bestP[0]; sk.y = bestP[1]; sk.a = Math.atan2(-sk.y, -sk.x) + rnd(-0.6, 0.6); sk.inv = 2; sk.fall = 0; trail = [];
+  }
+  function over() {
+    state = 'over'; scrape(0);
+    const run = { new_score: score, new_loop: bigLoop }, record = score > best;
+    if (record) { best = score; store.set('katok-best', best); runs.score = run; if (score) setTimeout(() => FX.record(), 400); }
+    if (bigLoop > bestLoop) { bestLoop = bigLoop; store.set('katok-best-loop', bestLoop); runs.loop = run; }
+    store.set('katok-runs', JSON.stringify(runs));
+    if (score) lb.submit(run);
+    FX.over();
+    $('final').textContent = score;
+    $('overText').innerHTML = (record && score ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('loopsOver').textContent = loops; $('bigOver').textContent = bigLoop; $('timeOver').textContent = clock(played);
+    showBests(); $('over').hidden = false;
+  }
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+  // ——— Loops ———
+  function cross(a, b, c, d) {
+    const r = (b.x - a.x) * (d.y - c.y) - (b.y - a.y) * (d.x - c.x); if (Math.abs(r) < 1e-9) return null;
+    const t = ((c.x - a.x) * (d.y - c.y) - (c.y - a.y) * (d.x - c.x)) / r, s = ((c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x)) / r;
+    return t > 0 && t <= 1 && s >= 0 && s <= 1 ? { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t } : null;
+  }
+  function inside(poly, x, y) { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) c = !c; } return c; }
+  function addTrail(p) {
+    const n = trail.length;
+    if (n >= 2) {
+      const a = trail[n - 1];
+      // the newest piece of the trail crosses an older one: that closes a loop
+      for (let i = n - 4; i >= 0; i--) {
+        const X = cross(a, p, trail[i], trail[i + 1]); if (!X) continue;
+        const poly = [X, ...trail.slice(i + 1), p]; closeLoop(poly); trail = [{ x: X.x, y: X.y, t: time }, p]; return;
+      }
+    }
+    trail.push(p);
+  }
+  function closeLoop(poly) {
+    let area = 0; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) area += (poly[j].x + poly[i].x) * (poly[j].y - poly[i].y);
+    if (Math.abs(area / 2) < 1.5) return;
+    const got = flakes.filter((f) => !f.got && inside(poly, f.x, f.y));
+    loopsFx.push({ poly: poly.map((q) => ({ x: q.x, y: q.y })), t: 0, ok: got.length > 0 });
+    if (!got.length) { sfx.empty(); return; }
+    const n = got.reduce((s, f) => s + (f.gold ? 3 : 1), 0);
+    streak = streakT > 0 ? streak + 1 : 1; streakT = 7;
+    const mult = Math.min(5, streak), pts = 10 * n * n * mult;
+    score += pts; loops++; bigLoop = Math.max(bigLoop, n);
+    for (const f of got) { f.got = true; for (let i = 0; i < 6; i++) parts.push({ x: f.x, y: f.y, vx: rnd(-4, 4), vy: rnd(-4, 4), t: 0, life: 0.6, c: f.gold ? '#ffd23f' : '#bfe9ff', s: rnd(2, 3.5) }); }
+    let cx = 0, cy = 0; for (const f of got) { cx += f.x; cy += f.y; } cx /= got.length; cy /= got.length;
+    sfx.loop(n); FX.on('combo', mult, ox + cx * u, oy + cy * u);
+    pops.push({ x: cx, y: cy, text: `+${pts}`, color: '#ffd23f', t: 0 });
+    say(n >= 6 ? 'Огромная петля!' : n >= 3 ? 'Петля!' : 'Поймала!', '#ffd23f', `${n} ❄${mult > 1 ? ` · серия ×${mult}` : ''}`);
+  }
+
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; shake = Math.max(0, shake - dt);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.94; p.vy *= 0.94; } parts = parts.filter((p) => p.t < p.life);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    for (const l of loopsFx) l.t += dt; loopsFx = loopsFx.filter((l) => l.t < 0.9);
+    for (const k of kids) { k.ph += k.w * dt * (state === 'play' ? 1 : 0.4); const nx = k.cx + Math.cos(k.ph) * k.r, ny = k.cy + Math.sin(k.ph) * k.r; k.a = Math.atan2(ny - k.y, nx - k.x); k.x = nx; k.y = ny; }
+    if (state !== 'play') return;
+    played += dt; streakT = Math.max(0, streakT - dt);
+    const s = sk;
+    if (s.fall > 0) {
+      // sliding on the ice after a fall
+      s.fall -= dt; s.a += s.spin * dt; s.spin *= 0.96; s.x += Math.cos(s.va || 0) * s.v * 0.3 * dt; s.y += Math.sin(s.va || 0) * s.v * 0.3 * dt;
+      const d = sdf(s.x, s.y); if (d > -0.6) { s.x *= 0.98; s.y *= 0.98; }
+      if (s.fall <= 0) getUp();
+      scrape(0); return;
+    }
+    s.inv = Math.max(0, s.inv - dt);
+    const turn = (turnR ? 1 : 0) - (turnL ? 1 : 0);
+    s.v += (speed() - s.v) * dt; s.a += turn * TURN * dt; s.va = s.a;
+    s.x += Math.cos(s.a) * s.v * dt; s.y += Math.sin(s.a) * s.v * dt;
+    scrape(0.015 + (turn ? 0.03 : 0));
+    if (turn && Math.random() < dt * 30) parts.push({ x: s.x - Math.cos(s.a) * 0.4, y: s.y - Math.sin(s.a) * 0.4, vx: -Math.sin(s.a) * turn * rnd(2, 5), vy: Math.cos(s.a) * turn * rnd(2, 5), t: 0, life: 0.35, c: '#ffffff', s: rnd(1.5, 2.5) });
+    const last = trail[trail.length - 1];
+    if (!last || Math.hypot(s.x - last.x, s.y - last.y) > 0.35) addTrail({ x: s.x, y: s.y, t: time });
+    while (trail.length && time - trail[0].t > TRAIL) trail.shift();
+    // touching a snowflake picks up just that one
+    for (const f of flakes) if (!f.got && Math.hypot(f.x - s.x, f.y - s.y) < 0.9) { f.got = true; score += f.gold ? 15 : 5; sfx.flake(); pops.push({ x: f.x, y: f.y, text: f.gold ? '+15' : '+5', color: '#bfe9ff', t: 0 }); }
+    for (const f of flakes) f.t += dt;
+    flakes = flakes.filter((f) => !f.got && f.t < f.life);
+    spawnT -= dt;
+    const groups = new Set(flakes.map((f) => Math.round(f.t * 10))).size;
+    if (groups < 2 + Math.min(2, Math.floor(level() / 2)) && spawnT <= 0) { spawnCluster(); spawnT = 2.5; }
+    // more children on the ice as time goes by, and thin ice from level 3
+    const wantKids = Math.min(5, level() - 1); while (kids.length < wantKids) { addKid(); say(`Уровень ${level()}`, '#ffffff', kids.length === 1 ? 'на лёд вышли дети — объезжай' : 'на льду стало теснее'); }
+    if (level() >= 3) { holeT -= dt; if (holeT <= 0) { const r = rnd(1.3, 2.1), [x, y] = freeSpot(r + 1, 6); holes.push({ x, y, r, t: 0, life: 12, cracked: false }); holeT = Math.max(4, 11 - level()); if (holes.length === 1 && level() === 3) say('Трещит лёд!', '#9fdcff', 'тёмная вода — полынья, объезжай'); } }
+    for (const h of holes) { h.t += dt; if (h.t > 1.8 && !h.cracked) { h.cracked = true; sfx.crack(); } }
+    holes = holes.filter((h) => h.t < h.life);
+    if (s.inv <= 0) {
+      if (sdf(s.x, s.y) > -0.5) { s.x -= Math.cos(s.a) * 0.6; s.y -= Math.sin(s.a) * 0.6; s.a += Math.PI * 0.6; fall('В бортик!'); return; }
+      for (const k of kids) if (Math.hypot(k.x - s.x, k.y - s.y) < 1.2) { fall('Столкновение!'); return; }
+      for (const h of holes) if (h.cracked && h.t < h.life - 1 && Math.hypot(h.x - s.x, h.y - s.y) < h.r * 0.85) { sfx.splash(); fall('В полынью!'); return; }
+    }
+  }
+
+  // ——— Drawing ———
+  const P = (x, y) => [ox + x * u, oy + y * u];
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function snowflake(x, y, r, c, lw) {
+    g.strokeStyle = c; g.lineWidth = lw || Math.max(1.2, r * 0.18); g.lineCap = 'round';
+    for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); g.stroke();
+      const mx = x + Math.cos(a) * r * 0.6, my = y + Math.sin(a) * r * 0.6; g.beginPath(); g.moveTo(mx, my); g.lineTo(mx + Math.cos(a + 0.8) * r * 0.32, my + Math.sin(a + 0.8) * r * 0.32); g.moveTo(mx, my); g.lineTo(mx + Math.cos(a - 0.8) * r * 0.32, my + Math.sin(a - 0.8) * r * 0.32); g.stroke(); }
+  }
+  function skater(x, y, a, k, coat, hat, phase, fallen) {
+    // seen from above, facing +x: skates, legs pushing in turn, a coat, arms out for balance, a hat with a pompom
+    g.save(); g.translate(x, y); g.rotate(a);
+    g.fillStyle = '#0b1a3a33'; g.beginPath(); g.ellipse(0.1 * k, 0.15 * k, 0.75 * k, 0.55 * k, 0, 0, 7); g.fill();
+    const push = Math.sin(phase) * 0.22;
+    g.strokeStyle = '#2b2d3d'; g.lineWidth = 0.09 * k; g.lineCap = 'round';
+    for (const [sy, d] of [[-0.2, push], [0.2, -push]]) { g.beginPath(); g.moveTo((-0.35 + d) * k, sy * k); g.lineTo((0.45 + d) * k, sy * k); g.stroke(); g.strokeStyle = '#d6e2f0'; g.lineWidth = 0.04 * k; g.beginPath(); g.moveTo((-0.4 + d) * k, (sy + 0.06) * k); g.lineTo((0.5 + d) * k, (sy + 0.06) * k); g.stroke(); g.strokeStyle = '#2b2d3d'; g.lineWidth = 0.09 * k; }
+    if (fallen) { g.fillStyle = coat; g.beginPath(); g.ellipse(-0.2 * k, 0, 0.55 * k, 0.32 * k, 0.3, 0, 7); g.fill(); }
+    g.strokeStyle = coat; g.lineWidth = 0.17 * k;
+    const arm = Math.sin(phase) * 0.25;
+    g.beginPath(); g.moveTo(0, -0.25 * k); g.lineTo((0.1 + arm) * k, -0.75 * k); g.moveTo(0, 0.25 * k); g.lineTo((0.1 - arm) * k, 0.75 * k); g.stroke();
+    g.fillStyle = '#f1c7a3'; g.beginPath(); g.arc((0.1 + arm) * k, -0.78 * k, 0.09 * k, 0, 7); g.arc((0.1 - arm) * k, 0.78 * k, 0.09 * k, 0, 7); g.fill();
+    g.fillStyle = coat; g.beginPath(); g.ellipse(0, 0, 0.34 * k, 0.42 * k, 0, 0, 7); g.fill();
+    g.fillStyle = '#ffffff33'; g.beginPath(); g.ellipse(0.06 * k, -0.08 * k, 0.16 * k, 0.24 * k, 0, 0, 7); g.fill();
+    // the scarf trails behind
+    g.strokeStyle = hat; g.lineWidth = 0.12 * k; g.beginPath(); g.moveTo(-0.05 * k, 0); g.quadraticCurveTo(-0.55 * k, Math.sin(time * 9 + phase) * 0.2 * k, -0.85 * k, Math.sin(time * 9 + phase + 1) * 0.25 * k); g.stroke();
+    g.fillStyle = '#f1c7a3'; g.beginPath(); g.arc(0.08 * k, 0, 0.21 * k, 0, 7); g.fill();
+    g.fillStyle = hat; g.beginPath(); g.arc(0.02 * k, 0, 0.21 * k, Math.PI / 2, Math.PI * 1.5); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(-0.16 * k, 0, 0.1 * k, 0, 7); g.fill();
+    g.restore();
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (shake > 0) g.translate((Math.random() - 0.5) * 12 * shake, (Math.random() - 0.5) * 12 * shake);
+    // a park at night: snow around the rink, fir trees and lamp posts
+    g.fillStyle = '#1b2448'; g.fillRect(-20, -20, W + 40, H + 40);
+    const sg = g.createRadialGradient(W / 2, H / 2, 10, W / 2, H / 2, Math.max(W, H) * 0.7); sg.addColorStop(0, '#3a4a80'); sg.addColorStop(1, '#151c3a'); g.fillStyle = sg; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#ffffff10'; for (let i = 0; i < 90; i++) { g.beginPath(); g.arc((i * 137.5) % W, (i * 71.3) % H, 1 + (i % 4), 0, 7); g.fill(); }
+    if (state === 'start') return;
+    const [x0, y0] = P(-RX, -RY), rw = RX * 2 * u, rh = RY * 2 * u;
+    for (const [tx, ty, s] of trees) { const [x, y] = P(tx, ty); g.fillStyle = '#0d1830aa'; g.beginPath(); g.arc(x + s * 0.2 * u, y + s * 0.25 * u, s * u, 0, 7); g.fill(); for (let i = 0; i < 3; i++) { g.fillStyle = ['#1f4a40', '#2a5e50', '#377260'][i]; g.beginPath(); g.arc(x, y, s * u * (1 - i * 0.28), 0, 7); g.fill(); } g.fillStyle = '#e8f1ff'; g.beginPath(); g.arc(x - s * 0.15 * u, y - s * 0.15 * u, s * 0.25 * u, 0, 7); g.fill(); }
+    // the boards and the ice
+    g.fillStyle = '#e8f1ff'; rr(x0 - 0.9 * u, y0 - 0.9 * u, rw + 1.8 * u, rh + 1.8 * u, (RC + 0.9) * u); g.fill();
+    g.fillStyle = '#3a6bff'; rr(x0 - 0.45 * u, y0 - 0.45 * u, rw + 0.9 * u, rh + 0.9 * u, (RC + 0.45) * u); g.fill();
+    g.fillStyle = '#ffffff'; rr(x0 - 0.25 * u, y0 - 0.25 * u, rw + 0.5 * u, rh + 0.5 * u, (RC + 0.25) * u); g.fill();
+    const ig = g.createRadialGradient(W / 2, H / 2, 10, W / 2, H / 2, Math.max(rw, rh) * 0.65); ig.addColorStop(0, '#e9f7ff'); ig.addColorStop(1, '#a9d4f2'); g.fillStyle = ig; rr(x0, y0, rw, rh, RC * u); g.fill();
+    g.save(); rr(x0, y0, rw, rh, RC * u); g.clip();
+    // old scratches and the lamp reflections on the ice
+    g.strokeStyle = '#ffffff55'; g.lineWidth = 1; for (let i = 0; i < 14; i++) { const [cx, cy] = P(Math.sin(i * 7.1) * RX * 0.7, Math.cos(i * 3.3) * RY * 0.6); g.beginPath(); g.arc(cx, cy, (3 + (i % 4) * 1.5) * u, i, i + 2); g.stroke(); }
+    for (const [lx, ly] of lampsAt()) { const [x, y] = P(lx * 0.8, ly * 0.8), rg = g.createRadialGradient(x, y, 2, x, y, 5 * u); rg.addColorStop(0, '#fff6d855'); rg.addColorStop(1, '#fff6d800'); g.fillStyle = rg; g.beginPath(); g.arc(x, y, 5 * u, 0, 7); g.fill(); }
+    g.strokeStyle = '#e0303f40'; g.lineWidth = 3; g.beginPath(); g.arc(W / 2, H / 2, Math.min(RX, RY) * 0.3 * u, 0, 7); g.stroke();
+    // thin ice: cracks first, then open water
+    for (const h of holes) {
+      const [x, y] = P(h.x, h.y), r = h.r * u, k = Math.min(1, h.t / 1.8), out = Math.max(0, Math.min(1, (h.life - h.t) / 1.2));
+      if (h.t < 1.8) { g.strokeStyle = `rgba(40, 80, 130, ${0.3 + k * 0.5})`; g.lineWidth = 1.5; for (let i = 0; i < 7; i++) { const a = i * 0.9 + h.r; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * r * k, y + Math.sin(a) * r * k); g.stroke(); } continue; }
+      const wg = g.createRadialGradient(x, y, 2, x, y, r); wg.addColorStop(0, `rgba(8, 25, 60, ${out})`); wg.addColorStop(0.8, `rgba(20, 60, 110, ${out})`); wg.addColorStop(1, `rgba(120, 180, 230, ${out * 0.6})`);
+      g.fillStyle = wg; g.beginPath(); for (let i = 0; i <= 14; i++) { const a = i / 14 * Math.PI * 2, q = r * (0.85 + Math.sin(i * 2.7 + h.r * 5) * 0.15); i ? g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q) : g.moveTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } g.fill();
+      g.strokeStyle = `rgba(255, 255, 255, ${out * 0.4})`; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, r * (0.3 + (time * 0.5 % 0.6)), 0, 7); g.stroke();
+    }
+    // closed loops flash and fade
+    for (const l of loopsFx) { g.globalAlpha = Math.max(0, 1 - l.t / 0.9); g.fillStyle = l.ok ? '#ffd23f66' : '#ffffff44'; g.beginPath(); l.poly.forEach((q, i) => { const [x, y] = P(q.x, q.y); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); g.fill(); g.strokeStyle = l.ok ? '#ffd23f' : '#ffffff'; g.lineWidth = 3; g.stroke(); } g.globalAlpha = 1;
+    // the trail of the blades, fading with age
+    if (trail.length > 1) { g.lineCap = 'round'; g.lineJoin = 'round'; for (let i = 1; i < trail.length; i++) { const a = trail[i - 1], b = trail[i], age = (time - b.t) / TRAIL; g.strokeStyle = `rgba(50, 120, 200, ${0.9 - age * 0.8})`; g.lineWidth = Math.max(2, u * 0.16 * (1 - age * 0.6)); const [ax, ay] = P(a.x, a.y), [bx, by] = P(b.x, b.y); g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke(); }
+      if (sk.fall <= 0) { const [ax, ay] = P(trail[trail.length - 1].x, trail[trail.length - 1].y), [bx, by] = P(sk.x, sk.y); g.strokeStyle = 'rgba(50, 120, 200, 0.9)'; g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke(); } }
+    for (const f of flakes) {
+      const [x, y] = P(f.x, f.y), left = f.life - f.t; if (left < 2.5 && Math.sin(time * 18) > 0) continue;
+      const r = (f.gold ? 0.6 : 0.45) * u * Math.min(1, f.t * 4), c = f.gold ? '#ffd23f' : '#3a8fe0';
+      g.fillStyle = f.gold ? '#ffd23f40' : '#ffffff80'; g.beginPath(); g.arc(x, y, r * 1.5, 0, 7); g.fill();
+      g.save(); g.translate(x, y); g.rotate(time * 0.8 + f.ph); snowflake(0, 0, r, c); g.restore();
+    }
+    for (const k of kids) skater(...P(k.x, k.y), k.a, u * 1.05, k.col[0], k.col[1], time * 6 + k.ph, false);
+    if (sk.inv <= 0 || Math.sin(time * 25) > 0 || sk.fall > 0) skater(...P(sk.x, sk.y), sk.a, u * 1.3, '#e0303f', '#ffffff', played * 7, sk.fall > 0);
+    for (const p of parts) { const [x, y] = P(p.x, p.y); g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(x, y, p.s, 0, 7); g.fill(); } g.globalAlpha = 1;
+    g.restore();
+    // garland bulbs along the boards and lamp posts at the corners
+    const per = 2 * (rw + rh), n = Math.floor(per / 34);
+    for (let i = 0; i < n; i++) { const [x, y] = boardPoint(i / n, x0 - 0.9 * u, y0 - 0.9 * u, rw + 1.8 * u, rh + 1.8 * u), on = Math.sin(time * 3 + i * 1.3) > -0.3, c = BULBS[i % BULBS.length];
+      if (on) { g.fillStyle = c + '55'; g.beginPath(); g.arc(x, y, 7, 0, 7); g.fill(); } g.fillStyle = on ? c : '#3a3550'; g.beginPath(); g.arc(x, y, 3.2, 0, 7); g.fill(); }
+    for (const [lx, ly] of lampsAt()) { const [x, y] = P(lx, ly); g.fillStyle = '#fff6d830'; g.beginPath(); g.arc(x, y, 16, 0, 7); g.fill(); g.fillStyle = '#2b2d3d'; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); g.fillStyle = '#ffe7a8'; g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill(); }
+    // falling snow
+    g.fillStyle = '#ffffffb0'; for (let i = 0; i < 50; i++) { const x = ((i * 131 + Math.sin(time + i) * 20) % W + W) % W, y = ((i * 71 + time * (25 + (i % 5) * 8)) % H + H) % H; g.beginPath(); g.arc(x, y, 1 + (i % 3) * 0.6, 0, 7); g.fill(); }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    for (const p of pops) { const [x, y] = P(p.x, p.y - p.t * 1.5); g.globalAlpha = Math.min(1, (1.2 - p.t) * 3); g.font = '800 20px Manrope, system-ui'; g.lineWidth = 5; g.strokeStyle = '#1d2a55'; g.strokeText(p.text, x, y); g.fillStyle = p.color; g.fillText(p.text, x, y); }
+    g.globalAlpha = 1;
+    hud();
+    if (msg && msg.t < 2 && state === 'play') {
+      const a = Math.min(1, (2 - msg.t) * 3), my = oy + RY * u * 0.45; g.globalAlpha = a; g.font = '800 28px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 24); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 24); }
+      g.globalAlpha = 1;
+    }
+    // where to press to turn, shown at the start
+    if (state === 'play' && played < 6) { g.globalAlpha = Math.min(1, (6 - played) / 2) * 0.8; g.font = '800 34px Manrope, system-ui'; g.fillStyle = '#ffffff'; g.fillText('↺', W * 0.12, H - 40); g.fillText('↻', W * 0.88, H - 40); g.globalAlpha = 1; }
+  }
+  function boardPoint(t, x, y, w, h) { const per = 2 * (w + h); let d = t * per; if (d < w) return [x + d, y]; d -= w; if (d < h) return [x + w, y + d]; d -= h; if (d < w) return [x + w - d, y + h]; d -= w; return [x, y + h - d]; }
+  const lampsAt = () => [[-RX - 1.6, -RY - 1.6], [RX + 1.6, -RY - 1.6], [-RX - 1.6, RY + 1.6], [RX + 1.6, RY + 1.6]];
+  let trees = [];
+  function hud() {
+    const phone = W < 560, ty0 = phone ? 92 : 40;
+    g.fillStyle = '#1d1e31d9'; rr(W / 2 - 110, ty0 - 28, 220, 58, 16); g.fill();
+    g.textAlign = 'center'; g.font = '800 26px Manrope, system-ui'; g.fillStyle = '#ffffff'; g.fillText(score, W / 2, ty0);
+    g.font = '800 12px Manrope, system-ui'; g.fillStyle = streakT > 0 && streak >= 2 ? '#ffd23f' : '#bfe9ff';
+    g.fillText(`${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · уровень ${level()}${streakT > 0 && streak >= 1 ? ` · серия ×${Math.min(5, streak + 1)}` : ''}`, W / 2, ty0 + 20);
+  }
+  function layout() {
+    const top = W < 560 ? 140 : 90, bottom = 24, aw = W - 30, ah = H - top - bottom;
+    u = Math.max(4, Math.min(aw / (RX * 2 + 3), ah / (RY * 2 + 3)));
+    ox = W / 2; oy = top + ah / 2;
+    trees = []; for (let i = 0; i < 26; i++) { const a = i / 26 * Math.PI * 2, d = 1.25 + (i % 3) * 0.12; const x = Math.cos(a) * RX * d, y = Math.sin(a) * RY * d; if (sdf(x, y) > 2.5) trees.push([x, y, 1.2 + (i % 4) * 0.35]); }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; layout(); }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('loopStart').textContent = $('bestLoopOver').textContent = bestLoop; }
+
+  const lb = FreasyLeaderboard({
+    key: 'katok',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за один выход на лёд.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'loop', title: 'Петля', column: 'best_loop', order: 'desc', note: 'Больше всего снежинок в одной петле.', format: (v) => `❄ ${v}` },
+    ],
+    bests: () => [runs.score, runs.loop].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  const keys = new Set(), KEY = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1 };
+  function sides() { turnL = turnR = false; for (const s of [...pointers.values(), ...[...keys].map((c) => KEY[c])]) { if (s < 0) turnL = true; else turnR = true; } }
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; pointers.set(e.pointerId, e.clientX < W / 2 ? -1 : 1); try { cv.setPointerCapture(e.pointerId); } catch {} sides(); });
+  cv.addEventListener('pointermove', (e) => { if (pointers.has(e.pointerId)) { pointers.set(e.pointerId, e.clientX < W / 2 ? -1 : 1); sides(); } });
+  const up = (e) => { pointers.delete(e.pointerId); sides(); };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  addEventListener('blur', () => { pointers.clear(); keys.clear(); sides(); });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (state === 'play' && KEY[e.code]) { e.preventDefault(); keys.add(e.code); sides(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  addEventListener('keyup', (e) => { if (keys.delete(e.code)) sides(); });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('katok-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; if (muted) scrape(0); $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset();
+  // #preview: a loop just closed around a cluster of snowflakes, children and a hole on the ice, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); msg = null; played = 80; score = 1460; loops = 12; streak = 2; streakT = 5; hearts = 2;
+    flakes = []; const cl = (cx, cy, n, gold) => { for (let i = 0; i < n; i++) { const a = i / n * 6.28; flakes.push({ x: cx + Math.cos(a) * (i ? 1.8 : 0), y: cy + Math.sin(a) * (i ? 1.6 : 0), gold: gold && !i, t: 3, life: 14, got: false, ph: i }); } };
+    cl(-RX * 0.45, -RY * 0.25, 6, true); cl(RX * 0.5, RY * 0.35, 5, false);
+    kids = []; addKid(); addKid(); kids[0].cx = RX * 0.35; kids[0].cy = -RY * 0.4; kids[0].r = 3; kids[1].cx = -RX * 0.3; kids[1].cy = RY * 0.5; kids[1].r = 2.5;
+    holes = [{ x: RX * 0.12, y: RY * 0.5, r: 1.8, t: 5, life: 12, cracked: true }];
+    // the trail: an almost closed circle around the first cluster
+    const cx = -RX * 0.45, cy = -RY * 0.25; trail = [];
+    for (let i = 0; i <= 34; i++) { const a = -2.2 + i / 34 * 5.9; trail.push({ x: cx + Math.cos(a) * 4, y: cy + Math.sin(a) * 3.6, t: time - (34 - i) * 0.07 }); }
+    const a = -2.2 + 5.9; sk.x = cx + Math.cos(a) * 4; sk.y = cy + Math.sin(a) * 3.6; sk.a = a + Math.PI / 2; sk.inv = 0;
+    update = (dt) => { time += dt; for (const t of trail) t.t += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__katok = { get state() { return state; }, get sk() { return sk; }, get flakes() { return flakes; }, get kids() { return kids; }, get holes() { return holes; }, get trail() { return trail; }, get score() { return score; }, get hearts() { return hearts; }, get loops() { return loops; }, get bigLoop() { return bigLoop; }, setTurn: (l, r) => { turnL = l; turnR = r; }, start, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

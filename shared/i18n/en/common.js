@@ -862,5 +862,22 @@ FreasyI18n.add({
 "Играть: Подарки 3D": "Play: Presents 3D",
 "Варежки 3D": "Mittens 3D",
 "Уютная комната с гирляндой и окном в зимнюю ночь: объёмные вязаные варежки на прищепках переворачиваются и качаются на верёвках, а ветер уносит их на другое место. Те же уровни и звёзды, что в 2D.": "A cosy room with a garland and a window onto the winter night: chunky knitted mittens on pegs turn over and sway on the lines, and the wind carries them to another spot. The same levels and stars as in 2D.",
-"Играть: Варежки 3D": "Play: Mittens 3D"
+"Играть: Варежки 3D": "Play: Mittens 3D",
+"69 бесплатных игр": "69 free games",
+"Каток": "Skating Rink",
+"Упаковка": "Packing",
+"Скриншот Катка: фигуристка в красном рисует коньком петлю вокруг снежинок на ночном катке с гирляндой по бортику, рядом катаются дети и темнеет полынья": "Skating Rink screenshot: a skater in red draws a loop with her skates around snowflakes on a night rink with fairy lights along the boards, while children skate nearby and a hole in the ice darkens",
+"Катайся по ночному катку и рисуй коньком петли: все снежинки внутри петли — твои, и чем их больше, тем больше очков за каждую. Объезжай бортик, детей и полыньи.": "Skate around a night-time rink drawing loops with your blades: every snowflake inside a loop is yours, and the more there are, the more each is worth. Steer clear of the boards, the children and the holes in the ice.",
+"Открыть Каток в новой вкладке": "Open Skating Rink in a new tab",
+"Скриншот Упаковки: в деревянный ящик саней уложены разноцветные подарки причудливой формы с лентами и бантами, рядом плюшевые мишки и подарки, которые ещё ждут своего места": "Packing screenshot: colourful oddly shaped presents with ribbons and bows packed into a wooden sleigh crate, with teddy bears and presents still waiting for their place",
+"Уложи в ящик саней все подарки так, чтобы не осталось ни одной пустой клетки. Подарки причудливой формы можно поворачивать, а с каждым уровнем ящик всё больше.": "Pack every present into the sleigh crate so that not a single cell is left empty. You can turn the oddly shaped presents, and the crate grows with every level.",
+"Открыть Упаковку в новой вкладке": "Open Packing in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже пятьдесят шесть игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Fifty-six games already, with more to come.",
+"Санки 3D": "Sledding 3D",
+"Объёмный заснеженный склон среди ёлок и гор: санки с мальчиком в шапке с помпоном взлетают с трамплинов, крутят сальто и сносят снеговиков. Те же правила и рекорды, что в 2D.": "A solid snowy slope among fir trees and mountains: a sled with a boy in a bobble hat flies off ramps, does backflips and knocks down snowmen. The same rules and records as in 2D.",
+"Играть: Санки 3D": "Play: Sledding 3D",
+"×3 сальто": "×3 flips",
+"Гирлянда 3D": "Garland 3D",
+"Большое окно в уютной комнате с ёлкой и абажуром: провод тянется от розетки по стёклам, а объёмные лампочки загораются одна за другой и играют мелодию. Те же уровни и звёзды, что в 2D.": "A big window in a cosy room with a fir tree and a lampshade: the wire runs from the socket across the panes, and the 3D bulbs light up one by one and play a tune. The same levels and stars as in 2D.",
+"Играть: Гирлянда 3D": "Play: Garland 3D"
 });
