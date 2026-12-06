@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="svechi"></script>
+<script src="../shared/fx.js" data-mute="svechi-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Свечи — FreasyGames</title>
+<meta name="description" content="Свечи на FreasyGames: зажги свечи в окнах дома в новогоднюю ночь. На каждом этаже, в каждом подъезде и в каждой квартире — ровно одна свеча, и свечи не стоят в соседних окнах. У каждого уровня одно решение.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 420px) { .bar { gap: 6px; } .bar button { padding: 11px 11px; font-size: 14px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button">⟲ Заново</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🕯️ Новая игра</div>
+    <h1><span>Свечи</span></h1>
+    <p>Новогодняя ночь, и жильцы ставят свечи на подоконники. Зажги свечи так, чтобы на каждом этаже, в каждом подъезде и в каждой квартире (окна одного цвета) горело ровно по одной.</p>
+    <p>Свечи не могут стоять в соседних окнах — даже по диагонали. Нажми на окно один раз — задёрнешь шторы (там точно нет свечи), второй раз — поставишь свечу. У каждого уровня одно решение.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Зажигать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми — шторы, ещё раз — свеча · веди пальцем — задёрнуть много штор · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  // the colour of each flat: curtains and the glow of its windows
+  const FLATS = ['#e0303f', '#3a6bff', '#2fbf7f', '#ffb020', '#9a7bff', '#ff7a2b', '#1fb5c9', '#ff6fae', '#86c33a'];
+  const sizeFor = (lv) => lv <= 2 ? 5 : lv <= 4 ? 6 : lv <= 7 ? 7 : lv <= 11 ? 8 : 9;
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('svechi-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('svechi-level', 1) || 1);
+  let muted = store.get('svechi-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1, cs = 60, gx = 0, gy = 0;
+  // mark: 0 empty, 1 curtains, 2 candle
+  let state = 'start', N = 5, reg = [], sol = [], mark = [], lit = [], time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, paint = null, bad = new Set();
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  const SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19];
+  const sfx = {
+    curtain: () => tone(900, 0.04, 'triangle', 0.025, 0.7),
+    candle: (n) => { tone(523 * Math.pow(2, SCALE[n % 9] / 12), 0.22, 'sine', 0.05); tone(1046 * Math.pow(2, SCALE[n % 9] / 12), 0.12, 'triangle', 0.015); },
+    off: () => tone(400, 0.06, 'sine', 0.03, 0.7),
+    bad: () => tone(180, 0.15, 'square', 0.03, 0.8),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => [0, 4, 7, 12, 7, 12, 16, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.05, 1, 0.05 + i * 0.08)),
+  };
+
+  // ——— Levels: candles first, flats grown around them, then every second answer is broken ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  const NB4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  function otherAnswer(rg, q) {
+    const col = new Array(N).fill(false), used = new Array(N).fill(false), pos = []; let found = null;
+    (function rec(r) {
+      if (found) return;
+      if (r === N) { if (pos.some((c, i) => c !== q[i])) found = pos.slice(); return; }
+      for (let c = 0; c < N && !found; c++) {
+        if (col[c] || used[rg[r * N + c]] || (r > 0 && Math.abs(pos[r - 1] - c) <= 1)) continue;
+        col[c] = used[rg[r * N + c]] = true; pos[r] = c; rec(r + 1); col[c] = used[rg[r * N + c]] = false;
+      }
+    })(0);
+    return found;
+  }
+  function connected(rg, id) {
+    const cells = []; for (let i = 0; i < N * N; i++) if (rg[i] === id) cells.push(i);
+    if (!cells.length) return false;
+    const seen = new Set([cells[0]]), st = [cells[0]];
+    while (st.length) { const i = st.pop(), x = i % N, y = (i / N) | 0; for (const [dx, dy] of NB4) { const nx = x + dx, ny = y + dy, j = ny * N + nx; if (nx >= 0 && ny >= 0 && nx < N && ny < N && rg[j] === id && !seen.has(j)) { seen.add(j); st.push(j); } } }
+    return seen.size === cells.length;
+  }
+  function generate(seed) {
+    const r = rng(seed);
+    let last = null;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      let q = null;
+      for (let t = 0; t < 300 && !q; t++) {
+        const p = [], used = new Set(); let ok = true;
+        for (let row = 0; row < N && ok; row++) {
+          const opts = []; for (let c = 0; c < N; c++) if (!used.has(c) && (row === 0 || Math.abs(p[row - 1] - c) > 1)) opts.push(c);
+          if (!opts.length) ok = false; else { const c = opts[Math.floor(r() * opts.length)]; p.push(c); used.add(c); }
+        }
+        if (ok) q = p;
+      }
+      const rg = new Array(N * N).fill(-1);
+      q.forEach((c, row) => { rg[row * N + c] = row; });
+      let left = N * N - N;
+      while (left > 0) {
+        const id = Math.floor(r() * N), fr = [];
+        for (let i = 0; i < N * N; i++) if (rg[i] === id) { const x = i % N, y = (i / N) | 0; for (const [dx, dy] of NB4) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < N && ny < N && rg[ny * N + nx] === -1) fr.push(ny * N + nx); } }
+        if (!fr.length) continue;
+        rg[fr[Math.floor(r() * fr.length)]] = id; left--;
+      }
+      last = { rg, q };
+      // another answer exists: move one of its candles' windows into a neighbouring flat, which breaks it
+      for (let fix = 0; fix < 300; fix++) {
+        const alt = otherAnswer(rg, q);
+        if (!alt) return { rg, q };
+        const rows = []; for (let row = 0; row < N; row++) if (alt[row] !== q[row]) rows.push(row);
+        for (let i = rows.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [rows[i], rows[j]] = [rows[j], rows[i]]; }
+        let moved = false;
+        for (const row of rows) {
+          const i = row * N + alt[row], a = rg[i], x = i % N, y = (i / N) | 0, nbs = [];
+          for (const [dx, dy] of NB4) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < N && ny < N && rg[ny * N + nx] !== a) nbs.push(rg[ny * N + nx]); }
+          if (!nbs.length) continue;
+          rg[i] = -1; if (!connected(rg, a)) { rg[i] = a; continue; }
+          rg[i] = nbs[Math.floor(r() * nbs.length)]; moved = true; break;
+        }
+        if (!moved) break;
+      }
+    }
+    return last;
+  }
+  function load(level) {
+    cur = level; store.set('svechi-level', cur);
+    N = sizeFor(level);
+    const gen = generate(level * 7919 + N * 31 + 11);
+    // shuffle which colour each flat gets
+    const r = rng(level * 131 + 7), colOf = FLATS.slice(0, N); for (let i = N - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [colOf[i], colOf[j]] = [colOf[j], colOf[i]]; }
+    reg = gen.rg; sol = gen.q; load.cols = colOf;
+    mark = new Array(N * N).fill(0); lit = new Array(N * N).fill(0); bad = new Set();
+    played = 0; hints = 0; parts = []; won = 0; paint = null;
+    layout(); state = 'play'; $('win').hidden = true; updateBar();
+    say(level === 1 ? 'Зажги свечи' : `Уровень ${level}`, '#ffffff', level === 1 ? 'по одной на этаж, подъезд и квартиру' : N > sizeFor(level - 1) ? `дом стал выше: ${N} этажей` : '');
+  }
+  const flatCol = (i) => load.cols[reg[i]];
+  function layout() {
+    const top = W < 560 ? 140 : 100, bottom = 84, aw = W - 24, ah = H - top - bottom;
+    cs = Math.max(26, Math.min(aw / (N + 0.8), ah / (N + 1.6), 82));
+    gx = (W - cs * N) / 2; gy = top + (ah - cs * N) / 2 + cs * 0.5;
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+
+  // ——— Moves ———
+  function check() {
+    bad = new Set();
+    const c = []; for (let i = 0; i < N * N; i++) if (mark[i] === 2) c.push(i);
+    for (let a = 0; a < c.length; a++) for (let b = a + 1; b < c.length; b++) {
+      const i = c[a], j = c[b], xi = i % N, yi = (i / N) | 0, xj = j % N, yj = (j / N) | 0;
+      if (xi === xj || yi === yj || reg[i] === reg[j] || (Math.abs(xi - xj) <= 1 && Math.abs(yi - yj) <= 1)) { bad.add(i); bad.add(j); }
+    }
+    return c.length === N && !bad.size;
+  }
+  function setMark(i, m, quiet) {
+    if (mark[i] === m) return;
+    const was = mark[i]; mark[i] = m;
+    if (m === 2) { const n = mark.filter((v) => v === 2).length; if (!quiet) sfx.candle(n); for (let k = 0; k < 8; k++) parts.push({ x: gx + (i % N + 0.5) * cs, y: gy + (((i / N) | 0) + 0.45) * cs, vx: (Math.random() - 0.5) * 80, vy: -Math.random() * 90, t: 0, life: 0.6, c: '#ffd98a' }); }
+    else if (!quiet) { if (m === 1) sfx.curtain(); else if (was === 2) sfx.off(); }
+    const before = bad.size; const done = check();
+    if (m === 2 && bad.has(i) && bad.size > before && !quiet) sfx.bad();
+    if (done) win();
+  }
+  function hint() {
+    if (state !== 'play') return;
+    const row = sol.findIndex((c, r) => mark[r * N + c] !== 2);
+    let wrong = -1; for (let i = 0; i < N * N; i++) if (mark[i] === 2 && sol[(i / N) | 0] !== i % N) { wrong = i; break; }
+    if (row < 0 && wrong < 0) return;
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    // first take away a candle that is in the wrong place, else light a right one
+    if (wrong >= 0) { setMark(wrong, 1, true); flash(wrong); }
+    else { const i = row * N + sol[row]; setMark(i, 2, true); flash(i); }
+    updateBar();
+  }
+  const flashes = []; function flash(i) { flashes.push({ i, t: 0 }); }
+  const par = () => [Math.round(N * N * 0.9 + 15), Math.round(N * N * 2.4 + 40)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; paint = null;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('svechi-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — весь дом в огнях!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 1600);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    if (state === 'play' && mark.some((m) => m)) played += dt;
+    if (state === 'won') won += dt;
+    for (let i = 0; i < lit.length; i++) { const want = mark[i] === 2 || (state === 'won' && won * 6 > (i % N) + ((i / N) | 0)) ? 1 : 0; lit[i] += (want - lit[i]) * Math.min(1, dt * 8); }
+    for (const f of flashes) f.t += dt; while (flashes.length && flashes[0].t > 1) flashes.shift();
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 120 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— Drawing ———
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function candle(x, y, s, k) {
+    // a candle in a little holder with a flickering flame
+    const fl = 1 + Math.sin(time * 13 + x) * 0.08 + Math.sin(time * 7.3 + y) * 0.06;
+    g.fillStyle = '#c99a3a'; g.beginPath(); g.ellipse(x, y + s * 0.26, s * 0.18, s * 0.05, 0, 0, 7); g.fill();
+    g.fillStyle = '#fff4dc'; g.fillRect(x - s * 0.06, y - s * 0.06, s * 0.12, s * 0.32);
+    g.fillStyle = '#ffffff80'; g.fillRect(x - s * 0.06, y - s * 0.06, s * 0.035, s * 0.32);
+    if (k < 0.05) return;
+    g.globalAlpha = k;
+    const gl = g.createRadialGradient(x, y - s * 0.14, 1, x, y - s * 0.14, s * 0.4); gl.addColorStop(0, '#fff3b0cc'); gl.addColorStop(1, '#ffb02000'); g.fillStyle = gl; g.beginPath(); g.arc(x, y - s * 0.14, s * 0.4, 0, 7); g.fill();
+    g.fillStyle = '#ffb020'; g.beginPath(); g.ellipse(x, y - s * 0.15, s * 0.05 * fl, s * 0.1 * fl, 0, 0, 7); g.fill();
+    g.fillStyle = '#fff6c8'; g.beginPath(); g.ellipse(x, y - s * 0.13, s * 0.025, s * 0.05 * fl, 0, 0, 7); g.fill();
+    g.globalAlpha = 1;
+  }
+  function windowCell(i) {
+    const c = i % N, r = (i / N) | 0, x = gx + c * cs, y = gy + r * cs, m = cs * 0.1, w = cs - m * 2, col = flatCol(i), k = lit[i];
+    // the frame and the glass
+    g.fillStyle = '#e9e3d6'; rr(x + m - 3, y + m - 3, w + 6, w + 6, 4); g.fill();
+    g.fillStyle = '#141a3a'; g.fillRect(x + m, y + m, w, w);
+    // the flat's colour shows through the glass; brighter when a candle burns
+    g.globalAlpha = 0.66 + k * 0.3; g.fillStyle = col; g.fillRect(x + m, y + m, w, w); g.globalAlpha = 1;
+    if (k > 0.02) { const gl = g.createRadialGradient(x + cs / 2, y + cs * 0.55, 2, x + cs / 2, y + cs * 0.55, w * 0.75); gl.addColorStop(0, `rgba(255, 226, 140, ${0.85 * k})`); gl.addColorStop(1, 'rgba(255, 180, 60, 0)'); g.fillStyle = gl; g.fillRect(x + m, y + m, w, w); }
+    if (mark[i] === 1) {
+      // drawn curtains in the flat's colour
+      for (const side of [0, 1]) { g.fillStyle = col; g.beginPath(); const x0 = x + m + side * w, dir = side ? -1 : 1; g.moveTo(x0, y + m); g.lineTo(x0 + dir * w * 0.52, y + m); for (let j = 0; j <= 6; j++) g.lineTo(x0 + dir * (w * 0.5 + Math.sin(j * 2.2) * w * 0.03), y + m + j * w / 6); g.lineTo(x0, y + m + w); g.fill(); }
+      g.fillStyle = '#00000038'; for (let j = 1; j < 4; j++) { g.fillRect(x + m + j * w * 0.12, y + m, 1.5, w); g.fillRect(x + m + w - j * w * 0.12, y + m, 1.5, w); }
+      g.fillStyle = '#ffffffaa'; g.fillRect(x + m, y + m, w, w * 0.08);
+    }
+    // the cross bars and the sill
+    g.fillStyle = '#e9e3d6'; g.fillRect(x + cs / 2 - 1.5, y + m, 3, w); g.fillRect(x + m, y + m + w * 0.38, w, 3);
+    g.fillStyle = '#ffffff'; g.fillRect(x + m - 5, y + m + w, w + 10, Math.max(3, cs * 0.06));
+    g.fillStyle = '#ffffffd0'; g.beginPath(); g.ellipse(x + cs / 2, y + m + w, w * 0.45, cs * 0.04, 0, Math.PI, 0); g.fill();
+    if (mark[i] === 2) {
+      candle(x + cs / 2, y + m + w - cs * 0.3, cs, Math.max(0.3, k));
+      if (bad.has(i)) { g.strokeStyle = '#ff4d5e'; g.lineWidth = 3; g.setLineDash([5, 4]); g.strokeRect(x + m + 2, y + m + 2, w - 4, w - 4); g.setLineDash([]); }
+    }
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // a night sky, the moon and the snowy yard
+    const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#0d1230'); sky.addColorStop(1, '#2a2f6a'); g.fillStyle = sky; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#ffffff'; for (let i = 0; i < 70; i++) { g.globalAlpha = 0.3 + 0.5 * Math.abs(Math.sin(time * 0.8 + i)); g.fillRect((i * 137.5) % W, (i * 53.7) % (H * 0.6), 1.6, 1.6); } g.globalAlpha = 1;
+    g.fillStyle = '#fff6d8'; g.beginPath(); g.arc(W * 0.86, H * 0.12, 22, 0, 7); g.fill(); g.fillStyle = '#0d1230'; g.beginPath(); g.arc(W * 0.86 - 9, H * 0.12 - 5, 20, 0, 7); g.fill();
+    if (state === 'start') return;
+    // the house: brick walls, a snowy roof, a door
+    const bw = cs * N + cs * 0.7, bx = gx - cs * 0.35, by = gy - cs * 0.35, bh = cs * N + cs * 0.35;
+    g.fillStyle = '#00000045'; g.fillRect(bx + 8, by + 8, bw, bh + cs * 0.6);
+    g.fillStyle = '#6a3a3a'; g.fillRect(bx, by, bw, bh + cs * 0.6);
+    g.fillStyle = '#7a4444'; for (let y = by; y < by + bh + cs * 0.6; y += 12) for (let x = bx + ((y / 12) % 2) * 12; x < bx + bw; x += 24) g.fillRect(x, y, 22, 10);
+    g.fillStyle = '#3e2a3a'; g.beginPath(); g.moveTo(bx - cs * 0.3, by); g.lineTo(bx + bw / 2, by - cs * 0.9); g.lineTo(bx + bw + cs * 0.3, by); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(bx - cs * 0.35, by + 3); g.lineTo(bx + bw / 2, by - cs * 0.95); g.lineTo(bx + bw + cs * 0.35, by + 3); g.lineTo(bx + bw + cs * 0.2, by + 8); g.lineTo(bx + bw / 2, by - cs * 0.75); g.lineTo(bx - cs * 0.2, by + 8); g.fill();
+    g.fillStyle = '#e8f1ff'; g.fillRect(0, by + bh + cs * 0.6, W, H);
+    for (let i = 0; i < N * N; i++) windowCell(i);
+    // thick walls between flats, so each flat reads as one shape
+    g.strokeStyle = "#fff6e0"; g.lineWidth = Math.max(4, cs * 0.12); g.lineCap = 'round'; g.beginPath();
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const i = r * N + c, x = gx + c * cs, y = gy + r * cs;
+      if (c < N - 1 && reg[i] !== reg[i + 1]) { g.moveTo(x + cs, y); g.lineTo(x + cs, y + cs); }
+      if (r < N - 1 && reg[i] !== reg[i + N]) { g.moveTo(x, y + cs); g.lineTo(x + cs, y + cs); }
+    }
+    g.stroke();
+    // which floors, entrances and flats already have their candle
+    const rowsOk = [], colsOk = [];
+    for (let k = 0; k < N; k++) { rowsOk[k] = [...Array(N).keys()].some((c) => mark[k * N + c] === 2); colsOk[k] = [...Array(N).keys()].some((r) => mark[r * N + k] === 2); }
+    g.font = `800 ${Math.round(Math.min(14, cs * 0.26))}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let k = 0; k < N; k++) {
+      g.fillStyle = rowsOk[k] ? '#ffd23f' : '#ffffff40'; g.fillText(rowsOk[k] ? '🕯' : '·', gx - cs * 0.2 - 6, gy + (k + 0.5) * cs);
+      g.fillStyle = colsOk[k] ? '#ffd23f' : '#ffffff40'; g.fillText(colsOk[k] ? '🕯' : '·', gx + (k + 0.5) * cs, gy + N * cs + cs * 0.35);
+    }
+    g.textBaseline = 'alphabetic';
+    for (const f of flashes) { const x = gx + (f.i % N) * cs, y = gy + ((f.i / N) | 0) * cs; g.strokeStyle = `rgba(255, 210, 63, ${1 - f.t})`; g.lineWidth = 4; g.strokeRect(x + 2, y + 2, cs - 4, cs - 4); }
+    // a garland along the roof once the whole house is lit
+    if (state === 'won') { const n = N * 3; for (let j = 0; j <= n; j++) { const t = j / n, x = bx + t * bw, y = by + 4 + Math.sin(t * Math.PI * N) * 4; g.fillStyle = FLATS[j % FLATS.length]; g.globalAlpha = Math.min(1, won * 2) * (0.6 + 0.4 * Math.sin(time * 6 + j)); g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill(); } g.globalAlpha = 1; }
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, 2, 0, 7); g.fill(); } g.globalAlpha = 1;
+    // falling snow
+    g.fillStyle = '#ffffffa0'; for (let i = 0; i < 40; i++) { const x = ((i * 131 + Math.sin(time + i) * 20) % W + W) % W, y = ((i * 71 + time * (18 + (i % 5) * 6)) % H + H) % H; g.beginPath(); g.arc(x, y, 1 + (i % 3) * 0.5, 0, 7); g.fill(); }
+    g.textAlign = 'center'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '';
+    g.fillText(`🕯 ${mark.filter((m) => m === 2).length} из ${N} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.4) {
+      const a = Math.min(1, (2.4 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = Math.max(ty + 60, by - cs * 1.1);
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 20); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 20); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; layout(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'svechi',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🕯 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  function cellAt(x, y) { const c = Math.floor((x - gx) / cs), r = Math.floor((y - gy) / cs); return c >= 0 && r >= 0 && c < N && r < N ? r * N + c : -1; }
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0) return;
+    // a tap cycles empty → curtains → candle → empty; dragging from an empty window draws curtains along the way
+    paint = { id: e.pointerId, from: i, mode: mark[i] === 0 ? 1 : mark[i] === 1 ? 0 : -1, moved: false, seen: new Set([i]) };
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!paint || e.pointerId !== paint.id || paint.mode < 0) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0 || paint.seen.has(i)) return;
+    if (!paint.moved) { paint.moved = true; if (mark[paint.from] === (paint.mode ? 0 : 1)) setMark(paint.from, paint.mode); }
+    paint.seen.add(i); if (mark[i] !== 2) setMark(i, paint.mode);
+  });
+  const up = (e) => {
+    if (!paint || e.pointerId !== paint.id) return;
+    const p = paint; paint = null;
+    if (p.moved || state !== 'play') return;
+    setMark(p.from, (mark[p.from] + 1) % 3);
+  };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', () => { paint = null; });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play' && e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('svechi-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // #preview: a 7-floor house more than half lit, curtains drawn where no candle can go, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(6); msg = null;
+    [0, 2, 3, 5].forEach((r) => setMark(r * N + sol[r], 2, true));
+    for (let i = 0; i < N * N; i++) if (!mark[i] && (i * 7) % 5 < 2 && sol[(i / N) | 0] !== i % N) mark[i] = 1;
+    lit = mark.map((m) => (m === 2 ? 1 : 0)); played = 41;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__svechi = { get state() { return state; }, get N() { return N; }, get reg() { return reg; }, get sol() { return sol; }, get mark() { return mark; }, get bad() { return bad; }, get cell() { return [gx, gy, cs]; }, setMark, hint, load, begin, generate: (seed, n) => { N = n; return generate(seed); }, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

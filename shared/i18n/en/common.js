@@ -879,5 +879,21 @@ FreasyI18n.add({
 "×3 сальто": "×3 flips",
 "Гирлянда 3D": "Garland 3D",
 "Большое окно в уютной комнате с ёлкой и абажуром: провод тянется от розетки по стёклам, а объёмные лампочки загораются одна за другой и играют мелодию. Те же уровни и звёзды, что в 2D.": "A big window in a cosy room with a fir tree and a lampshade: the wire runs from the socket across the panes, and the 3D bulbs light up one by one and play a tune. The same levels and stars as in 2D.",
-"Играть: Гирлянда 3D": "Play: Garland 3D"
+"Играть: Гирлянда 3D": "Play: Garland 3D",
+"71 бесплатная игра": "71 free games",
+"Сосульки": "Icicles",
+"Свечи": "Candles",
+"Скриншот Сосулек: на краю заснеженной крыши над разноцветными домами висят сосульки, одна хрустальная, другая падает на тротуар, где идут бабушка, мальчик, мужчина и собака": "Icicles screenshot: icicles hang from the edge of a snowy roof above colourful houses, one of them crystal, another falling onto the pavement where a grandmother, a boy, a man and a dog are walking",
+"На крышах растут сосульки, а внизу ходят прохожие. Сбивай сосульки, пока под ними никого нет: чем больше сосулька, тем больше очков, но перезревшая упадёт сама.": "Icicles grow on the roofs while people walk below. Knock the icicles down while nobody is underneath: the bigger the icicle, the more points, but an overgrown one falls on its own.",
+"Открыть Сосульки в новой вкладке": "Open Icicles in a new tab",
+"Скриншот Свечей: фасад кирпичного дома ночью, окна квартир разного цвета, в некоторых горят свечи, в других задёрнуты шторы": "Candles screenshot: the front of a brick house at night, the flats' windows in different colours, candles burning in some and curtains drawn in others",
+"Зажги свечи в окнах дома: на каждом этаже, в каждом подъезде и в каждой квартире — ровно одна, и никаких свечей в соседних окнах. У каждого уровня одно решение.": "Light candles in the windows of a house: exactly one on every floor, in every stairwell and in every flat, and no candles in neighbouring windows. Every level has exactly one solution.",
+"Открыть Свечи в новой вкладке": "Open Candles in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже пятьдесят восемь игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Fifty-eight games already, with more to come.",
+"Каток 3D": "Skating Rink 3D",
+"Объёмный ночной каток в парке: гирлянда мигает на бортике, светят фонари, вокруг заснеженные ёлки, а фигуристка рисует коньком петли вокруг снежинок. Те же правила и рекорды, что в 2D.": "A 3D night-time rink in the park: fairy lights twinkle on the boards, lamp posts glow, snowy fir trees stand all around, and the skater draws loops around snowflakes with her blades. The same rules and records as in 2D.",
+"Играть: Каток 3D": "Play: Skating Rink 3D",
+"Упаковка 3D": "Packing 3D",
+"Мастерская Деда Мороза: объёмные подарки с лентами и бантами ложатся в деревянный ящик саней на верстаке, рядом сидят плюшевые мишки. Те же уровни и звёзды, что в 2D.": "Grandfather Frost's workshop: 3D presents with ribbons and bows go into a wooden sleigh crate on the workbench, with teddy bears sitting nearby. The same levels and stars as in 2D.",
+"Играть: Упаковка 3D": "Play: Packing 3D"
 });
