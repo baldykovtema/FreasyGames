@@ -900,5 +900,21 @@ FreasyI18n.add({
 "Играть: Каток 3D": "Play: Skating Rink 3D",
 "Упаковка 3D": "Packing 3D",
 "Мастерская Деда Мороза: объёмные подарки с лентами и бантами ложатся в деревянный ящик саней на верстаке, рядом сидят плюшевые мишки. Те же уровни и звёзды, что в 2D.": "Grandfather Frost's workshop: 3D presents with ribbons and bows go into a wooden sleigh crate on the workbench, with teddy bears sitting nearby. The same levels and stars as in 2D.",
-"Играть: Упаковка 3D": "Play: Packing 3D"
+"Играть: Упаковка 3D": "Play: Packing 3D",
+"74 бесплатные игры": "74 free games",
+"Салют": "Fireworks",
+"Скриншот Салюта: над ночным городом с ёлкой на площади распускаются разноцветные огни фейерверка, а в них влетают новые ракеты": "Fireworks screenshot: colourful bursts bloom over the night city with a fir tree in the square, and new rockets fly into them",
+"Над ночным городом взлетают ракеты. Одно касание — одна искра: подожги ракету в нужный момент, и взрывы подхватят соседние ракеты по цепочке. Чем длиннее цепочка, тем больше очков.": "Rockets shoot up over the night city. One tap — one spark: set a rocket off at the right moment and the bursts will catch the rockets around it in a chain. The longer the chain, the more points.",
+"Открыть Салют в новой вкладке": "Open Fireworks in a new tab",
+"Под ёлкой": "Under the Tree",
+"Скриншот игры Под ёлкой: заснеженная поляна в клетку с ёлками, рядом с ними разноцветные подарки и сугробы, по краям числа": "Under the Tree screenshot: a snowy glade in a grid with fir trees, colourful presents and snowdrifts next to them, numbers along the edges",
+"Положи под каждую ёлку по подарку. Подарки не касаются друг друга даже углами, а числа по краям подсказывают, сколько подарков в ряду и в столбце. У каждого уровня одно решение.": "Put a present by every fir tree. Presents never touch, not even at the corners, and the numbers along the edges tell you how many presents are in each row and column. Every level has exactly one solution.",
+"Открыть Под ёлкой в новой вкладке": "Open Under the Tree in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже шестьдесят игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Sixty games already, with more to come.",
+"Сосульки 3D": "Icicles 3D",
+"Объёмная зимняя улица на закате: разноцветные дома под снежными крышами, с карнизов свисают сосульки, а по тротуару идут бабушки, дети и собаки. Те же правила и рекорды, что в 2D.": "A 3D winter street at sunset: colourful houses under snowy roofs, icicles hanging from the eaves, and grannies, children and dogs walking along the pavement. Same rules and records as in 2D.",
+"Играть: Сосульки 3D": "Play: Icicles 3D",
+"Свечи 3D": "Candles 3D",
+"Объёмный кирпичный дом в заснеженном дворе под луной: в окнах задёргиваются шторы и загораются свечи, а на крыше вспыхивает гирлянда. Те же уровни и звёзды, что в 2D.": "A 3D brick house in a snowy yard under the moon: curtains close and candles light up in the windows, and a garland flashes on the roof. Same levels and stars as in 2D.",
+"Играть: Свечи 3D": "Play: Candles 3D"
 });

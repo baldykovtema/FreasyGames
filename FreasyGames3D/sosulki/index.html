@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-sosulki"></script>
+<script src="../../shared/fx.js" data-mute="sosulki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Сосульки 3D — FreasyGames 3D</title>
+<meta name="description" content="Сосульки 3D на FreasyGames: объёмная зимняя улица на закате — сбивай сосульки с крыш, пока под ними никого нет. Общие рекорды с обычными Сосульками.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Сосульки <span>3D</span></h1>
+    <p>Объёмная зимняя улица на закате: разноцветные дома, заснеженные крыши, фонари. С карнизов растут сосульки, а по тротуару идут прохожие. Нажми на сосульку, чтобы сбить её, — но только когда под ней никого нет.</p>
+    <p>Чем больше сосулька, тем больше очков, а сбитые подряд без промаха умножают очки. Перезревшая сосулька дрожит, капает и падает сама. Попадёшь в прохожего — минус сердечко. Рекорды общие с обычными Сосульками.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · лучшая серия: <b id="streakStart">0</b></p>
+    <button class="play" id="go" type="button">На крышу ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на сосульку — она упадёт · цифры 1–9 тоже работают</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Улицу закрыли</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Сбито: <b id="knockedOver">0</b> · лучшая серия: <b id="streakOver">0</b> · на крыше: <b id="timeOver">0:00</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · лучшая серия: <b id="bestStreakOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё раз ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // The street is measured in metres: y is the drop below the roof edge, the sidewalk is FALL metres down.
+  const FALL = 9, LEN = 2.1, GRAV = 26;
+  // walkers: head height, width, speed, coat and hat colours
+  const KINDS = {
+    man: { h: 1.8, w: 0.6, v: 1.5, coat: ['#3a6bff', '#2b2d3d', '#6e4a28', '#2fbf7f'], hat: ['#e0303f', '#ffd23f', '#1c1a2b'] },
+    granny: { h: 1.55, w: 0.65, v: 0.85, coat: ['#9a7bff', '#c4202f', '#5d6bd6'], hat: ['#ffffff', '#ff8a2b'] },
+    kid: { h: 1.15, w: 0.5, v: 2.4, coat: ['#ff8a2b', '#ff6fae', '#1fb5c9', '#ffd23f'], hat: ['#3a6bff', '#e0303f', '#2fbf7f'] },
+    dog: { h: 0.6, w: 0.95, v: 2.6, coat: ['#a8763a', '#e8e1d0', '#3e2712'], hat: ['#e0303f'] },
+    tree: { h: 1.8, w: 1.5, v: 1.2, coat: ['#2b2d3d', '#6e4a28'], hat: ['#3a6bff', '#ffd23f'] },
+  };
+
+  let best = +store.get('sosulki-best', 0) || 0, bestStreak = +store.get('sosulki-best-streak', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('sosulki-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('sosulki-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, u = 40, roofY = 100, SW = 10, slots = [];
+  // icicle: {slot, x, len, grow, ripe, st: 'grow'|'ripe'|'fall', y, vy, gold, auto, ph}; walker: {x, dir, v, kind, h, w, coat, hat, t, stop, hit, stopT}
+  let state = 'start', icicles = [], peds = [], parts = [], pops = [], drops = [], msg = null;
+  let score = 0, hearts = 3, streak = 0, topStreak = 0, knocked = 0, time = 0, played = 0, pedT = 0, iceT = 0, shake = 0, endT = 0, hurts = [];
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass') {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 3);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start();
+  }
+  const sfx = {
+    knock: () => { noise(0.08, 0.5, 3000, 'highpass'); tone(1200, 0.06, 'triangle', 0.04, 0.6); },
+    smash: (k) => { noise(0.35, 0.7, 4200, 'bandpass'); [0, 5, 9].forEach((s, i) => tone(1800 * Math.pow(2, s / 12) * (0.9 + k * 0.2), 0.12, 'sine', 0.035, 1, i * 0.04)); },
+    ouch: () => { tone(520, 0.25, 'sawtooth', 0.05, 0.5); noise(0.3, 0.6, 900); },
+    drip: () => tone(1900 + Math.random() * 500, 0.04, 'sine', 0.02, 0.5),
+    miss: () => tone(330, 0.2, 'triangle', 0.04, 0.6),
+    gold: () => [0, 4, 7, 12].forEach((s, i) => tone(988 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.05)),
+  };
+
+  // ——— Street ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const level = () => 1 + Math.floor(played / 25);
+  const tipY = (c) => c.len * LEN + c.y;
+  function spawnIcicle() {
+    const used = new Set(icicles.map((c) => c.slot)), free = slots.map((_, i) => i).filter((i) => !used.has(i));
+    if (!free.length) return;
+    const slot = pick(free), lv = level();
+    icicles.push({ slot, x: slots[slot] + rnd(-0.25, 0.25), len: 0, grow: rnd(0.11, 0.15) * (1 + lv * 0.08), ripe: rnd(3, 4.6) - Math.min(1.2, lv * 0.12), st: 'grow', y: 0, vy: 0, gold: lv >= 2 && Math.random() < 0.13, auto: false, ph: Math.random() * 7, dripT: rnd(0.5, 1.5) });
+  }
+  function spawnPed() {
+    const lv = level(), r = Math.random();
+    const kind = r < 0.38 ? 'man' : r < 0.55 ? 'granny' : r < 0.75 ? 'kid' : r < 0.9 ? 'dog' : 'tree';
+    const K = KINDS[kind], dir = Math.random() < 0.5 ? 1 : -1;
+    peds.push({ x: dir > 0 ? -1.5 : SW + 1.5, dir, v: K.v * rnd(0.85, 1.2) * (1 + Math.min(0.6, (lv - 1) * 0.07)), kind, h: K.h, w: K.w, coat: pick(K.coat), hat: pick(K.hat), t: Math.random() * 5, stop: 0, stopT: lv >= 2 && kind !== 'dog' && Math.random() < 0.35 ? rnd(1, SW / K.v * 0.8) : -1, turn: lv >= 4 && kind === 'kid' && Math.random() < 0.5 ? rnd(1, 3) : -1, hit: 0 });
+  }
+
+  // ——— Game ———
+  function reset() {
+    icicles = []; peds = []; parts = []; pops = []; drops = []; msg = null;
+    score = 0; hearts = 3; streak = 0; topStreak = 0; knocked = 0; played = 0; pedT = 0.5; iceT = 0; shake = 0; update.lv = 1; endT = 0; hurts = [];
+    layout(); spawnIcicle(); spawnIcicle();
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function start() { unlockAudio(); reset(); state = 'play'; $('start').hidden = true; $('over').hidden = true; say('Сбивай сосульки!', '#ffffff', 'когда под ними никого нет'); }
+  function over() {
+    state = 'over';
+    const run = { new_score: score, new_streak: topStreak }, record = score > best;
+    if (record) { best = score; store.set('sosulki-best', best); runs.score = run; if (score) setTimeout(() => FX.record(), 400); }
+    if (topStreak > bestStreak) { bestStreak = topStreak; store.set('sosulki-best-streak', bestStreak); runs.streak = run; }
+    store.set('sosulki-runs', JSON.stringify(runs));
+    if (score) lb.submit(run);
+    FX.over();
+    $('final').textContent = score;
+    $('overText').innerHTML = (record && score ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('knockedOver').textContent = knocked; $('streakOver').textContent = topStreak; $('timeOver').textContent = clock(played);
+    showBests(); $('over').hidden = false;
+  }
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  const worth = (c) => Math.round((c.st === 'ripe' ? 40 : 8 + 26 * c.len) * (c.gold ? 3 : 1));
+  function knock(c) {
+    if (state !== 'play' || !c || c.st === 'fall') return;
+    c.st = 'fall'; c.auto = false; c.vy = 0; c.pts = worth(c); sfx.knock();
+    for (let i = 0; i < 6; i++) parts.push({ x: c.x, y: 0.05, vx: rnd(-2, 2), vy: rnd(-2, 1), t: 0, life: 0.5, c: '#e8f6ff', s: rnd(1.5, 3) });
+  }
+  function land(c, ped) {
+    const x = c.x, y = ped ? FALL - ped.h : FALL;
+    for (let i = 0; i < 16 + c.len * 14; i++) parts.push({ x, y, vx: rnd(-4, 4), vy: rnd(-6, -1), t: 0, life: rnd(0.4, 0.8), c: c.gold ? '#ffe27a' : i % 3 ? '#cdeeff' : '#ffffff', s: rnd(1.5, 3.5), grav: 1 });
+    if (ped) {
+      if (endT > 0) return;
+      ped.hit = 1.2; hearts--; hurts.push(c.auto ? 'auto' : 'knock'); streak = 0; sfx.ouch(); FX.shake(8, 260); shake = 0.3;
+      say(ped.kind === 'dog' ? 'Гав!' : ped.kind === 'granny' ? 'Ой, батюшки!' : 'Ай!', '#ff9a9a', hearts > 0 ? '❤'.repeat(hearts) : '');
+      pops.push({ x, y: y - 0.6, text: '−❤', color: '#ff9a9a', t: 0 });
+      if (hearts <= 0) endT = 0.8;
+      return;
+    }
+    if (c.auto) { streak = 0; sfx.miss(); pops.push({ x, y: FALL - 1.2, text: 'Упала сама', color: '#bfe9ff', t: 0 }); return; }
+    streak++; knocked++; topStreak = Math.max(topStreak, streak);
+    const mult = Math.min(5, 1 + Math.floor((streak - 1) / 4)), pts = c.pts * mult;
+    score += pts; sfx.smash(c.len); if (c.gold) sfx.gold();
+    pops.push({ x, y: FALL - 1.4, text: `+${pts}`, color: c.gold ? '#ffd23f' : '#ffffff', t: 0 });
+    if (mult > 1 && streak % 4 === 1) FX.on('combo', mult, ...scr(x, FALL - 2));
+    if (c.gold) say('Хрустальная!', '#ffd23f', `+${pts}`);
+  }
+
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; shake = Math.max(0, shake - dt);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.grav) p.vy += 18 * dt; else { p.vx *= 0.95; p.vy *= 0.95; } } parts = parts.filter((p) => p.t < p.life);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    for (const d of drops) { d.vy += GRAV * dt; d.y += d.vy * dt; } drops = drops.filter((d) => d.y < FALL);
+    if (state !== 'play') return;
+    if (endT > 0) { endT -= dt; if (endT <= 0) { over(); return; } }
+    played += dt;
+    const lv = level();
+    if (lv > (update.lv || 1)) { update.lv = lv; say(`Уровень ${lv}`, '#ffffff', lv === 2 ? 'появились хрустальные сосульки — втрое больше очков' : lv === 4 ? 'дети бегают туда-сюда' : 'сосульки растут быстрее'); }
+    // walkers: some stop to look at their phone, children change their mind
+    pedT -= dt; if (pedT <= 0) { spawnPed(); pedT = Math.max(0.75, rnd(2.2, 3.4) - lv * 0.22); }
+    for (const p of peds) {
+      p.t += dt;
+      if (p.hit > 0) { p.hit -= dt; continue; }
+      if (p.stopT > 0) { p.stopT -= dt; if (p.stopT <= 0) p.stop = rnd(1, 2.2); }
+      if (p.turn > 0) { p.turn -= dt; if (p.turn <= 0) { p.dir *= -1; p.turn = Math.random() < 0.4 ? rnd(1, 2.5) : -1; } }
+      if (p.stop > 0) { p.stop -= dt; continue; }
+      p.x += p.dir * p.v * dt;
+    }
+    peds = peds.filter((p) => p.x > -3 && p.x < SW + 3);
+    // icicles grow, ripen, drip and fall
+    const want = Math.min(slots.length, 2 + Math.floor(lv * 0.8));
+    iceT -= dt; if (icicles.length < want && iceT <= 0) { spawnIcicle(); iceT = Math.max(0.4, 1.6 - lv * 0.12); }
+    for (const c of icicles) {
+      c.ph += dt;
+      if (c.st === 'grow') { c.len = Math.min(1, c.len + c.grow * dt); if (c.len >= 1) c.st = 'ripe'; }
+      else if (c.st === 'ripe') {
+        c.ripe -= dt; c.dripT -= dt * 3;
+        if (c.dripT <= 0) { c.dripT = rnd(0.4, 1); drops.push({ x: c.x, y: LEN, vy: 0 }); sfx.drip(); }
+        if (c.ripe <= 0) { c.st = 'fall'; c.auto = true; c.vy = 0; c.pts = 0; noise(0.1, 0.4, 2000); }
+      } else {
+        const y0 = tipY(c); c.vy += GRAV * dt; c.y += c.vy * dt; const y1 = tipY(c);
+        let hitP = null;
+        for (const p of peds) if (p.hit <= 0 && Math.abs(p.x - c.x) < p.w / 2 + 0.12 && y0 <= FALL - p.h + 0.05 && y1 >= FALL - p.h) { hitP = p; break; }
+        if (hitP) { c.gone = true; land(c, hitP); }
+        else if (y1 >= FALL) { c.gone = true; land(c, null); }
+      }
+    }
+    icicles = icicles.filter((c) => !c.gone);
+  }
+
+  // ——— 3D ———
+  // the street: x across (0…SW), height up from the sidewalk (the roof edge is FALL high); the 2D y (down from the roof) becomes FALL − y
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Сбивай сосульки в обычных Сосульках.</p><a class="play" style="text-decoration:none;display:block" href="../../sosulki/">Обычные Сосульки ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  scene.background = canvasTex(16, 256, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#2a3a78'); gr.addColorStop(0.55, '#7d86c6'); gr.addColorStop(1, '#f1b7a0'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  scene.fog = new THREE.Fog('#9a95c8', 40, 90);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.3, 300);
+  scene.add(new THREE.HemisphereLight('#c8d0ff', '#5a5f80', 0.6));
+  // a low winter sun from the side, casting long shadows on the sidewalk
+  const sun = new THREE.DirectionalLight('#ffd9b8', 0.75); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0008; scene.add(sun); scene.add(sun.target);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const coneG = new THREE.ConeGeometry(1, 1, 10), cylG = new THREE.CylinderGeometry(1, 1, 1, 12), sphG = new THREE.SphereGeometry(1, 14, 10), boxG = new THREE.BoxGeometry(1, 1, 1);
+  const part = (geo, mat, sx, sy, sz, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; return m; };
+  const LANE = 1.1; // icicles hang above the walkers' path, the wall stands behind it
+  const street = new THREE.Group(); scene.add(street);
+  const snowM = M('#ffffff', { emissive: '#8a96c8', emissiveIntensity: 0.25 }), roofM = M('#5a3030'), walkM = M('#e3ecf7'), roadM = M('#9fb0c8'), curbM = M('#c3d2e6');
+  function facadeTex(col, seed, w, h) {
+    return canvasTex(256, Math.round(256 * h / w), (c, cw, ch) => {
+      c.fillStyle = col; c.fillRect(0, 0, cw, ch);
+      c.fillStyle = '#ffffff12'; for (let y = 6; y < ch; y += 12) c.fillRect(0, y, cw, 2);
+      const cols = Math.max(1, Math.floor(w / 1.4)), sc = cw / w;
+      for (let i = 0; i < cols; i++) for (let j = 0; j < 3; j++) {
+        const wx = (i + 0.5) * cw / cols - 0.35 * sc, wy = (1.4 + j * 2.25) * sc, lit = ((seed + i * 7 + j * 3) % 5) > 1, ww = 0.7 * sc, wh = 1.1 * sc;
+        c.fillStyle = '#e8eef8'; c.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+        c.fillStyle = lit ? '#ffcf73' : '#2c3560'; c.fillRect(wx, wy, ww, wh);
+        if (lit) { c.fillStyle = '#ff9a4a55'; c.fillRect(wx, wy + wh / 2, ww, wh / 2); }
+        c.fillStyle = '#e8eef8'; c.fillRect(wx + ww / 2 - 1.5, wy, 3, wh); c.fillRect(wx, wy + wh * 0.36, ww, 3);
+        c.fillStyle = '#ffffff'; c.fillRect(wx - 4, wy + wh + 2, ww + 8, 4);
+      }
+      c.fillStyle = '#3e2712'; c.fillRect(cw / 2 - 0.5 * sc, ch - 1.9 * sc, sc, 1.9 * sc); c.fillStyle = '#ffd23f'; c.beginPath(); c.arc(cw / 2 + 0.3 * sc, ch - 0.95 * sc, 3, 0, 7); c.fill();
+    });
+  }
+  const litWin = [];
+  function buildStreet() {
+    while (street.children.length) street.remove(street.children[0]);
+    const x0 = -6, x1 = SW + 6;
+    const walk = part(boxG, walkM, x1 - x0, 0.2, 3.2, (x0 + x1) / 2, -0.1, LANE, false); street.add(walk);
+    street.add(part(boxG, curbM, x1 - x0, 0.26, 0.25, (x0 + x1) / 2, -0.07, LANE + 1.7, false));
+    const road = part(boxG, roadM, x1 - x0 + 40, 0.2, 30, (x0 + x1) / 2, -0.25, LANE + 16.8, false); street.add(road);
+    // houses of different colours, side by side, each with its own pitched roof
+    for (const hs of houses) {
+      const w = hs.w, cx = hs.x + w / 2, house = new THREE.Group();
+      const front = new THREE.MeshLambertMaterial({ map: facadeTex(hs.col, hs.seed, w, FALL) }), side = M(hs.col);
+      const body = new THREE.Mesh(boxG, [side, side, side, side, front, side]); body.scale.set(w, FALL, 6); body.position.set(cx, FALL / 2, -3); body.castShadow = body.receiveShadow = true; house.add(body);
+      const tri = new THREE.Shape(); tri.moveTo(-0.6, 0); tri.lineTo(3, 2.6); tri.lineTo(6.6, 0); tri.lineTo(-0.6, 0);
+      const roof = new THREE.Mesh(new THREE.ExtrudeGeometry(tri, { depth: w + 0.1, bevelEnabled: false }), roofM); roof.rotation.y = Math.PI / 2; roof.position.set(hs.x - 0.05, FALL, 0); roof.castShadow = true; house.add(roof);
+      house.add(part(boxG, roofM, w + 0.1, 0.18, 0.7, cx, FALL - 0.05, 0.35));
+      street.add(house);
+    }
+    // the snow cap along the roof edge, with lumps
+    const cap = part(cylG, snowM, 0.22, x1 - x0, 0.3, (x0 + x1) / 2, FALL + 0.12, 0.55, false); cap.rotation.z = Math.PI / 2; street.add(cap);
+    for (let x = x0; x < x1; x += 0.5) street.add(part(sphG, snowM, 0.26, 0.2, 0.3, x + (x * 0.37 % 0.3), FALL + 0.22, 0.55 + Math.sin(x * 3) * 0.06, false));
+    // lamp posts on the far side of the sidewalk
+    for (let x = 2; x < SW; x += 7) {
+      const l = new THREE.Group(); l.add(part(cylG, M('#2b2d3d'), 0.07, 3.6, 0.07, 0, 1.8, 0)); l.add(part(sphG, new THREE.MeshBasicMaterial({ color: '#ffe7a8' }), 0.2, 0.24, 0.2, 0, 3.7, 0, false));
+      l.position.set(x, 0, LANE + 1.9); street.add(l);
+    }
+    fitCamera();
+  }
+  // walkers face +X; the dog runs on four legs
+  const skinM = M('#f1c7a3'), legM = M('#2b2d3d'), whiteM = M('#ffffff'), phoneM = new THREE.MeshBasicMaterial({ color: '#9fdcff' }), fir1 = M('#2f6b58'), fir2 = M('#3a8068'), trunkM = M('#6b4220');
+  function walkerMesh(p) {
+    const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+    const coatM = M(p.coat), hatM = M(p.hat), legs = [], arms = [];
+    if (p.kind === 'dog') {
+      body.add(part(sphG, coatM, 0.42, 0.17, 0.17, 0, 0.36, 0));
+      body.add(part(sphG, coatM, 0.15, 0.14, 0.14, 0.42, 0.5, 0)); body.add(part(sphG, coatM, 0.09, 0.06, 0.07, 0.57, 0.47, 0));
+      body.add(part(sphG, legM, 0.03, 0.03, 0.03, 0.66, 0.48, 0)); body.add(part(boxG, hatM, 0.05, 0.1, 0.24, 0.32, 0.43, 0));
+      for (const [lx, lz] of [[-0.28, -0.09], [-0.28, 0.09], [0.26, -0.09], [0.26, 0.09]]) { const leg = new THREE.Group(); leg.position.set(lx, 0.3, lz); leg.add(part(cylG, coatM, 0.045, 0.3, 0.045, 0, -0.15, 0)); body.add(leg); legs.push(leg); }
+      const tail = part(cylG, coatM, 0.035, 0.28, 0.035, -0.48, 0.48, 0); tail.rotation.z = 0.8; body.add(tail); arms.push(tail);
+    } else {
+      const k = p.h / 1.8;
+      for (const z of [-0.09, 0.09]) { const leg = new THREE.Group(); leg.position.set(0, 0.8, z); leg.add(part(cylG, legM, 0.065, 0.8, 0.065, 0, -0.4, 0)); leg.add(part(boxG, legM, 0.22, 0.08, 0.12, 0.05, -0.78, 0)); body.add(leg); legs.push(leg); }
+      body.add(part(cylG, coatM, 0.23, 0.75, 0.2, 0, 1.1, 0));
+      if (p.kind === 'granny') { body.add(part(coneG, coatM, 0.34, 0.5, 0.3, 0, 0.92, 0)); body.add(part(boxG, legM, 0.2, 0.24, 0.1, 0.05, 0.95, 0.3)); }
+      for (const z of [-0.27, 0.27]) { const arm = new THREE.Group(); arm.position.set(0, 1.4, z); arm.add(part(cylG, coatM, 0.055, 0.55, 0.055, 0, -0.27, 0)); arm.add(part(sphG, skinM, 0.06, 0.06, 0.06, 0, -0.56, 0)); body.add(arm); arms.push(arm); }
+      body.add(part(sphG, skinM, 0.19, 0.2, 0.19, 0.02, 1.62, 0));
+      body.add(part(sphG, legM, 0.025, 0.025, 0.025, 0.2, 1.65, 0.07), part(sphG, legM, 0.025, 0.025, 0.025, 0.2, 1.65, -0.07));
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.205, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), hatM); cap.position.set(0.01, 1.66, 0); cap.castShadow = true; body.add(cap);
+      body.add(part(sphG, whiteM, 0.07, 0.07, 0.07, -0.03, 1.88, 0));
+      if (p.kind === 'granny') body.add(part(coneG, hatM, 0.22, 0.25, 0.22, 0, 1.46, 0));
+      if (p.kind === 'tree') {
+        // carrying a fir tree home over the shoulder
+        const t = new THREE.Group(); t.add(part(cylG, trunkM, 0.05, 0.5, 0.05, 0, 0.25, 0)); t.add(part(coneG, fir1, 0.38, 1.1, 0.38, 0, 0.95, 0)); t.add(part(coneG, fir2, 0.28, 0.7, 0.28, 0, 1.3, 0));
+        t.rotation.z = 1.75; t.position.set(0.55, 1.55, 0.25); body.add(t);
+        arms[1].rotation.z = 1.9;
+      }
+      const phone = part(boxG, phoneM, 0.05, 0.14, 0.09, 0.32, 1.35, 0.2, false); phone.visible = false; body.add(phone); root.userData.phone = phone;
+      root.scale.setScalar(k);
+    }
+    root.userData.body = body; root.userData.legs = legs; root.userData.arms = arms;
+    return root;
+  }
+  function poseWalker(m, p) {
+    const { body, legs, arms, phone } = m.userData, moving = !(p.stop > 0 || p.hit > 0), sw = moving ? Math.sin(p.t * p.v * 4.5) : 0;
+    m.position.set(p.x, 0, LANE); m.rotation.y = p.dir > 0 ? 0 : Math.PI;
+    if (p.kind === 'dog') { legs.forEach((l, i) => { l.rotation.z = (i % 2 ? 1 : -1) * (i < 2 ? 1 : -1) * Math.sin(p.t * 10) * 0.5 * (moving ? 1 : 0); }); arms[0].rotation.z = 0.8 + Math.sin(p.t * 14) * 0.3; }
+    else {
+      legs[0].rotation.z = sw * 0.45; legs[1].rotation.z = -sw * 0.45;
+      if (p.kind !== 'tree') arms[1].rotation.z = -sw * 0.4;
+      const onPhone = p.stop > 0 && p.kind !== 'kid' && p.kind !== 'tree';
+      arms[0].rotation.z = onPhone ? 1.2 : sw * 0.4; if (phone) phone.visible = onPhone;
+    }
+    // hit: the walker staggers and leans back
+    body.rotation.z = p.hit > 0 ? Math.min(1, (1.2 - p.hit) * 6) * 0.45 : 0;
+  }
+  const iceM = new THREE.MeshPhongMaterial({ color: '#cdeeff', emissive: '#4a7aa8', emissiveIntensity: 0.35, specular: '#ffffff', shininess: 110, transparent: true, opacity: 0.88 });
+  const goldM = new THREE.MeshPhongMaterial({ color: '#ffd23f', emissive: '#a07010', emissiveIntensity: 0.45, specular: '#fff6c0', shininess: 120, transparent: true, opacity: 0.92 });
+  // a lumpy icicle: a lathe from the root to the tip, its length 1, hanging down from y = 0
+  const iceG = (() => { const pts = []; for (let i = 0; i <= 8; i++) { const t = i / 8; pts.push(new THREE.Vector2(Math.max(0.001, (1 - t) * (1 + Math.sin(i * 2.3) * 0.13)), -t)); } return new THREE.LatheGeometry(pts, 10); })();
+  const glowTex = canvasTex(64, 64, (c) => { const gr = c.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, '#ffffffff'); gr.addColorStop(0.3, '#ffffff88'); gr.addColorStop(1, '#ffffff00'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); });
+  function icicleMesh(c) {
+    const grp = new THREE.Group(), m = new THREE.Mesh(iceG, c.gold ? goldM : iceM); m.castShadow = true; grp.add(m);
+    const tw = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: c.gold ? '#fff2a0' : '#ffffff', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); grp.add(tw);
+    const line = new THREE.Mesh(boxG, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.25, depthWrite: false })); grp.add(line);
+    grp.userData = { m, tw, line };
+    return grp;
+  }
+  const maps = { ice: new Map(), ped: new Map() };
+  function sync(map, list, make) {
+    const alive = new Set(list);
+    for (const [o, m] of map) if (!alive.has(o)) { scene.remove(m); map.delete(o); }
+    for (const o of list) if (!map.has(o)) { const m = make(o); scene.add(m); map.set(o, m); }
+  }
+  const MAXP = 400, pPos = new Float32Array(MAXP * 3), pCol = new Float32Array(MAXP * 3), pGeo = new THREE.BufferGeometry();
+  pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3)); pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+  const shards = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.13, vertexColors: true, transparent: true })); shards.frustumCulled = false; scene.add(shards);
+  const cTmp = new THREE.Color();
+  const SN = 500, sPos = new Float32Array(SN * 3), sGeo = new THREE.BufferGeometry(); for (let i = 0; i < SN; i++) { sPos[i * 3] = Math.random() * 40 - 10; sPos[i * 3 + 1] = Math.random() * 16; sPos[i * 3 + 2] = Math.random() * 10 - 2; }
+  sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+  const snowfall = new THREE.Points(sGeo, new THREE.PointsMaterial({ color: '#ffffff', size: 0.09, transparent: true, opacity: 0.85 })); snowfall.frustumCulled = false; scene.add(snowfall);
+
+  const v3 = new THREE.Vector3();
+  const H3 = (y) => FALL - y;
+  function scr(x, y2d, z = LANE) { v3.set(x, H3(y2d), z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; }
+  // the camera stands on the road and looks slightly up at the roofs; pulled back until the street and the HUD fit
+  function fitCamera() {
+    if (!W) return;
+    const top = (W < 560 ? 150 : 100) / H;
+    camera.aspect = W / H; camera.fov = 40; camera.updateProjectionMatrix();
+    const pts = []; for (const x of [0, SW]) for (const [y, z] of [[FALL + 2.6, -3], [FALL + 0.4, 0.6], [-0.2, LANE + 1.6]]) pts.push([x, y, z]);
+    let d = 6;
+    for (; d < 120; d += 0.25) {
+      camera.position.set(SW / 2, FALL * 0.22, LANE + d); camera.lookAt(SW / 2, FALL * 0.62, 0); camera.updateMatrixWorld();
+      let ok = true; for (const [x, y, z] of pts) { v3.set(x, y, z).project(camera); if (Math.abs(v3.x) > 0.98 || v3.y > 1 - top * 2 || v3.y < -0.96) { ok = false; break; } }
+      if (ok) break;
+    }
+    sun.position.set(SW / 2 - 14, FALL + 10, LANE + 12); sun.target.position.set(SW / 2, 0, 0);
+    Object.assign(sun.shadow.camera, { left: -SW, right: SW, top: 20, bottom: -20, near: 1, far: 80 }); sun.shadow.camera.updateProjectionMatrix();
+  }
+  function draw(dt = 0.016) {
+    camera.position.x = SW / 2 + (shake > 0 ? (Math.random() - 0.5) * shake * 0.6 : 0);
+    sync(maps.ped, peds, walkerMesh);
+    for (const [p, m] of maps.ped) poseWalker(m, p);
+    sync(maps.ice, icicles, icicleMesh);
+    for (const [c, grp] of maps.ice) {
+      const { m, tw, line } = grp.userData, L = c.len * LEN, wd = 0.12 + c.len * 0.17;
+      const shakeX = c.st === 'ripe' ? Math.sin(c.ph * 40) * 0.03 * (1 + Math.max(0, 1.5 - c.ripe)) : 0;
+      grp.position.set(c.x + shakeX, H3(c.y), 0.55);
+      m.visible = L > 0.02; m.scale.set(wd, Math.max(0.01, L), wd);
+      tw.visible = (c.gold || c.st === 'ripe') && L > 0.2; tw.position.set(wd * 0.6, -L * 0.35, 0.1); const s = 0.3 + 0.3 * Math.abs(Math.sin(c.ph * 6)); tw.scale.set(s, s, 1);
+      // where it would land: a faint column, red while someone is below
+      const busy = peds.some((p) => Math.abs(p.x - c.x) < p.w / 2 + 0.3);
+      line.visible = state === 'play' && c.st !== 'fall' && c.len > 0.15;
+      if (line.visible) { const top = -L - 0.3, bot = -H3(c.y); line.scale.set(0.03, top - bot, 0.03); line.position.set(0, (top + bot) / 2, LANE - 0.55); line.material.color.set(busy ? '#ff5d5d' : '#ffffff'); line.material.opacity = busy ? 0.5 : 0.22; }
+    }
+    let pc = 0;
+    for (const p of parts) { if (pc >= MAXP) break; pPos[pc * 3] = p.x; pPos[pc * 3 + 1] = H3(p.y); pPos[pc * 3 + 2] = LANE + ((p.z ??= Math.random() - 0.5)); cTmp.set(p.c).multiplyScalar(1 - p.t / p.life * 0.6); pCol[pc * 3] = cTmp.r; pCol[pc * 3 + 1] = cTmp.g; pCol[pc * 3 + 2] = cTmp.b; pc++; }
+    for (const d of drops) { if (pc >= MAXP) break; pPos[pc * 3] = d.x; pPos[pc * 3 + 1] = H3(d.y); pPos[pc * 3 + 2] = 0.55; cTmp.set('#bfe9ff'); pCol[pc * 3] = cTmp.r; pCol[pc * 3 + 1] = cTmp.g; pCol[pc * 3 + 2] = cTmp.b; pc++; }
+    pGeo.setDrawRange(0, pc); pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
+    for (let i = 0; i < SN; i++) { let y = sPos[i * 3 + 1] - dt * (1.2 + (i % 5) * 0.4); if (y < 0) y += 16; sPos[i * 3 + 1] = y; sPos[i * 3] += Math.sin(time + i) * dt * 0.2; }
+    sGeo.attributes.position.needsUpdate = true;
+    renderer.render(scene, camera);
+    // the overlay: points, messages and the score
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (state === 'start') return;
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    for (const p of peds) if (p.hit > 0) { const [x, y] = scr(p.x, FALL - p.h - 0.4); g.font = '800 22px Manrope, system-ui'; g.fillStyle = '#ffd23f'; g.fillText('✦', x + Math.sin(time * 9) * 8, y); }
+    for (const p of pops) { const [x, y] = scr(p.x, p.y - p.t * 1.2); g.globalAlpha = Math.min(1, (1.2 - p.t) * 3); g.font = '800 20px Manrope, system-ui'; g.lineWidth = 5; g.strokeStyle = '#1d2a55'; g.strokeText(p.text, x, y); g.fillStyle = p.color; g.fillText(p.text, x, y); }
+    g.globalAlpha = 1;
+    hud();
+    if (msg && msg.t < 2 && state === 'play') {
+      const a = Math.min(1, (2 - msg.t) * 3), my = scr(SW / 2, FALL * 0.5)[1]; g.globalAlpha = a; g.font = '800 28px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 24); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 24); }
+      g.globalAlpha = 1;
+    }
+  }
+
+  // ——— Street layout: as wide as the screen allows ———
+  let houses = [], builtSW = 0;
+  function layout() {
+    SW = Math.max(6.5, Math.min(22, (FALL + 3.5) * (W / H) * 0.92));
+    const n = Math.max(3, Math.min(9, Math.floor((SW - 0.6) / 1.55)));
+    slots = []; for (let i = 0; i < n; i++) slots.push((i + 0.5) * SW / n);
+    for (const c of icicles) if (c.slot >= n) c.gone = true; icicles = icicles.filter((c) => !c.gone);
+    if (Math.abs(SW - builtSW) < 0.01 && houses.length) { fitCamera(); return; }
+    builtSW = SW;
+    houses = []; let x = -5, k = 0;
+    while (x < SW + 5) { const w = rnd(3.2, 5); houses.push({ x, w, col: ['#7a3b4a', '#40527a', '#6b5a3a', '#3e6a5e', '#5e4a7a'][k % 5], seed: k * 13 + 3 }); x += w; k++; }
+    buildStreet();
+  }
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function hud() {
+    const phone = W < 560, ty0 = phone ? 92 : 40, mult = Math.min(5, 1 + Math.floor(streak / 4));
+    g.fillStyle = '#1d1e31d9'; rr(W / 2 - 110, ty0 - 28, 220, 58, 16); g.fill();
+    g.textAlign = 'center'; g.font = '800 26px Manrope, system-ui'; g.fillStyle = '#ffffff'; g.fillText(score, W / 2, ty0);
+    g.font = '800 12px Manrope, system-ui'; g.fillStyle = mult > 1 ? '#ffd23f' : '#bfe9ff';
+    g.fillText(`${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · уровень ${level()}${streak ? ` · серия ${streak}${mult > 1 ? ` ×${mult}` : ''}` : ''}`, W / 2, ty0 + 20);
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; layout(); }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('streakStart').textContent = $('bestStreakOver').textContent = bestStreak; }
+
+  const lb = FreasyLeaderboard({
+    key: 'sosulki',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну игру.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'streak', title: 'Серия', column: 'best_streak', order: 'desc', note: 'Больше всего сосулек, сбитых подряд без промаха.', format: (v) => `🧊 ${v}` },
+    ],
+    bests: () => [runs.score, runs.streak].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: the icicle nearest to the finger on the screen ———
+  function icicleAt(px, py) {
+    let bestC = null, bd = 1e9;
+    const half = SW / slots.length / 2;
+    for (const c of icicles) {
+      if (c.st === 'fall') continue;
+      const [x0, y0] = scr(c.x, c.y, 0.55), [, y1] = scr(c.x, tipY(c), 0.55), [xh] = scr(c.x + Math.max(0.8, half), c.y, 0.55), reach = Math.abs(xh - x0);
+      const dx = Math.abs(px - x0); if (dx > reach) continue;
+      if (py < y0 - 90 || py > y1 + 90) continue;
+      const d = dx + Math.max(0, py - y1) * 0.3; if (d < bd) { bd = d; bestC = c; }
+    }
+    return bestC;
+  }
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; knock(icicleAt(e.clientX, e.clientY)); });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (state === 'play' && /^Digit[1-9]$/.test(e.code)) { const n = +e.code.slice(5) - 1; knock(icicles.find((c) => c.slot === n)); e.preventDefault(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('sosulki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset();
+  // #preview: a row of icicles over a busy sidewalk, one falling into a gap, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); msg = null; played = 60; update.lv = level(); score = 1340; streak = 9; topStreak = 9; hearts = 2;
+    icicles = slots.map((x, i) => ({ slot: i, x, len: [0.55, 1, 0.8, 0.35, 1, 0.7, 0.9, 0.45, 1][i % 9], grow: 0, ripe: 3, st: [0, 1, 4].includes(i % 9) && i !== 0 ? 'ripe' : 'grow', y: 0, vy: 0, gold: i === 2, auto: false, ph: i, dripT: 1 }));
+    if (icicles[1]) { icicles[1].st = 'fall'; icicles[1].y = 3.4; icicles[1].vy = 8; }
+    const kinds = ['granny', 'man', 'kid', 'dog', 'tree'];
+    peds = []; for (let i = 0; i < 5; i++) { spawnPed(); const p = peds[i], K = KINDS[kinds[i]]; Object.assign(p, { kind: kinds[i], h: K.h, w: K.w, coat: K.coat[0], hat: K.hat[0], stopT: -1, turn: -1, x: [0.12, 0.62, 0.42, 0.85, 0.3][i] * SW, dir: i % 2 ? 1 : -1 }); }
+    for (const p of peds) if (icicles[1] && Math.abs(p.x - icicles[1].x) < 1.2) p.x += 2;
+    update = (dt) => { time += dt; for (const c of icicles) c.ph += dt; for (const p of peds) p.t += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__sosulki3d = { get state() { return state; }, get icicles() { return icicles; }, get peds() { return peds; }, get score() { return score; }, get hearts() { return hearts; }, get streak() { return streak; }, get hurts() { return hurts; }, get played() { return played; }, get slots() { return slots; }, scr, icicleAt, knock, start, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
