@@ -5,7 +5,8 @@
 //
 // FreasyCozy.scene(canvas, { dim }) — нарисовать сцену в canvas (размер берётся из CSS). Возвращает { stop() }.
 // <script src="shared/newyear-cozy.js?v=1" data-catalog></script> — на странице каталога: фон сам
-// появляется, если все 10 квестов пройдены. Проверка на localhost: ?nycozy=1 (включить), ?nycozy=0 (выключить).
+// появляется, если все 10 квестов пройдены. Вкл/выкл — в «Настройки → Тема» (FreasyCozy.setOn).
+// Проверка на localhost: ?nycozy=1 (считать награду полученной), ?nycozy=0 (выключить проверку).
 (() => {
   const SCRIPT = document.currentScript;
 
@@ -601,23 +602,33 @@
     return { stop() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); } };
   }
 
-  // ---------- каталог: фон-награда ----------
-  function catalog() {
-    const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
-    let test = null;
-    if (local) {
+  // ---------- награда: получена ли и включена ли ----------
+  const KEY = 'freasy-ny27-cozy';
+  const isLocal = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  function earned() {
+    if (isLocal()) {
       try {
         const p = new URLSearchParams(location.search);
         if (p.has('nycozy')) localStorage.setItem('freasy-nycozy-test', p.get('nycozy') === '0' ? '0' : '1');
-        test = localStorage.getItem('freasy-nycozy-test') === '1';
+        if (localStorage.getItem('freasy-nycozy-test') === '1') return true;
       } catch { /* хранилище недоступно */ }
     }
     const done = window.FreasyNYDone ? FreasyNYDone() : 0, total = (window.FREASY_NY_GAMES || []).length || 10;
-    if (!(done >= total || test)) return;
-    const KEY = 'freasy-ny27-cozy';
-    let st = { on: true, seen: false };
+    return done >= total;
+  }
+  function state() {
+    const st = { on: true, seen: false };
     try { Object.assign(st, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* пусто */ }
-    const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch { /* хранилище недоступно */ } };
+    return st;
+  }
+  function saveState(st) { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch { /* хранилище недоступно */ } }
+  // включить/выключить фон (страница «Настройки → Тема»); открытые каталоги подхватят сами
+  function setOn(on) { const st = state(); st.on = !!on; saveState(st); }
+
+  // ---------- каталог: фон-награда ----------
+  function catalog() {
+    if (!earned()) return;
+    let st = state();
     const en = !(window.FreasyI18n && FreasyI18n.lang === 'ru');
     const T = (ru, eng) => (en ? eng : ru);
 
@@ -626,11 +637,6 @@
     html.ny-cozy, html.ny-cozy body { background: #12080b !important; }
     html.ny-cozy body { background: transparent !important; }
     canvas.ny-cozy-bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; display: block; }
-    button.ny-cozy-btn { all: unset; box-sizing: border-box; position: fixed; left: 14px; bottom: 14px; z-index: 9980; display: flex; align-items: center; gap: 7px;
-      padding: 9px 14px; border-radius: 999px; font: 800 13px/1 Manrope, system-ui, sans-serif; color: #2b1600; cursor: pointer;
-      background: linear-gradient(135deg, #ffcf4a, #ff8a3d); box-shadow: 0 8px 26px #0007; }
-    button.ny-cozy-btn.off { color: #f3e8ff; background: #2a1d33e6; border: 1px solid #ffffff2a; }
-    button.ny-cozy-btn:hover { filter: brightness(1.08); }
     .ny-cozy-win { position: fixed; inset: 0; z-index: 100012; display: grid; place-items: center; background: #05030acc; padding: 16px; font-family: Manrope, system-ui, sans-serif; }
     .ny-cozy-card { width: min(440px, 100%); text-align: center; color: #fff6e8; background: linear-gradient(180deg, #4a1a24, #22101a); border: 1px solid #ffcf4a66;
       border-radius: 22px; padding: 26px 22px 20px; box-shadow: 0 30px 80px #000c; animation: ny-cozy-pop .5s cubic-bezier(.2,1.4,.4,1); }
@@ -641,8 +647,6 @@
     document.head.appendChild(css);
 
     let cv = null, sc = null;
-    const btn = document.createElement('button');
-    btn.type = 'button'; btn.className = 'ny-cozy-btn'; btn.setAttribute('translate', 'no'); btn.dataset.i18nSkip = '';
     const apply = () => {
       if (st.on && !cv) {
         cv = document.createElement('canvas'); cv.className = 'ny-cozy-bg'; cv.setAttribute('aria-hidden', 'true');
@@ -651,21 +655,21 @@
       } else if (!st.on && cv) {
         sc.stop(); cv.remove(); cv = null; document.documentElement.classList.remove('ny-cozy');
       }
-      btn.classList.toggle('off', !st.on);
-      btn.textContent = st.on ? T('🔥 Уютный фон: вкл', '🔥 Cozy background: on') : T('🔥 Уютный фон: выкл', '🔥 Cozy background: off');
-      btn.title = T('Награда за все 10 новогодних квестов', 'Reward for all 10 New Year quests');
     };
-    btn.addEventListener('click', () => { st.on = !st.on; save(); apply(); });
+    // переключили в настройках в другой вкладке — обновляемся сразу
+    addEventListener('storage', (e) => { if (e.key === KEY) { st = state(); apply(); } });
+    // вернулись на страницу из истории (кнопка «назад» из настроек)
+    addEventListener('pageshow', () => { st = state(); apply(); });
 
     const mount = () => {
-      document.body.appendChild(btn); apply();
+      apply();
       if (!st.seen) {
-        st.seen = true; save();
+        st.seen = true; saveState(st);
         const w = document.createElement('div'); w.className = 'ny-cozy-win'; w.setAttribute('translate', 'no'); w.dataset.i18nSkip = '';
         w.innerHTML = `<div class="ny-cozy-card" role="dialog" aria-modal="true"><div class="big">🏆</div>
           <h2>${T('Все 10 новогодних квестов пройдены!', 'All 10 New Year quests complete!')}</h2>
-          <p>${T('Твоя супер-награда — уютный новогодний фон: камин, ёлка, снеговик за окном и праздничный стол. Его можно выключить кнопкой внизу слева.',
-            'Your super reward is a cozy New Year background: a fireplace, a tree, a snowman outside and a festive table. Turn it off with the button in the bottom left.')}</p>
+          <p>${T('Твоя супер-награда — уютный новогодний фон: камин, ёлка, снеговик за окном и праздничный стол. Включить и выключить его можно в Настройках → Тема.',
+            'Your super reward is a cozy New Year background: a fireplace, a tree, a snowman outside and a festive table. Turn it on or off in Settings → Theme.')}</p>
           <button type="button">${T('Ура!', 'Hooray!')}</button></div>`;
         const close = () => w.remove();
         w.querySelector('button').addEventListener('click', close);
@@ -676,6 +680,6 @@
     if (document.body) mount(); else addEventListener('DOMContentLoaded', mount);
   }
 
-  window.FreasyCozy = { scene };
+  window.FreasyCozy = { scene, earned, isOn: () => state().on, setOn };
   if (SCRIPT && SCRIPT.hasAttribute('data-catalog')) catalog();
 })();

@@ -7,6 +7,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111321">
 <script src="../shared/theme.js?v=1"></script>
+<script src="../shared/newyear.js?v=3"></script>
+<script src="../shared/newyear-cozy.js?v=2"></script>
   <title>Настройки — FreasyGames</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -43,6 +45,16 @@
     .tab[aria-selected=true] { background: var(--accent); color: var(--on-accent); }
 
     .page[hidden] { display: none; }
+    .cozy { display: grid; grid-template-columns: minmax(0, 260px) 1fr; gap: 18px; align-items: center; }
+    .cozy canvas { width: 100%; aspect-ratio: 16 / 10; border-radius: 16px; border: 1px solid #ffcf4a55; display: block; background: #12080b; }
+    .cozy .badge { display: inline-block; margin-bottom: 8px; padding: 4px 10px; border-radius: 99px; font-size: 12px; font-weight: 800; color: #2b1600; background: linear-gradient(135deg, #ffe27a, #ffb84a); }
+    .switch { display: inline-flex; align-items: center; gap: 12px; cursor: pointer; font-weight: 800; font-size: 15px; user-select: none; }
+    .switch input { appearance: none; -webkit-appearance: none; margin: 0; width: 52px; height: 30px; border-radius: 99px; background: var(--line-2); position: relative; cursor: pointer; transition: background .2s; flex: none; }
+    .switch input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .2s; box-shadow: 0 2px 6px #0005; }
+    .switch input:checked { background: linear-gradient(135deg, #ffcf4a, #ff8a3d); }
+    .switch input:checked::after { transform: translateX(22px); }
+    .switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    @media (max-width: 560px) { .cozy { grid-template-columns: 1fr; } }
     .panel { background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 22px; margin-bottom: 16px; box-shadow: 0 20px 50px #0002; }
     .panel h2 { margin: 0 0 4px; font-size: 21px; letter-spacing: -.03em; }
     .panel .sub { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.55; }
@@ -209,6 +221,18 @@
 
     <!-- ================= ТЕМА ================= -->
     <div class="page" id="page-theme">
+      <section class="panel" id="cozy-panel" hidden>
+        <div class="cozy">
+          <canvas id="cozy-pv" aria-hidden="true"></canvas>
+          <div>
+            <span class="badge">🏆 Награда за 10 новогодних квестов</span>
+            <h2>Уютный новогодний фон</h2>
+            <p class="sub">Камин, ёлка, снеговик за окном и праздничный стол — за играми каталогов FreasyGames и FreasyGames 3D.</p>
+            <label class="switch"><input type="checkbox" id="cozy-on" role="switch"><span id="cozy-state">Включён</span></label>
+          </div>
+        </div>
+      </section>
+
       <section class="panel">
         <h2>Готовые темы</h2>
         <p class="sub">Выбери шаблон — сайт сразу перекрасится. Цвета любого шаблона можно поменять ниже.</p>
@@ -379,6 +403,19 @@
       b.setAttribute('aria-pressed', String(b.dataset.lang === (I ? I.lang : 'en')));
       b.addEventListener('click', () => { if (I && I.lang !== b.dataset.lang) I.set(b.dataset.lang); });
     });
+
+    // ================= НОВОГОДНИЙ ФОН (награда) =================
+    (() => {
+      const C = window.FreasyCozy;
+      if (!C || !C.earned()) return;
+      const box = $('#cozy-on'), lbl = $('#cozy-state');
+      $('#cozy-panel').hidden = false;
+      C.scene($('#cozy-pv'), { maxDpr: 1.25 });
+      const render = () => { box.checked = C.isOn(); lbl.textContent = box.checked ? 'Включён' : 'Выключен'; };
+      box.addEventListener('change', () => { C.setOn(box.checked); render(); });
+      addEventListener('storage', (e) => { if (e.key === 'freasy-ny27-cozy') render(); });
+      render();
+    })();
 
     // ================= ТЕМА =================
     let theme = T.get() || { preset: 'night', base: 'night', colors: { ...T.PRESETS.night }, wallpaper: null, dim: 0.45, cards: 0.85, blur: 8 };
