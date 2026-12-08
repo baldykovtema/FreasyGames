@@ -921,5 +921,21 @@ FreasyI18n.add({
 "Играть: Сосульки 3D": "Play: Icicles 3D",
 "Свечи 3D": "Candles 3D",
 "Объёмный кирпичный дом в заснеженном дворе под луной: в окнах задёргиваются шторы и загораются свечи, а на крыше вспыхивает гирлянда. Те же уровни и звёзды, что в 2D.": "A 3D brick house in a snowy yard under the moon: curtains close and candles light up in the windows, and a garland flashes on the roof. Same levels and stars as in 2D.",
-"Играть: Свечи 3D": "Play: Candles 3D"
+"Играть: Свечи 3D": "Play: Candles 3D",
+"76 бесплатных игр": "76 free games",
+"Ледокол": "Icebreaker",
+"Скриншот Ледокола: красный ледокол прорубает канал в сплошном льду северного пролива, вокруг льдины, айсберг, полярник с палаткой на льдине и спасательный круг": "Icebreaker screenshot: a red icebreaker cuts a channel through solid ice in a northern strait, with floes, an iceberg, a polar explorer with a tent on a floe and a life ring around it",
+"Веди красный ледокол по северному проливу. Расталкивай льдины, прорубай канал в сплошном льду, обходи айсберги и спасай полярников с дрейфующих льдин.": "Steer a red icebreaker through a northern strait. Shove floes aside, cut a channel through solid ice, steer clear of icebergs and rescue polar explorers from drifting floes.",
+"Открыть Ледокол в новой вкладке": "Open Icebreaker in a new tab",
+"Свитер": "Sweater",
+"Скриншот Свитера: зелёный новогодний свитер, на груди узор из красных и белых вязаных петель, по краям счётчики петель": "Sweater screenshot: a green New Year sweater with a pattern of red and white knitted stitches on the chest and stitch counters along the edges",
+"Довяжи новогодний узор красными и белыми петлями: не больше двух одинаковых подряд, поровну каждого цвета в ряду и столбце, и ни один ряд не повторяется. У каждого уровня одно решение.": "Finish knitting a New Year pattern in red and white stitches: no more than two of the same in a row, equal numbers of each colour in every row and column, and no row repeats. Every level has exactly one solution.",
+"Открыть Свитер в новой вкладке": "Open Sweater in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже шестьдесят две игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Sixty-two games already, with more to come.",
+"Салют 3D": "Fireworks 3D",
+"Объёмный ночной город: дома с горящими окнами, золотые купола, телебашня и большая ёлка на площади, а над крышами распускаются фейерверки и подсвечивают снег. Те же правила и рекорды, что в 2D.": "A 3D night city: houses with glowing windows, golden domes, a TV tower and a big fir tree in the square, while fireworks bloom over the roofs and light up the snow. Same rules and records as in 2D.",
+"Играть: Салют 3D": "Play: Fireworks 3D",
+"Под ёлкой 3D": "Under the Tree 3D",
+"Объёмная заснеженная поляна посреди ночного леса: под ёлками появляются коробки с лентами и бантами, вокруг сугробы, а после решения на ёлках загораются огоньки. Те же уровни и звёзды, что в 2D.": "A 3D snowy glade in the middle of a night forest: boxes with ribbons and bows appear under the firs among the snowdrifts, and once it's solved the trees light up. Same levels and stars as in 2D.",
+"Играть: Под ёлкой 3D": "Play: Under the Tree 3D"
 });

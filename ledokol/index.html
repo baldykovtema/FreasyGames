@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="ledokol"></script>
+<script src="../shared/fx.js" data-mute="ledokol-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Ледокол — FreasyGames</title>
+<meta name="description" content="Ледокол на FreasyGames: веди красный ледокол по северному проливу. Расталкивай льдины, прорубай канал в сплошном льду, обходи айсберги и спасай полярников с дрейфующих льдин.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🚢 Новая игра</div>
+    <h1><span>Ледокол</span></h1>
+    <p>Полярная ночь, северный пролив затянут льдом. Веди красный ледокол вперёд: мелкие льдины он расталкивает, а сплошной лёд прорубает, только медленнее.</p>
+    <p>Айсберги ему не по зубам — каждый удар стоит сердечка. На льдинах ждут полярники: подойди к ним вплотную, чтобы забрать на борт. Спасённые подряд умножают очки, спасательный круг чинит корпус.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · спасено за рейс: <b id="savedStart">0</b></p>
+    <button class="play" id="go" type="button">Отдать швартовы ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Веди пальцем или мышью — ледокол повернёт туда · стрелки и A/D тоже работают</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Ледокол встал во льдах</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Пройдено: <b id="distOver">0</b> м · спасено: <b id="savedOver">0</b> · льдин растолкано: <b id="floesOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · спасено за рейс: <b id="bestSavedOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё рейс ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // The strait is measured in metres: x across the channel (0…CW), y forward along the voyage.
+  const SHIP_L = 3.2, SHIP_W = 1.3, HULL_R = 0.62;
+
+  let best = +store.get('ledokol-best', 0) || 0, bestSaved = +store.get('ledokol-best-saved', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('ledokol-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('ledokol-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, u = 30, ox = 0, sy0 = 500, CW = 14;
+  // ship: {x, y, vx, v}; floe: {x, y, r, vx, vy, rot, va, shape, kind: 'floe'|'berg'|'rescue'|'santa'|'buoy', saved}
+  // sheet: solid ice {y0, y1, ch: [{x, y}] — the channel the ship has cut}
+  let state = 'start', ship = null, floes = [], sheets = [], parts = [], pops = [], smoke = [], msg = null;
+  let score = 0, bonus = 0, hearts = 3, saved = 0, combo = 1, pushed = 0, travelled = 0, time = 0, hurt = 0, endT = 0, nextY = 0, bergY = -99, sheetY = 0, tx = 7, keyDir = 0, crunchT = 0, scrape = 0;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const sfx = {
+    horn: () => { tone(110, 0.9, 'sawtooth', 0.05); tone(138, 0.9, 'sawtooth', 0.04); },
+    crunch: () => noise(0.18, 0.25, 1800 + Math.random() * 900, 'bandpass'),
+    push: (r) => { noise(0.12, 0.3, 700, 'lowpass'); tone(160 / r, 0.1, 'sine', 0.05, 0.7); },
+    crack: () => { noise(0.25, 0.5, 2600, 'bandpass'); tone(900, 0.05, 'square', 0.02, 0.5); },
+    crash: () => { noise(0.6, 0.9, 300); tone(80, 0.5, 'sawtooth', 0.07, 0.5); },
+    save: (k) => [0, 4, 7, 12].forEach((s, i) => tone(523 * Math.pow(2, (s + Math.min(12, k * 2)) / 12), 0.12, 'triangle', 0.05, 1, i * 0.06)),
+    heal: () => [0, 7, 12].forEach((s, i) => tone(659 * Math.pow(2, s / 12), 0.15, 'sine', 0.05, 1, i * 0.08)),
+    miss: () => tone(300, 0.25, 'triangle', 0.035, 0.6),
+    scrape: () => noise(0.15, 0.2, 400, 'bandpass'),
+  };
+
+  // ——— The strait ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // the shores wind a little, so the channel is never a straight line
+  const wl = (y) => 0.35 + 0.35 * Math.sin(y * 0.21) + 0.25 * Math.sin(y * 0.57 + 2) + 0.4;
+  const wr = (y) => CW - (0.35 + 0.35 * Math.sin(y * 0.19 + 1) + 0.25 * Math.sin(y * 0.63) + 0.4);
+  const shape = (n = 9) => Array.from({ length: n }, () => rnd(0.78, 1.12));
+  function addFloe(kind, x, y, r) {
+    const f = { x, y, r, vx: 0, vy: 0, rot: Math.random() * 6.28, va: rnd(-0.1, 0.1), shape: shape(kind === 'berg' ? 8 : 10), kind, saved: false, ph: Math.random() * 6 };
+    floes.push(f); return f;
+  }
+  const inSheetAt = (y, pad = 0) => sheets.some((s) => y > s.y0 - pad && y < s.y1 + pad);
+  function spawnRow(y) {
+    const d = y - 10, L = wl(y) + 0.6, R = wr(y) - 0.6;
+    // solid ice: a band across the whole strait the ship has to cut through
+    if (d > 160 && y > sheetY && Math.random() < 0.07) {
+      const len = rnd(12, 18 + Math.min(14, d / 100)); sheets.push({ y0: y, y1: y + len, ch: [], seed: Math.random() * 100 }); sheetY = y + len + rnd(35, 60);
+    }
+    const sheet = inSheetAt(y, 1.5);
+    const pBerg = 0.12 + Math.min(0.2, d / 2500), r = Math.random();
+    if (r < pBerg && y - bergY > 4.5 && d > 25) {
+      bergY = y; const rr = rnd(1.2, 1.7 + Math.min(0.6, d / 1500)); addFloe('berg', rnd(L + rr * 0.5, R - rr * 0.5), y, rr); return;
+    }
+    if (r < pBerg + 0.09 && d > 15) { addFloe(d > 600 && Math.random() < 0.06 ? 'santa' : 'rescue', rnd(L + 1, R - 1), y, 1.05); return; }
+    if (r < pBerg + 0.115 && d > 250) { addFloe('buoy', rnd(L + 0.5, R - 0.5), y, 0.42); return; }
+    if (sheet) return;
+    const n = 1 + Math.floor(Math.random() * (d > 200 ? 4 : 3));
+    for (let k = 0; k < n; k++) { const rr = rnd(0.45, 1.1); addFloe('floe', rnd(L + rr, R - rr), y + rnd(-0.8, 0.8), rr); }
+  }
+
+  // ——— Game ———
+  function reset() {
+    layout();
+    ship = { x: CW / 2, y: 10, vx: 0, v: 4 }; tx = ship.x;
+    floes = []; sheets = []; parts = []; pops = []; smoke = []; msg = null;
+    score = 0; bonus = 0; hearts = 3; saved = 0; combo = 1; pushed = 0; travelled = 0; hurt = 0; endT = 0; nextY = 22; bergY = -99; sheetY = 0; crunchT = 0; scrape = 0;
+    // the harbour: a few floes to warm up on
+    for (let y = 14; y < 22; y += 2.5) addFloe('floe', rnd(wl(y) + 1, wr(y) - 1), y, rnd(0.5, 0.9));
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function start() { unlockAudio(); reset(); state = 'play'; $('start').hidden = true; $('over').hidden = true; sfx.horn(); say('Полный вперёд!', '#ffffff', 'спасай полярников, обходи айсберги'); }
+  function over() {
+    state = 'over';
+    const run = { new_score: score, new_saved: saved }, record = score > best;
+    if (record) { best = score; store.set('ledokol-best', best); runs.score = run; if (score) setTimeout(() => FX.record(), 400); }
+    if (saved > bestSaved) { bestSaved = saved; store.set('ledokol-best-saved', bestSaved); runs.saved = run; }
+    store.set('ledokol-runs', JSON.stringify(runs));
+    if (score) lb.submit(run);
+    FX.over();
+    $('final').textContent = score;
+    $('overText').innerHTML = (record && score ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('distOver').textContent = Math.floor(travelled); $('savedOver').textContent = saved; $('floesOver').textContent = pushed;
+    showBests(); $('over').hidden = false;
+  }
+  function burstAt(x, y, n, col, sp = 3) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, v = rnd(0.5, sp); parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.4, 0.9), c: col, s: rnd(1.5, 3.5) }); } }
+  function rescue(f) {
+    f.saved = true;
+    if (f.kind === 'buoy') {
+      f.gone = true;
+      if (hearts < 3) { hearts++; sfx.heal(); say('Корпус залатан', '#5df2a5', '❤'.repeat(hearts)); pops.push({ x: f.x, y: f.y, text: '+❤', color: '#5df2a5', t: 0 }); }
+      else { bonus += 50; sfx.heal(); pops.push({ x: f.x, y: f.y, text: '+50', color: '#ffffff', t: 0 }); }
+      return;
+    }
+    const pts = (f.kind === 'santa' ? 500 : 100) * combo; bonus += pts; saved++; sfx.save(combo);
+    pops.push({ x: f.x, y: f.y + 0.6, text: `+${pts}`, color: f.kind === 'santa' ? '#ffd23f' : '#ffffff', t: 0 });
+    burstAt(f.x, f.y, 18, f.kind === 'santa' ? '#ffd23f' : '#ff8a2b');
+    if (f.kind === 'santa') { say('Дед Мороз на борту!', '#ffd23f', `+${pts}`); FX.on('combo', 4, SX(f.x), SY(f.y)); }
+    else if (combo >= 2) { say(`Спасено подряд: ${combo}`, '#ffd23f', `×${combo}`); if (combo >= 3) FX.on('combo', Math.min(5, combo), SX(f.x), SY(f.y)); }
+    combo = Math.min(5, combo + 1);
+    // the floe stays behind with the flag, and becomes an ordinary floe
+    f.kind = 'floe'; f.flag = true;
+  }
+  function crash(f, nx, ny) {
+    if (hurt > 0 || endT > 0) return;
+    hearts--; hurt = 1.6; combo = 1; sfx.crash(); FX.shake(10, 320);
+    ship.v *= 0.35; ship.vx = (nx >= 0 ? 1 : -1) * 4.5; tx = clamp(ship.x + (nx >= 0 ? 2.5 : -2.5), wl(ship.y) + 0.8, wr(ship.y) - 0.8);
+    burstAt(ship.x + nx * 0.6, ship.y + ny * 0.6, 26, '#dff3ff', 5);
+    say(hearts > 0 ? 'Пробоина!' : 'Корпус не выдержал', '#ff9a9a', hearts > 0 ? '❤'.repeat(hearts) : '');
+    if (hearts <= 0) endT = 1.3;
+  }
+  // the hull as three circles: bow, middle and stern
+  function hull() {
+    const a = Math.atan2(ship.vx, Math.max(1, ship.v)), sx = Math.sin(a), cy = Math.cos(a);
+    return [-1.05, 0, 1.05].map((k) => [ship.x + sx * k, ship.y + cy * k]);
+  }
+
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.94; p.vy *= 0.94; } parts = parts.filter((p) => p.t < p.life);
+    for (const p of smoke) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; } smoke = smoke.filter((p) => p.t < 2.2);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    if (state !== 'play') return;
+    if (endT > 0) { endT -= dt; ship.v *= Math.pow(0.3, dt); ship.y += ship.v * dt; if (endT <= 0) over(); return; }
+    hurt = Math.max(0, hurt - dt);
+    const inSheet = sheets.some((s) => ship.y + 1.5 > s.y0 && ship.y - 1.5 < s.y1);
+    const base = 4.6 + Math.min(3.6, travelled / 320), want = base * (inSheet ? 0.6 : 1);
+    ship.v += (want - ship.v) * Math.min(1, dt * (ship.v > want ? 3 : 0.7));
+    // steering: the ship turns towards the finger, but not faster than a ship can
+    if (keyDir) tx = clamp(tx + keyDir * 9 * dt, 0, CW);
+    const wv = clamp((tx - ship.x) * 3.2, -5.5, 5.5); ship.vx += (wv - ship.vx) * Math.min(1, dt * 5);
+    const y0 = ship.y; ship.x += ship.vx * dt; ship.y += ship.v * dt; travelled += ship.y - y0;
+    const L = wl(ship.y) + SHIP_W / 2 + 0.15, R = wr(ship.y) - SHIP_W / 2 - 0.15;
+    if (ship.x < L || ship.x > R) { ship.x = clamp(ship.x, L, R); ship.vx *= -0.3; ship.v *= Math.pow(0.4, dt); scrape -= dt; if (scrape <= 0) { scrape = 0.3; sfx.scrape(); burstAt(ship.x + (ship.x <= L ? -0.6 : 0.6), ship.y, 3, '#ffffff', 2); } }
+    // the bow cuts the solid ice and leaves an open channel behind
+    for (const s of sheets) {
+      const bow = ship.y + SHIP_L / 2 - 0.2;
+      if (bow > s.y0 - 0.5 && ship.y - SHIP_L / 2 < s.y1 + 0.5) {
+        const last = s.ch[s.ch.length - 1];
+        if (!last || ship.y - last.y > 0.25) s.ch.push({ x: ship.x, y: ship.y });
+      }
+    }
+    if (inSheet) {
+      crunchT -= dt; if (crunchT <= 0) { crunchT = rnd(0.12, 0.25); sfx.crunch(); }
+      const a = Math.atan2(ship.vx, ship.v); for (let k = 0; k < 2; k++) parts.push({ x: ship.x + Math.sin(a) * 1.5 + rnd(-0.6, 0.6), y: ship.y + 1.5, vx: rnd(-3, 3), vy: rnd(-1, 1.5), t: 0, life: rnd(0.4, 0.8), c: '#ffffff', s: rnd(1.5, 3) });
+    }
+    // smoke from the funnel and foam in the wake
+    if (Math.random() < dt * 14) smoke.push({ x: ship.x + rnd(-0.1, 0.1), y: ship.y - 0.3, vx: rnd(-0.4, 0.4) - 0.5, vy: -ship.v * 0.2, t: 0, s: rnd(0.25, 0.4) });
+    if (Math.random() < dt * 30) parts.push({ x: ship.x + rnd(-0.5, 0.5), y: ship.y - 1.6, vx: rnd(-0.6, 0.6), vy: -rnd(0, 0.5), t: 0, life: rnd(0.8, 1.4), c: '#bfe0ff', s: rnd(1, 2.5) });
+
+    // floes drift, get pushed, bump each other and the shores
+    for (const f of floes) {
+      f.x += f.vx * dt; f.y += f.vy * dt; const k = Math.exp(-1.3 * dt); f.vx *= k; f.vy *= k; f.rot += f.va * dt; f.ph += dt;
+      if (f.kind === 'floe') { const l = wl(f.y) + f.r * 0.8, r = wr(f.y) - f.r * 0.8; if (f.x < l) { f.x = l; f.vx = Math.abs(f.vx) * 0.5; } if (f.x > r) { f.x = r; f.vx = -Math.abs(f.vx) * 0.5; } }
+    }
+    const moving = floes.filter((f) => f.kind === 'floe' && Math.abs(f.vx) + Math.abs(f.vy) > 0.05);
+    for (const a of moving) for (const b of floes) {
+      if (a === b || b.kind !== 'floe') continue;
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), m = (a.r + b.r) * 0.85;
+      if (d > 0.001 && d < m) { const nx = dx / d, ny = dy / d, o = (m - d) / 2; a.x -= nx * o; a.y -= ny * o; b.x += nx * o; b.y += ny * o; const rv = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny; if (rv > 0) { a.vx -= nx * rv * 0.5; a.vy -= ny * rv * 0.5; b.vx += nx * rv * 0.5; b.vy += ny * rv * 0.5; } }
+    }
+    const H3 = hull();
+    for (const f of floes) {
+      if (f.gone) continue;
+      let hit = null;
+      for (const [hx, hy] of H3) { const dx = f.x - hx, dy = f.y - hy, d = Math.hypot(dx, dy); if (d < f.r * 0.9 + HULL_R + (f.kind === 'rescue' || f.kind === 'santa' || f.kind === 'buoy' ? 0.55 : 0)) { hit = [dx / (d || 1), dy / (d || 1), d, hx, hy]; break; } }
+      if (!hit) continue;
+      const [nx, ny, d, hx, hy] = hit;
+      if ((f.kind === 'rescue' || f.kind === 'santa' || f.kind === 'buoy') && !f.saved) { rescue(f); continue; }
+      if (f.kind === 'berg') { crash(f, -nx, -ny); continue; }
+      // a small floe cracks under the bow; a bigger one is shoved aside
+      const m = f.r * 0.9 + HULL_R;
+      if (f.r < 0.62 && ship.v > 5 && !f.flag) { f.gone = true; sfx.crack(); burstAt(f.x, f.y, 14, '#eaf6ff', 3.5); bonus += 5; pushed++; pops.push({ x: f.x, y: f.y, text: '+5', color: '#bfe9ff', t: 0 }); continue; }
+      f.x = hx + nx * m; f.y = hy + ny * m;
+      const kick = 1.2 + ship.v * 0.45; f.vx = nx * kick + ship.vx * 0.6; f.vy = ny * kick * 0.6 + ship.v * 0.55; f.va = rnd(-1, 1);
+      if (!f.bumped) { f.bumped = true; pushed++; sfx.push(f.r); }
+      ship.v *= 1 - Math.min(0.06, 0.035 * f.r);
+    }
+    // what slipped past behind the stern
+    for (const f of floes) if (!f.gone && f.y < ship.y - 4 && !f.saved && (f.kind === 'rescue' || f.kind === 'santa')) { f.saved = true; combo = 1; sfx.miss(); pops.push({ x: clamp(f.x, 1, CW - 1), y: ship.y - 1.5, text: 'Полярник остался на льдине', color: '#bfe9ff', t: 0 }); }
+    floes = floes.filter((f) => !f.gone && f.y > ship.y - 14);
+    sheets = sheets.filter((s) => s.y1 > ship.y - 14);
+    while (nextY < ship.y + viewAhead() + 3) { spawnRow(nextY); nextY += Math.max(1.5, rnd(2.2, 3.4) - Math.min(1, travelled / 1500)); }
+    score = Math.floor(travelled) + bonus;
+    const leg = Math.floor(travelled / 500);
+    if (leg > (update.leg || 0)) { update.leg = leg; say(`${leg * 500} м`, '#ffffff', leg === 1 ? 'дальше чаще айсберги' : 'лёд становится толще'); }
+  }
+
+  // ——— Drawing ———
+  const SX = (x) => ox + x * u, SY = (y) => sy0 - (y - ship.y) * u;
+  const viewAhead = () => sy0 / u;
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  function layout() {
+    u = clamp(H / 26, 18, 40); CW = clamp((W - 24) / u, 9, 18); ox = (W - CW * u) / 2; sy0 = H * 0.74;
+  }
+  function floePath(f, k = 1, dx = 0, dy = 0) {
+    const n = f.shape.length, cx = SX(f.x) + dx, cy = SY(f.y) + dy;
+    g.beginPath();
+    for (let i = 0; i < n; i++) { const a = f.rot + i / n * 6.283, r = f.r * f.shape[i] * u * k; const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r * 0.92; if (i) g.lineTo(x, y); else g.moveTo(x, y); }
+    g.closePath();
+  }
+  function drawFloe(f) {
+    const bob = Math.sin(f.ph * 1.6) * 0.6;
+    g.fillStyle = '#0a2440'; floePath(f, 1.02, 2, 4 + bob); g.fill();
+    if (f.kind === 'berg') {
+      // a berg stands high out of the water: a dark side, a white top and blue facets
+      g.fillStyle = '#6f9cc8'; floePath(f, 1, 0, 6); g.fill();
+      g.fillStyle = '#e9f5ff'; floePath(f, 0.98, 0, -4); g.fill();
+      g.fillStyle = '#bcdcf6'; floePath(f, 0.6, f.r * u * 0.18, 0); g.fill();
+      g.fillStyle = '#ffffff'; floePath(f, 0.38, -f.r * u * 0.2, -f.r * u * 0.25); g.fill();
+      return;
+    }
+    if (f.kind === 'buoy') {
+      const x = SX(f.x), y = SY(f.y) + bob, r = 0.42 * u;
+      g.lineWidth = r * 0.55; for (let k = 0; k < 4; k++) { g.strokeStyle = k % 2 ? '#ffffff' : '#ff3b3b'; g.beginPath(); g.arc(x, y, r * 0.7, k * 1.571 + time, (k + 1) * 1.571 + time); g.stroke(); }
+      return;
+    }
+    g.fillStyle = '#a9cdee'; floePath(f, 1, 0, 2 + bob); g.fill();
+    g.fillStyle = '#eef8ff'; floePath(f, 0.94, 0, bob); g.fill();
+    g.fillStyle = '#ffffff'; floePath(f, 0.5, -f.r * u * 0.15, -f.r * u * 0.18 + bob); g.fill();
+    const x = SX(f.x), y = SY(f.y) + bob;
+    if (f.flag || f.kind === 'rescue' || f.kind === 'santa') { g.strokeStyle = '#2b2d3d'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x + 0.45 * u, y + 0.1 * u); g.lineTo(x + 0.45 * u, y - 0.65 * u); g.stroke(); g.fillStyle = '#e0303f'; g.beginPath(); g.moveTo(x + 0.45 * u, y - 0.65 * u); g.lineTo(x + 0.85 * u, y - 0.52 * u); g.lineTo(x + 0.45 * u, y - 0.4 * u); g.fill(); }
+    if (f.kind === 'rescue') {
+      // a little orange tent and a polar explorer waving both arms
+      g.fillStyle = '#ff8a2b'; g.beginPath(); g.moveTo(x - 0.65 * u, y + 0.25 * u); g.lineTo(x - 0.3 * u, y - 0.25 * u); g.lineTo(x + 0.05 * u, y + 0.25 * u); g.fill();
+      g.fillStyle = '#7a3a10'; g.beginPath(); g.moveTo(x - 0.36 * u, y + 0.25 * u); g.lineTo(x - 0.3 * u, y); g.lineTo(x - 0.24 * u, y + 0.25 * u); g.fill();
+      person(x + 0.15 * u, y + 0.05 * u, '#ff6a1a', '#ffffff', false);
+    } else if (f.kind === 'santa') person(x, y, '#e0303f', '#ffffff', true);
+  }
+  function person(x, y, coat, trim, santa) {
+    const s = u / 24, wave = Math.sin(time * 9) * 0.6;
+    g.lineCap = 'round'; g.strokeStyle = coat; g.lineWidth = 3 * s;
+    g.beginPath(); g.moveTo(x - 4 * s, y - 6 * s); g.lineTo(x - 9 * s, y - 13 * s + wave * 4 * s); g.moveTo(x + 4 * s, y - 6 * s); g.lineTo(x + 9 * s, y - 13 * s - wave * 4 * s); g.stroke();
+    g.fillStyle = coat; rr(x - 5 * s, y - 8 * s, 10 * s, 12 * s, 4 * s); g.fill();
+    g.fillStyle = trim; g.fillRect(x - 5 * s, y + 1 * s, 10 * s, 2 * s);
+    g.fillStyle = '#f1c7a3'; g.beginPath(); g.arc(x, y - 11 * s, 3.6 * s, 0, 7); g.fill();
+    g.fillStyle = trim; g.beginPath(); g.arc(x, y - 11 * s, 4.6 * s, Math.PI * 1.05, Math.PI * 1.95); g.fill();
+    if (santa) { g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x, y - 8.5 * s, 3.4 * s, 0, Math.PI); g.fill(); g.fillStyle = '#c4202f'; g.beginPath(); g.moveTo(x - 4 * s, y - 13 * s); g.lineTo(x + 6 * s, y - 19 * s); g.lineTo(x + 4 * s, y - 13 * s); g.fill(); g.fillStyle = '#8a5a2b'; g.beginPath(); g.arc(x - 9 * s, y - 1 * s, 4.5 * s, 0, 7); g.fill(); }
+  }
+  function drawShip() {
+    const x = SX(ship.x), y = SY(ship.y), a = Math.atan2(ship.vx, Math.max(1, ship.v)), L = SHIP_L * u, w = SHIP_W * u;
+    if (hurt > 0 && Math.floor(hurt * 10) % 2) return;
+    g.save(); g.translate(x, y); g.rotate(a);
+    g.fillStyle = '#00000055'; g.beginPath(); g.ellipse(3, 5, w * 0.6, L * 0.52, 0, 0, 7); g.fill();
+    // the red hull with a sharp ice-breaking bow
+    g.fillStyle = '#c4202f'; g.beginPath(); g.moveTo(0, -L / 2); g.quadraticCurveTo(w * 0.62, -L * 0.25, w / 2, L * 0.38); g.lineTo(w * 0.38, L / 2); g.lineTo(-w * 0.38, L / 2); g.lineTo(-w / 2, L * 0.38); g.quadraticCurveTo(-w * 0.62, -L * 0.25, 0, -L / 2); g.fill();
+    g.fillStyle = '#2b2d3d'; g.beginPath(); g.moveTo(0, -L / 2 + 3); g.quadraticCurveTo(w * 0.48, -L * 0.24, w * 0.4, L * 0.36); g.lineTo(-w * 0.4, L * 0.36); g.quadraticCurveTo(-w * 0.48, -L * 0.24, 0, -L / 2 + 3); g.fill();
+    g.fillStyle = '#e8eef8'; g.beginPath(); g.moveTo(0, -L / 2 + 6); g.quadraticCurveTo(w * 0.4, -L * 0.24, w * 0.34, L * 0.34); g.lineTo(-w * 0.34, L * 0.34); g.quadraticCurveTo(-w * 0.4, -L * 0.24, 0, -L / 2 + 6); g.fill();
+    g.fillStyle = '#c4202f'; g.fillRect(-w * 0.12, -L * 0.36, w * 0.24, w * 0.24);
+    // the bridge with lit windows, the funnel and the helicopter pad
+    g.fillStyle = '#ffffff'; rr(-w * 0.3, -L * 0.08, w * 0.6, L * 0.26, 3); g.fill();
+    g.fillStyle = '#ffcf73'; for (let k = -2; k <= 2; k++) g.fillRect(k * w * 0.1 - 2, -L * 0.07, 4, 3);
+    g.fillStyle = '#ffd23f'; g.beginPath(); g.ellipse(0, L * 0.1, w * 0.14, w * 0.17, 0, 0, 7); g.fill(); g.fillStyle = '#2b2d3d'; g.beginPath(); g.ellipse(0, L * 0.1, w * 0.07, w * 0.09, 0, 0, 7); g.fill();
+    g.strokeStyle = '#ffd23f'; g.lineWidth = 1.5; g.beginPath(); g.arc(0, L * 0.29, w * 0.17, 0, 7); g.stroke();
+    g.restore();
+    // the searchlight ahead
+    const gr = g.createRadialGradient(x + Math.sin(a) * L * 1.2, y - Math.cos(a) * L * 1.2, 2, x + Math.sin(a) * L * 1.2, y - Math.cos(a) * L * 1.2, L * 1.1);
+    gr.addColorStop(0, '#fff6c822'); gr.addColorStop(1, '#fff6c800'); g.fillStyle = gr; g.fillRect(x - L * 2, y - L * 2.6, L * 4, L * 2.4);
+  }
+  function shoreSide(side) {
+    // snow, dark rocks, firs and here and there a polar station with lit windows
+    const yTop = ship.y + viewAhead() + 2, yBot = ship.y - (H - sy0) / u - 2, step = 0.5;
+    g.fillStyle = '#e8f1fb'; g.beginPath();
+    const ex = side < 0 ? 0 : W; g.moveTo(ex, SY(yBot));
+    for (let y = yBot; y <= yTop; y += step) g.lineTo(SX(side < 0 ? wl(y) - 0.4 : wr(y) + 0.4), SY(y));
+    g.lineTo(ex, SY(yTop)); g.closePath(); g.fill();
+    g.fillStyle = '#5a6a86'; g.beginPath(); g.moveTo(SX(side < 0 ? wl(yBot) - 0.4 : wr(yBot) + 0.4), SY(yBot));
+    for (let y = yBot; y <= yTop; y += step) g.lineTo(SX(side < 0 ? wl(y) : wr(y)), SY(y));
+    for (let y = yTop; y >= yBot; y -= step) g.lineTo(SX(side < 0 ? wl(y) - 0.45 : wr(y) + 0.45), SY(y));
+    g.fill();
+    for (let k = Math.floor(yBot / 3); k < yTop / 3; k++) {
+      const h = hash(k * 2 + (side > 0 ? 7 : 0)), y = k * 3 + h * 2, edge = side < 0 ? wl(y) - 0.6 : wr(y) + 0.6, room = side < 0 ? SX(edge) : W - SX(edge);
+      if (room < u * 1.2) continue;
+      const x = SX(edge) + side * (0.6 + hash(k + 3) * Math.min(room / u - 1, 6)) * u, yy = SY(y);
+      if (h < 0.55) { const s = (0.6 + hash(k + 9) * 0.5) * u; g.fillStyle = '#1f4a40'; g.beginPath(); g.moveTo(x, yy - s); g.lineTo(x - s * 0.5, yy + s * 0.3); g.lineTo(x + s * 0.5, yy + s * 0.3); g.fill(); g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(x, yy - s); g.lineTo(x - s * 0.22, yy - s * 0.5); g.lineTo(x + s * 0.2, yy - s * 0.52); g.fill(); }
+      else if (h < 0.7) { g.fillStyle = '#8796b0'; g.beginPath(); g.ellipse(x, yy, u * 0.5, u * 0.35, 0, 0, 7); g.fill(); g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(x - 2, yy - u * 0.12, u * 0.35, u * 0.18, 0, 0, 7); g.fill(); }
+      else if (h < 0.8) {
+        const w = u * 1.6, hh = u * 1; g.fillStyle = '#c4202f'; g.fillRect(x - w / 2, yy - hh / 2, w, hh); g.fillStyle = '#ffffff'; g.fillRect(x - w / 2 - 2, yy - hh / 2 - 3, w + 4, 5);
+        g.fillStyle = '#ffcf73'; for (let i = 0; i < 3; i++) g.fillRect(x - w / 2 + 5 + i * (w - 10) / 2.5, yy - 3, 5, 5);
+      } else if (h < 0.84) {
+        // a lighthouse, its beam sweeping across the strait
+        g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x, yy, u * 0.35, 0, 7); g.fill(); g.fillStyle = '#e0303f'; g.beginPath(); g.arc(x, yy, u * 0.22, 0, 7); g.fill();
+        const a = time * 1.4 + k; g.fillStyle = '#fff6c818'; g.beginPath(); g.moveTo(x, yy); g.arc(x, yy, u * 9, a, a + 0.25); g.fill();
+      } else if (h < 0.9) { g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(x, yy, u * 0.45, u * 0.25, 0, 0, 7); g.fill(); g.beginPath(); g.arc(x + side * u * 0.4, yy - u * 0.12, u * 0.16, 0, 7); g.fill(); g.fillStyle = '#2b2d3d'; g.beginPath(); g.arc(x + side * u * 0.52, yy - u * 0.14, 1.6, 0, 7); g.fill(); }
+    }
+  }
+  function drawSheet(s) {
+    const L = (y) => wl(y) - 0.2, R = (y) => wr(y) + 0.2, top = Math.min(s.y1, ship.y + viewAhead() + 2), bot = Math.max(s.y0, ship.y - 12);
+    if (top < bot) return;
+    g.save();
+    g.beginPath(); g.moveTo(SX(L(bot)), SY(s.y0 + (bot > s.y0 ? bot - s.y0 : 0)));
+    const jag = (y, k) => y + Math.sin(k * 1.7 + s.seed) * 0.35;
+    for (let x = L(s.y0); x <= R(s.y0); x += 0.6) g.lineTo(SX(x), SY(bot === s.y0 ? jag(s.y0, x) : bot));
+    for (let y = bot; y <= top; y += 0.6) g.lineTo(SX(R(y)), SY(y));
+    for (let x = R(s.y1); x >= L(s.y1); x -= 0.6) g.lineTo(SX(x), SY(top === s.y1 ? jag(s.y1, x * 1.3) : top));
+    for (let y = top; y >= bot; y -= 0.6) g.lineTo(SX(L(y)), SY(y));
+    g.closePath(); g.fillStyle = '#d7e9fa'; g.fill(); g.clip();
+    g.strokeStyle = '#b7d3ee'; g.lineWidth = 1.2; g.beginPath();
+    for (let k = Math.floor(bot); k < top; k += 2) { const x = L(k) + hash(k + s.seed) * (R(k) - L(k)); g.moveTo(SX(x), SY(k)); g.lineTo(SX(x + 1.2), SY(k + 0.8)); g.lineTo(SX(x + 0.6), SY(k + 1.9)); }
+    g.stroke();
+    // the channel: open dark water with broken ice along its edges
+    if (s.ch.length) {
+      const pts = [{ x: s.ch[0].x, y: s.ch[0].y - 3 }, ...s.ch];
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      g.strokeStyle = '#9fc4e6'; g.lineWidth = (SHIP_W + 0.6) * u; g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(SX(p.x), SY(p.y)) : g.moveTo(SX(p.x), SY(p.y)))); g.stroke();
+      g.strokeStyle = '#123a63'; g.lineWidth = (SHIP_W + 0.25) * u; g.stroke();
+      g.fillStyle = '#e8f4ff'; for (let i = 1; i < s.ch.length; i += 2) { const p = s.ch[i], h = hash(i + s.seed); g.fillRect(SX(p.x + (h - 0.5) * SHIP_W), SY(p.y), 3 + h * 4, 3 + h * 3); }
+    }
+    g.restore();
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#0e3157'; g.fillRect(0, 0, W, H);
+    if (!ship) return;
+    // ripples drift past with the ship
+    g.strokeStyle = '#ffffff14'; g.lineWidth = 2; g.beginPath();
+    const yTop = ship.y + viewAhead() + 2, yBot = ship.y - (H - sy0) / u - 2;
+    for (let k = Math.floor(yBot); k < yTop; k++) for (let j = 0; j < 3; j++) { const h = hash(k * 3 + j), x = h * CW, y = k + hash(k * 5 + j) ; g.moveTo(SX(x), SY(y)); g.quadraticCurveTo(SX(x + 0.4), SY(y) - 3, SX(x + 0.8), SY(y)); }
+    g.stroke();
+    for (const s of sheets) drawSheet(s);
+    for (const f of floes) if (f.kind === 'floe') drawFloe(f);
+    for (const p of parts) { g.globalAlpha = Math.min(1, (1 - p.t / p.life) * 1.5); g.fillStyle = p.c; g.fillRect(SX(p.x) - p.s / 2, SY(p.y) - p.s / 2, p.s, p.s); } g.globalAlpha = 1;
+    for (const f of floes) if (f.kind !== 'floe') drawFloe(f);
+    if (state !== 'start') drawShip();
+    for (const p of smoke) { g.globalAlpha = 0.22 * (1 - p.t / 2.2); g.fillStyle = '#c8cfdd'; g.beginPath(); g.arc(SX(p.x), SY(p.y), (p.s + p.t * 0.25) * u * 0.6, 0, 7); g.fill(); } g.globalAlpha = 1;
+    shoreSide(-1); shoreSide(1);
+    // falling snow over everything, and the polar night's aurora tint
+    g.fillStyle = '#ffffffb0'; for (let i = 0; i < 50; i++) { const x = ((i * 131 + Math.sin(time + i) * 20) % W + W) % W, y = ((i * 71 + time * (30 + (i % 5) * 8)) % H + H) % H; g.beginPath(); g.arc(x, y, 1 + (i % 3) * 0.5, 0, 7); g.fill(); }
+    const au = g.createLinearGradient(0, 0, 0, H * 0.35); au.addColorStop(0, `rgba(93, 242, 165, ${0.1 + 0.05 * Math.sin(time * 0.5)})`); au.addColorStop(1, 'rgba(93, 242, 165, 0)'); g.fillStyle = au; g.fillRect(0, 0, W, H * 0.35);
+    if (state === 'start') return;
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    for (const p of pops) { const x = clamp(SX(p.x), 90, W - 90), y = SY(p.y) - p.t * 30; g.globalAlpha = Math.min(1, (1.2 - p.t) * 3); g.font = `800 ${p.text.length > 6 ? 14 : 20}px Manrope, system-ui`; g.lineWidth = 5; g.strokeStyle = '#0b1e3a'; g.strokeText(p.text, x, y); g.fillStyle = p.color; g.fillText(p.text, x, y); }
+    g.globalAlpha = 1;
+    hud();
+    if (msg && msg.t < 2 && state === 'play') {
+      const a = Math.min(1, (2 - msg.t) * 3), my = H * 0.36; g.globalAlpha = a; g.font = '800 28px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#0b1e3a'; g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 24); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 24); }
+      g.globalAlpha = 1;
+    }
+  }
+  function hud() {
+    const phone = W < 560, ty0 = phone ? 92 : 40;
+    g.fillStyle = '#1d1e31d9'; rr(W / 2 - 130, ty0 - 28, 260, 58, 16); g.fill();
+    g.textAlign = 'center'; g.font = '800 26px Manrope, system-ui'; g.fillStyle = '#ffffff'; g.fillText(score, W / 2, ty0);
+    g.font = '800 12px Manrope, system-ui'; g.fillStyle = combo > 1 ? '#ffd23f' : '#bfe9ff';
+    g.fillText(`${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · ${Math.floor(travelled)} м · 🧑‍🚀 ${saved}${combo > 1 ? ` ×${combo}` : ''}`, W / 2, ty0 + 20);
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr;
+    const oldCW = CW; layout();
+    if (ship && Math.abs(oldCW - CW) > 0.01) { const k = CW / oldCW; ship.x *= k; tx *= k; for (const f of floes) f.x *= k; for (const s of sheets) for (const p of s.ch) p.x *= k; }
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('savedStart').textContent = $('bestSavedOver').textContent = bestSaved; }
+
+  const lb = FreasyLeaderboard({
+    key: 'ledokol',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за один рейс.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'saved', title: 'Спасённые', column: 'best_saved', order: 'desc', note: 'Больше всего полярников, спасённых за один рейс.', format: (v) => `🧑‍🚀 ${v}` },
+    ],
+    bests: () => [runs.score, runs.saved].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: the ship heads for the finger ———
+  let steer = null;
+  const toX = (px) => clamp((px - ox) / u, 0, CW);
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; steer = e.pointerId; tx = toX(e.clientX); try { cv.setPointerCapture(e.pointerId); } catch {} });
+  cv.addEventListener('pointermove', (e) => { if (state !== 'play') return; if (steer === e.pointerId || e.pointerType === 'mouse') tx = toX(e.clientX); });
+  const up = (e) => { if (steer === e.pointerId) steer = null; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  const keys = new Set();
+  const dirOf = () => (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0);
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') { keys.add('l'); keyDir = dirOf(); e.preventDefault(); return; }
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') { keys.add('r'); keyDir = dirOf(); e.preventDefault(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  addEventListener('keyup', (e) => {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.delete('l');
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.delete('r');
+    keyDir = dirOf();
+  });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('ledokol-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset();
+  // #preview: the ship cutting a channel through solid ice, floes shoved aside, an explorer and a berg ahead, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); msg = null; floes = []; sheets = []; parts = []; smoke = [];
+    ship.y = 420; ship.x = CW * 0.45; ship.v = 6; ship.vx = 0.8; tx = ship.x; travelled = 410; score = 1860; bonus = 1450; saved = 6; combo = 3; hearts = 2; pushed = 41; update.leg = 0;
+    const s = { y0: 413, y1: 421.5, ch: [], seed: 3 }; for (let y = 413; y <= 420; y += 0.25) s.ch.push({ x: ship.x - 0.8 * (420 - y) / 7 * 1.5, y }); sheets.push(s);
+    const add = (kind, fx, dy, r, extra) => Object.assign(addFloe(kind, wl(ship.y + dy) + fx * (wr(ship.y + dy) - wl(ship.y + dy)), ship.y + dy, r), extra);
+    add('floe', 0.15, 3.5, 0.9); add('floe', 0.75, 4.2, 0.7); add('floe', 0.55, 5.5, 1.0); add('floe', 0.3, 7, 0.6); add('floe', 0.88, 8.4, 0.95); add('floe', 0.1, 9.8, 0.75); add('floe', 0.62, 11.5, 0.55);
+    add('rescue', 0.7, 6.8, 1.05); add('berg', 0.25, 12.5, 1.8); add('buoy', 0.85, 13.5, 0.42); add('santa', 0.45, 16, 1.05); add('floe', 0.72, 15, 0.8); add('floe', 0.2, 17.5, 0.9);
+    for (let i = 0; i < 40; i++) smoke.push({ x: ship.x - i * 0.05, y: ship.y - 0.3 - i * 0.06, vx: 0, vy: 0, t: i * 0.05, s: 0.3 });
+    for (let i = 0; i < 60; i++) parts.push({ x: ship.x + rnd(-0.6, 0.6), y: ship.y - 1.6 - Math.random() * 5, vx: 0, vy: 0, t: Math.random() * 0.5, life: 1.4, c: '#bfe0ff', s: rnd(1, 2.5) });
+    pops = [{ x: ship.x + 2.5, y: ship.y + 2.5, text: '+300', color: '#ffffff', t: 0.2 }];
+    update = (dt) => { time += dt; for (const f of floes) f.ph += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__ledokol = { get state() { return state; }, get ship() { return ship; }, get floes() { return floes; }, get sheets() { return sheets; }, get score() { return score; }, get hearts() { return hearts; }, get saved() { return saved; }, get travelled() { return travelled; }, get combo() { return combo; }, get CW() { return CW; }, wl, wr, setTx: (x) => { tx = x; }, start, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

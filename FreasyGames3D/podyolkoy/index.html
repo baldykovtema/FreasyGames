@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-podyolkoy"></script>
+<script src="../../shared/fx.js" data-mute="podyolkoy-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Под ёлкой 3D — FreasyGames 3D</title>
+<meta name="description" content="Под ёлкой 3D на FreasyGames: объёмная заснеженная поляна в ночном лесу — положи под каждую ёлку по подарку так, чтобы подарки не касались. Общие уровни и рекорды с обычной игрой Под ёлкой.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 420px) { .bar { gap: 6px; } .bar button { padding: 11px 11px; font-size: 14px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button">⟲ Заново</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Под ёлкой <span>3D</span></h1>
+    <p>Объёмная заснеженная поляна посреди ночного леса. Под каждую ёлку — ровно один подарок, вплотную к ней сверху, снизу, слева или справа.</p>
+    <p>Подарки не касаются друг друга — даже углами. Числа сзади и слева говорят, сколько подарков в этом столбце и ряду. Нажми на клетку — там сугроб, ещё раз — подарок. Уровни и рекорды общие с обычной игрой Под ёлкой.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">В лес ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми — сугроб, ещё раз — подарок · веди пальцем — много сугробов · нажми на число — засыпать остаток ряда · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const BOX = [['#e0303f', '#ffd23f'], ['#3a6bff', '#ffffff'], ['#2fbf7f', '#ff4d5e'], ['#9a7bff', '#ffd23f'], ['#ff8a2b', '#3a6bff'], ['#ff6fae', '#ffffff']];
+  const sizeFor = (lv) => lv <= 2 ? 6 : lv <= 4 ? 7 : lv <= 7 ? 8 : lv <= 11 ? 9 : 10;
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('podyolkoy-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('podyolkoy-level', 1) || 1);
+  let muted = store.get('podyolkoy-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1;
+  // tree: true where a fir grows; mark: 0 empty, 1 snow (no gift), 2 gift; given: gifts placed from the start
+  let state = 'start', N = 6, tree = [], sol = [], given = [], mark = [], rowN = [], colN = [], bad = new Set(), time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, paint = null, pop = [];
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  const SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+  const sfx = {
+    snow: () => tone(700, 0.04, 'triangle', 0.02, 0.6),
+    gift: (n) => { tone(587 * Math.pow(2, SCALE[n % 11] / 12), 0.16, 'triangle', 0.05); tone(1174 * Math.pow(2, SCALE[n % 11] / 12), 0.08, 'sine', 0.02, 1, 0.04); },
+    off: () => tone(400, 0.06, 'sine', 0.03, 0.7),
+    bad: () => tone(180, 0.15, 'square', 0.03, 0.8),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => [0, 4, 7, 12, 9, 12, 16, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.05, 1, 0.05 + i * 0.08)),
+  };
+
+  // ——— Levels: gifts and trees in pairs, then gifts revealed until only one answer is left ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  const NB4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const nbs4 = (i) => { const x = i % N, y = (i / N) | 0, o = []; for (const [dx, dy] of NB4) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < N && ny < N) o.push(ny * N + nx); } return o; };
+  const touch = (i, j) => Math.abs(i % N - j % N) <= 1 && Math.abs(((i / N) | 0) - ((j / N) | 0)) <= 1;
+  // every tree gets its own gift next to it: a matching between trees and gifts
+  function matched(tr, gifts) {
+    const trees = []; for (let i = 0; i < N * N; i++) if (tr[i]) trees.push(i);
+    if (trees.length !== gifts.length) return false;
+    const owner = new Map();
+    const tryT = (t, seen) => { for (const j of nbs4(t)) { if (!gifts.includes(j) || seen.has(j)) continue; seen.add(j); if (!owner.has(j) || tryT(owner.get(j), seen)) { owner.set(j, t); return true; } } return false; };
+    return trees.every((t) => tryT(t, new Set()));
+  }
+  // another answer than q that fits the numbers and the givens, or null; 'lots' when the search runs too long
+  function otherAnswer(tr, rn, cn, giv, q) {
+    const qs = new Set(q), cand = new Array(N * N).fill(false);
+    for (let i = 0; i < N * N; i++) if (!tr[i] && nbs4(i).some((j) => tr[j])) cand[i] = true;
+    const colLeft = cn.slice(), colRest = new Array(N * N + 1).fill(null);
+    // how many candidate cells each column still has from cell i on
+    const rest = []; for (let i = N * N - 1; i >= 0; i--) { const r = (rest[i + 1] || new Array(N).fill(0)).slice(); if (cand[i]) r[i % N]++; rest[i] = r; } rest[N * N] = new Array(N).fill(0);
+    const on = new Array(N * N).fill(false), placed = []; let found = null, steps = 0, rowLeft = 0;
+    // the last cell of each tree's neighbourhood in reading order: after it the tree must have a gift
+    const lastOf = new Map(); for (let t = 0; t < N * N; t++) if (tr[t]) { const ns = nbs4(t).filter((j) => cand[j]); const l = Math.max(...ns, -1); if (!lastOf.has(l)) lastOf.set(l, []); lastOf.get(l).push(t); }
+    function rec(i) {
+      if (found || ++steps > 250000) return;
+      const x = i % N;
+      if (x === 0) { if (i > 0 && rowLeft !== 0) return; if (i === N * N) { if (placed.some((p) => !qs.has(p)) && matched(tr, placed)) found = placed.slice(); return; } rowLeft = rn[i / N]; }
+      for (let c = 0; c < N; c++) if (colLeft[c] > rest[i][c]) return;
+      if (rowLeft > 0 && rowLeft > countRow(i)) return;
+      const opts = [];
+      if (cand[i] && rowLeft > 0 && colLeft[x] > 0 && !(x > 0 && on[i - 1]) && !(i >= N && (on[i - N] || (x > 0 && on[i - N - 1]) || (x < N - 1 && on[i - N + 1])))) opts.push(true);
+      if (!giv.includes(i)) opts.push(false);
+      for (const o of opts) {
+        if (o) { on[i] = true; placed.push(i); rowLeft--; colLeft[x]--; }
+        const ok = !(lastOf.get(i) || []).some((t) => !nbs4(t).some((j) => on[j]));
+        const saved = rowLeft;
+        if (ok) rec(i + 1);
+        rowLeft = saved;
+        if (o) { on[i] = false; placed.pop(); rowLeft++; colLeft[x]++; }
+        if (found) return;
+      }
+    }
+    function countRow(i) { let n = 0; for (let k = i; k < (((i / N) | 0) + 1) * N; k++) if (cand[k]) n++; return n; }
+    rec(0);
+    return found || (steps > 250000 ? 'lots' : null);
+  }
+  function generate(seed) {
+    const r = rng(seed);
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const tr = new Array(N * N).fill(false), gifts = [], want = Math.round(N * N * 0.2);
+      for (let t = 0; t < 400 && gifts.length < want; t++) {
+        const i = Math.floor(r() * N * N);
+        if (tr[i] || gifts.some((j) => touch(i, j))) continue;
+        const free = nbs4(i).filter((j) => !tr[j] && !gifts.includes(j)); if (!free.length) continue;
+        tr[free[Math.floor(r() * free.length)]] = true; gifts.push(i);
+      }
+      if (gifts.length < want * 0.85) continue;
+      const rn = new Array(N).fill(0), cn = new Array(N).fill(0); for (const i of gifts) { rn[(i / N) | 0]++; cn[i % N]++; }
+      const giv = [];
+      for (let k = 0; k < gifts.length; k++) {
+        const alt = otherAnswer(tr, rn, cn, giv, gifts);
+        if (!alt) return { tr, q: gifts.slice().sort((a, b) => a - b), rn, cn, giv };
+        // reveal a gift the other answer does not have (or any, if the search gave up)
+        const pool = gifts.filter((i) => !giv.includes(i) && (alt === 'lots' || !alt.includes(i)));
+        if (!pool.length) break;
+        giv.push(pool[Math.floor(r() * pool.length)]);
+      }
+    }
+    return null;
+  }
+  function load(level) {
+    cur = level; store.set('podyolkoy-level', cur);
+    N = sizeFor(level);
+    let gen = null; for (let k = 0; !gen; k++) gen = generate(level * 7919 + N * 31 + 13 + k * 101);
+    tree = gen.tr; sol = gen.q; rowN = gen.rn; colN = gen.cn; given = gen.giv;
+    mark = new Array(N * N).fill(0); for (const i of given) mark[i] = 2;
+    bad = new Set(); played = 0; hints = 0; parts = []; won = 0; paint = null; pop = new Array(N * N).fill(0);
+    layout(); state = 'play'; $('win').hidden = true; check(); updateBar();
+    say(level === 1 ? 'Под каждую ёлку — подарок' : `Уровень ${level}`, '#ffffff', level === 1 ? 'числа — сколько подарков в ряду' : N > sizeFor(level - 1) ? `лес стал больше: ${N}×${N}` : '');
+  }
+  function layout() { buildGlade(); }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+
+  // ——— Moves ———
+  const giftsNow = () => { const o = []; for (let i = 0; i < N * N; i++) if (mark[i] === 2) o.push(i); return o; };
+  const rowHas = (r) => { let n = 0; for (let c = 0; c < N; c++) if (mark[r * N + c] === 2) n++; return n; };
+  const colHas = (c) => { let n = 0; for (let r = 0; r < N; r++) if (mark[r * N + c] === 2) n++; return n; };
+  function check() {
+    bad = new Set();
+    const gs = giftsNow();
+    for (let a = 0; a < gs.length; a++) for (let b = a + 1; b < gs.length; b++) if (touch(gs[a], gs[b])) { bad.add(gs[a]); bad.add(gs[b]); }
+    for (const i of gs) if (!nbs4(i).some((j) => tree[j])) bad.add(i);
+    for (let k = 0; k < N; k++) { if (rowHas(k) > rowN[k]) for (let c = 0; c < N; c++) if (mark[k * N + c] === 2) bad.add(k * N + c); if (colHas(k) > colN[k]) for (let r = 0; r < N; r++) if (mark[r * N + k] === 2) bad.add(r * N + k); }
+    if (bad.size) return false;
+    for (let k = 0; k < N; k++) if (rowHas(k) !== rowN[k] || colHas(k) !== colN[k]) return false;
+    return matched(tree, gs);
+  }
+  function setMark(i, m, quiet) {
+    if (tree[i] || given.includes(i) || mark[i] === m) return;
+    const was = mark[i]; mark[i] = m;
+    if (m === 2) { pop[i] = 1; if (!quiet) sfx.gift(giftsNow().length); for (let k = 0; k < 10; k++) parts.push({ x: cx(i), y: 0.4, z: cz(i), vx: (Math.random() - 0.5) * 1.6, vy: 1 + Math.random() * 1.5, vz: (Math.random() - 0.5) * 1.6, t: 0, life: 0.7 }); }
+    else if (!quiet) { if (m === 1) sfx.snow(); else if (was === 2) sfx.off(); }
+    const before = bad.size, done = check();
+    if (m === 2 && bad.has(i) && bad.size > before && !quiet) sfx.bad();
+    if (done) win();
+  }
+  // a tap on a number: when the row or column has all its gifts, snow covers the rest of it
+  function fillLine(kind, k) {
+    if (state !== 'play') return;
+    const cells = []; for (let j = 0; j < N; j++) cells.push(kind === 'row' ? k * N + j : j * N + k);
+    const has = kind === 'row' ? rowHas(k) : colHas(k), want = kind === 'row' ? rowN[k] : colN[k];
+    if (has !== want) { sfx.bad(); return; }
+    let any = false; for (const i of cells) if (!tree[i] && mark[i] === 0) { mark[i] = 1; any = true; }
+    if (any) sfx.snow();
+  }
+  function hint() {
+    if (state !== 'play') return;
+    let wrong = -1; for (let i = 0; i < N * N; i++) if (mark[i] === 2 && !sol.includes(i)) { wrong = i; break; }
+    const miss = sol.find((i) => mark[i] !== 2);
+    if (wrong < 0 && miss === undefined) return;
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    // first take away a gift that is in the wrong place, else put a right one
+    if (wrong >= 0) { setMark(wrong, 1, true); flash(wrong); }
+    else { setMark(miss, 2, true); flash(miss); }
+    updateBar();
+  }
+  const flashes = []; function flash(i) { flashes.push({ i, t: 0 }); }
+  const par = () => [Math.round(N * N * 0.8 + 15), Math.round(N * N * 2.2 + 40)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; paint = null;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('podyolkoy-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — все ёлки с подарками!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 1600);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    if (state === 'play' && mark.some((m, i) => m && !given.includes(i))) played += dt;
+    if (state === 'won') won += dt;
+    for (let i = 0; i < pop.length; i++) pop[i] = Math.max(0, pop[i] - dt * 4);
+    for (const f of flashes) f.t += dt; while (flashes.length && flashes[0].t > 1) flashes.shift();
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vy -= 5 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— 3D ———
+  // the glade lies on the ground: column c runs along x, row r along z (row 0 is the far one)
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Раскладывай подарки в обычной игре Под ёлкой.</p><a class="play" style="text-decoration:none;display:block" href="../../podyolkoy/">Обычная Под ёлкой ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  scene.background = canvasTex(16, 256, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#0d1638'); gr.addColorStop(1, '#2a3f78'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  scene.fog = new THREE.Fog('#24355f', 26, 70);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.3, 300);
+  scene.add(new THREE.HemisphereLight('#a8b8f0', '#3a3a60', 0.65));
+  const moonL = new THREE.DirectionalLight('#dfe6ff', 0.55); moonL.castShadow = true; moonL.shadow.mapSize.set(2048, 2048); moonL.shadow.bias = -0.0008; scene.add(moonL); scene.add(moonL.target);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const coneG = new THREE.ConeGeometry(1, 1, 10), cylG = new THREE.CylinderGeometry(1, 1, 1, 12), sphG = new THREE.SphereGeometry(1, 14, 10), boxG = new THREE.BoxGeometry(1, 1, 1);
+  const domeG = new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+  const part = (geo, mat, sx, sy, sz, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; return m; };
+  const glowTex = canvasTex(64, 64, (c) => { const gr = c.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, '#ffffffff'); gr.addColorStop(0.3, '#ffffff88'); gr.addColorStop(1, '#ffffff00'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); });
+  const snowM = M('#eef4ff', { emissive: '#4a5a90', emissiveIntensity: 0.22 });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), snowM); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  const starG = new THREE.BufferGeometry(), stP = new Float32Array(300 * 3); for (let i = 0; i < 300; i++) { stP[i * 3] = Math.random() * 160 - 80; stP[i * 3 + 1] = 10 + Math.random() * 50; stP[i * 3 + 2] = -45 - Math.random() * 10; }
+  starG.setAttribute('position', new THREE.BufferAttribute(stP, 3)); scene.add(new THREE.Points(starG, new THREE.PointsMaterial({ color: '#ffffff', size: 0.25, fog: false })));
+  const moon = new THREE.Mesh(new THREE.CircleGeometry(2, 32), new THREE.MeshBasicMaterial({ color: '#fff6d8', fog: false })); scene.add(moon);
+  const SN = 500, sPos = new Float32Array(SN * 3), sGeo = new THREE.BufferGeometry(); for (let i = 0; i < SN; i++) { sPos[i * 3] = Math.random() * 30 - 15; sPos[i * 3 + 1] = Math.random() * 7; sPos[i * 3 + 2] = Math.random() * 30 - 15; }
+  sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+  const snowfall = new THREE.Points(sGeo, new THREE.PointsMaterial({ color: '#ffffff', size: 0.07, transparent: true, opacity: 0.85 })); snowfall.frustumCulled = false; scene.add(snowfall);
+
+  const cx = (i) => i % N - N / 2 + 0.5, cz = (i) => ((i / N) | 0) - N / 2 + 0.5;
+  const glade = new THREE.Group(); scene.add(glade);
+  const fir1 = M('#1f5a48'), fir2 = M('#2a6e58'), fir3 = M('#378468'), trunkM = M('#6b4220'), capM = M('#ffffff', { emissive: '#8a96c8', emissiveIntensity: 0.25 }), starM = new THREE.MeshBasicMaterial({ color: '#ffd23f' });
+  function firMesh(s, lights) {
+    const t = new THREE.Group();
+    t.add(part(cylG, trunkM, 0.07, 0.3, 0.07, 0, 0.15, 0));
+    [[0.42, 0.5, 0.48, fir1], [0.33, 0.42, 0.78, fir2], [0.23, 0.36, 1.04, fir3]].forEach(([r, h, y, m]) => { t.add(part(coneG, m, r, h, r, 0, y, 0)); t.add(part(coneG, capM, r * 0.45, h * 0.32, r * 0.45, 0, y + h * 0.3, 0, false)); });
+    t.add(part(new THREE.OctahedronGeometry(1), starM, 0.07, 0.09, 0.03, 0, 1.3, 0, false));
+    const bl = [];
+    if (lights) for (let k = 0; k < 7; k++) { const a = k * 2.2, y = 0.42 + k * 0.1, r = 0.4 - k * 0.045; const m = new THREE.MeshBasicMaterial({ color: BOX[k % BOX.length][0] }); const b = part(sphG, m, 0.04, 0.04, 0.04, Math.cos(a) * r, y, Math.sin(a) * r, false); b.visible = false; t.add(b); bl.push(b); }
+    t.scale.setScalar(s); t.userData.bulbs = bl;
+    return t;
+  }
+  let cells = [], gladeTex = null;
+  function buildGlade() {
+    while (glade.children.length) glade.remove(glade.children[0]);
+    cells = [];
+    // the glade: a snowy board in soft squares, sunk a little into the snow
+    gladeTex = canvasTex(64 * N, 64 * N, (c, w) => {
+      const s = w / N;
+      for (let r = 0; r < N; r++) for (let k = 0; k < N; k++) { c.fillStyle = (r + k) % 2 ? '#e8f0fc' : '#f6f9ff'; c.fillRect(k * s, r * s, s, s); }
+      c.strokeStyle = '#c9d8f0'; c.lineWidth = 2; c.beginPath(); for (let k = 1; k < N; k++) { c.moveTo(k * s, 0); c.lineTo(k * s, w); c.moveTo(0, k * s); c.lineTo(w, k * s); } c.stroke();
+    });
+    const board = new THREE.Mesh(boxG, [M('#c9d8f0'), M('#c9d8f0'), new THREE.MeshLambertMaterial({ map: gladeTex }), M('#c9d8f0'), M('#c9d8f0'), M('#c9d8f0')]);
+    board.scale.set(N + 0.16, 0.12, N + 0.16); board.position.y = 0.04; board.receiveShadow = true; glade.add(board);
+    for (let i = 0; i < N * N; i++) {
+      const x = cx(i), z = cz(i), cell = { tree: null, gift: null, drift: null };
+      if (tree[i]) { cell.tree = firMesh(0.9 + ((i * 7) % 5) * 0.04, true); cell.tree.position.set(x, 0.1, z); cell.tree.rotation.y = i; glade.add(cell.tree); }
+      else {
+        const [c1, c2] = BOX[i % BOX.length], gift = new THREE.Group(), bm = M(c1), rm = M(c2);
+        gift.add(part(boxG, bm, 0.5, 0.4, 0.5, 0, 0.2, 0)); gift.add(part(boxG, rm, 0.1, 0.41, 0.51, 0, 0.2, 0)); gift.add(part(boxG, rm, 0.51, 0.41, 0.1, 0, 0.2, 0));
+        gift.add(part(sphG, rm, 0.1, 0.06, 0.05, -0.08, 0.44, 0, false).rotateZ(0.5)); gift.add(part(sphG, rm, 0.1, 0.06, 0.05, 0.08, 0.44, 0, false).rotateZ(-0.5));
+        const ring = part(new THREE.TorusGeometry(0.36, 0.018, 6, 24), new THREE.MeshBasicMaterial({ color: '#ffffff' }), 1, 1, 1, 0, 0.02, 0, false); ring.rotation.x = Math.PI / 2; gift.add(ring);
+        gift.position.set(x, 0.1, z); gift.rotation.y = ((i * 37) % 7 - 3) * 0.08; gift.visible = false; glade.add(gift); gift.userData.ring = ring;
+        const drift = part(domeG, capM, 0.3, 0.13, 0.24, x, 0.1, z); drift.visible = false; glade.add(drift);
+        cell.gift = gift; cell.drift = drift;
+      }
+      cells.push(cell);
+    }
+    // a dark forest all round the glade
+    const rg = rng(cur * 13 + 7);
+    for (let k = 0; k < 70; k++) {
+      const a = rg() * Math.PI * 2, d = N / 2 + 2.2 + rg() * 9, x = Math.cos(a) * d * 1.25, z = Math.sin(a) * d;
+      // only behind and beside the glade, never between it and the camera
+      if (z > -N / 2 + 1 && Math.abs(x) < N / 2 + 2.5 || z > 0) continue;
+      const t = firMesh(1.4 + rg() * 1.6, false); t.position.set(x, 0, z); glade.add(t);
+    }
+    // a little lantern on a post at the corner
+    const lp = new THREE.Group(); lp.add(part(cylG, M('#2b2d3d'), 0.04, 1.6, 0.04, 0, 0.8, 0)); lp.add(part(boxG, new THREE.MeshBasicMaterial({ color: '#ffe7a8' }), 0.16, 0.2, 0.16, 0, 1.7, 0, false));
+    const lg = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: '#ffd98a', transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending })); lg.scale.set(1.4, 1.4, 1); lg.position.y = 1.7; lp.add(lg);
+    lp.position.set(-N / 2 - 0.9, 0, -N / 2 - 0.6); glade.add(lp);
+    fitCamera();
+  }
+  const ndc = new THREE.Vector2(), ray = new THREE.Raycaster(), floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.1), hitP = new THREE.Vector3(), v3 = new THREE.Vector3();
+  function cellAt(px, py) {
+    ndc.set(px / W * 2 - 1, -(py / H) * 2 + 1); ray.setFromCamera(ndc, camera);
+    if (!ray.ray.intersectPlane(floor, hitP)) return -1;
+    const c = Math.floor(hitP.x + N / 2), r = Math.floor(hitP.z + N / 2);
+    return c >= 0 && r >= 0 && c < N && r < N ? r * N + c : -1;
+  }
+  function scr(x, y, z) { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; }
+  // where the row and column numbers stand: left of each row, behind each column
+  const rowLabel = (k) => scr(-N / 2 - 0.5, 0.12, k - N / 2 + 0.5), colLabel = (k) => scr(k - N / 2 + 0.5, 0.12, -N / 2 - 0.5);
+  // the camera stands in front of the glade and looks down at it; pulled back until it fits between the HUD and the buttons
+  let camBase = new THREE.Vector3(); const camT = new THREE.Vector3();
+  function fitCamera() {
+    if (!W || !cells.length) return;
+    const top = (W < 560 ? 150 : 110) / H, bottom = 96 / H, e = N / 2 + 0.9;
+    camera.aspect = W / H; camera.fov = 40; camera.updateProjectionMatrix();
+    camT.set(0, 0, 0.3);
+    const pts = [[-e, 0, -e], [e, 0, -e], [-e, 0, N / 2 + 0.2], [e, 0, N / 2 + 0.2], [-N / 2, 1.3, -N / 2], [N / 2, 1.3, -N / 2]];
+    for (let d = 4; d < 150; d += 0.2) {
+      camera.position.set(0, d * 0.82, d * 0.62 + 0.3); camera.lookAt(camT); camera.updateMatrixWorld();
+      let ok = true; for (const [x, y, z] of pts) { v3.set(x, y, z).project(camera); if (Math.abs(v3.x) > 0.96 || v3.y > 1 - top * 2 || v3.y < -1 + bottom * 2) { ok = false; break; } }
+      if (ok) break;
+    }
+    camBase.copy(camera.position);
+    moonL.position.set(-8, 14, 6); moonL.target.position.set(0, 0, 0);
+    Object.assign(moonL.shadow.camera, { left: -N - 4, right: N + 4, top: N + 4, bottom: -N - 4, near: 1, far: 60 }); moonL.shadow.camera.updateProjectionMatrix();
+    moon.position.set(N + 6, 14, -40);
+  }
+  const MAXP = 200, pPos = new Float32Array(MAXP * 3), pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+  const sparkles = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: '#ffffff', size: 0.07, transparent: true })); sparkles.frustumCulled = false; scene.add(sparkles);
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function draw(dt = 0.016) {
+    camera.position.set(camBase.x + Math.sin(time * 0.25) * 0.35, camBase.y, camBase.z + Math.sin(time * 0.19) * 0.15); camera.lookAt(camT);
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i];
+      if (c.tree) { for (const [k, b] of c.tree.userData.bulbs.entries()) { b.visible = state === 'won' && won * 2 > k / 7; b.material.color.set(BOX[k % BOX.length][0]).multiplyScalar(0.5 + 0.5 * Math.max(0, Math.sin(time * 6 + k + i))); } continue; }
+      c.gift.visible = mark[i] === 2; c.drift.visible = mark[i] === 1;
+      if (mark[i] === 2) {
+        const b = 1 + pop[i] * 0.3 + (state === 'won' ? Math.max(0, Math.sin(won * 6 - (i % N + ((i / N) | 0)) * 0.6)) * 0.15 : 0);
+        c.gift.scale.set(b, b, b); c.gift.position.y = 0.1 + pop[i] * 0.25; c.gift.userData.ring.visible = given.includes(i);
+      }
+    }
+    let pc = 0; for (const p of parts) { if (pc >= MAXP) break; pPos[pc * 3] = p.x; pPos[pc * 3 + 1] = p.y; pPos[pc * 3 + 2] = p.z; pc++; }
+    pGeo.setDrawRange(0, pc); pGeo.attributes.position.needsUpdate = true;
+    for (let i = 0; i < SN; i++) { let y = sPos[i * 3 + 1] - dt * (0.9 + (i % 5) * 0.3); if (y < 0) y += 7; sPos[i * 3 + 1] = y; }
+    sGeo.attributes.position.needsUpdate = true;
+    renderer.render(scene, camera);
+    // the overlay: row and column numbers, mistakes, the title and messages
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (state === 'start') return;
+    const [ax] = scr(-N / 2, 0, N / 2), [bx] = scr(N / 2, 0, N / 2), cw = (bx - ax) / N, bw = Math.max(22, Math.min(36, cw * 0.55));
+    g.font = `800 ${Math.round(bw * 0.58)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let k = 0; k < N; k++) {
+      const rh = rowHas(k), ch = colHas(k);
+      for (const [[x, y], n, has] of [[rowLabel(k), rowN[k], rh], [colLabel(k), colN[k], ch]]) {
+        g.fillStyle = '#1d2a55e0'; rr(x - bw / 2, y - bw / 2, bw, bw, 8); g.fill();
+        g.fillStyle = has > n ? '#ff6b78' : has === n ? '#ffd23f' : '#ffffff'; g.fillText(n, x, y + 1);
+      }
+    }
+    g.textBaseline = 'alphabetic';
+    const quad = (i, inset) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => scr(cx(i) + sx * (0.5 - inset), 0.12, cz(i) + sz * (0.5 - inset)));
+    const path = (q) => { g.beginPath(); q.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); };
+    for (const i of bad) if (mark[i] === 2) { g.strokeStyle = '#ff4d5e'; g.lineWidth = 3; g.setLineDash([5, 4]); path(quad(i, 0.06)); g.stroke(); g.setLineDash([]); }
+    for (const f of flashes) { g.strokeStyle = `rgba(255, 210, 63, ${1 - f.t})`; g.lineWidth = 4; path(quad(f.i, 0.03)); g.stroke(); }
+    g.textAlign = 'center'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '', trees = tree.filter(Boolean).length;
+    g.fillText(`🎁 ${giftsNow().length} из ${trees} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.4) {
+      const a = Math.min(1, (2.4 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = ty + 64;
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 20); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 20); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; fitCamera(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'podyolkoy',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🎁 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const x = e.clientX, y = e.clientY;
+    // a tap on a number at the edge
+    for (let k = 0; k < N; k++) { const [rx, ry] = rowLabel(k), [kx, ky] = colLabel(k); if (Math.hypot(x - rx, y - ry) < 20) { fillLine('row', k); return; } if (Math.hypot(x - kx, y - ky) < 20) { fillLine('col', k); return; } }
+    const i = cellAt(x, y); if (i < 0 || tree[i] || given.includes(i)) return;
+    // a tap cycles empty → snow → gift → empty; dragging from an empty cell covers the way with snow
+    paint = { id: e.pointerId, from: i, mode: mark[i] === 0 ? 1 : mark[i] === 1 ? 0 : -1, moved: false, seen: new Set([i]) };
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!paint || e.pointerId !== paint.id || paint.mode < 0) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0 || paint.seen.has(i)) return;
+    if (!paint.moved) { paint.moved = true; if (mark[paint.from] === (paint.mode ? 0 : 1)) setMark(paint.from, paint.mode); }
+    paint.seen.add(i); if (mark[i] !== 2) setMark(i, paint.mode);
+  });
+  const up = (e) => {
+    if (!paint || e.pointerId !== paint.id) return;
+    const p = paint; paint = null;
+    if (p.moved || state !== 'play') return;
+    setMark(p.from, (mark[p.from] + 1) % 3);
+  };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', () => { paint = null; });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play' && e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('podyolkoy-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // #preview: an 8×8 glade more than half solved, snowdrifts where no gift can go, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(6); msg = null;
+    sol.forEach((i, k) => { if (k % 3 !== 2) mark[i] = 2; });
+    for (let i = 0; i < N * N; i++) if (!mark[i] && !tree[i] && (i * 7) % 5 < 2 && !sol.includes(i)) mark[i] = 1;
+    check(); played = 38;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__podyolkoy3d = { scr, cellAt, rowLabel, colLabel, cx, cz, get state() { return state; }, get N() { return N; }, get tree() { return tree; }, get sol() { return sol; }, get given() { return given; }, get mark() { return mark; }, get bad() { return bad; }, get counts() { return [rowN, colN]; }, setMark, hint, load, begin, fillLine, generate: (seed, n) => { N = n; return generate(seed); }, otherAnswer: (...a) => otherAnswer(...a), tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

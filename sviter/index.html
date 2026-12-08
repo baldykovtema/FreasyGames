@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="sviter"></script>
+<script src="../shared/fx.js" data-mute="sviter-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Свитер — FreasyGames</title>
+<meta name="description" content="Свитер на FreasyGames: довяжи новогодний узор красными и белыми петлями. Не больше двух одинаковых петель подряд, поровну красных и белых в каждом ряду и столбце, и ни один ряд не повторяется. У каждого уровня одно решение.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 420px) { .bar { gap: 6px; } .bar button { padding: 11px 11px; font-size: 14px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button">⟲ Заново</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🧶 Новая игра</div>
+    <h1><span>Свитер</span></h1>
+    <p>Бабушка вяжет к Новому году свитер с узором и просит помочь. Каждую петлю узора нужно связать красной или белой нитью.</p>
+    <p>Правила: подряд не больше двух петель одного цвета — ни в ряду, ни в столбце. В каждом ряду и столбце красных и белых поровну. И два ряда (или два столбца) не могут быть одинаковыми. У каждого уровня одно решение.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Вязать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми — красная петля, ещё раз — белая, ещё раз — распустить · веди пальцем — тот же цвет · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  // 1 — red yarn, 2 — white yarn
+  const YARN = [null, ['#d22b3a', '#a51a28', '#ff6b78'], ['#f6f0e4', '#cdbfa8', '#ffffff']];
+  const sizeFor = (lv) => lv <= 2 ? 6 : lv <= 6 ? 8 : 10;
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('sviter-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('sviter-level', 1) || 1);
+  let muted = store.get('sviter-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1, cs = 50, gx = 0, gy = 0;
+  // mark: 0 not knitted, 1 red, 2 white; given: stitches knitted from the start; sol: the answer
+  let state = 'start', N = 6, sol = [], given = [], mark = [], bad = new Set(), badLines = new Set(), time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, paint = null, pop = [];
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  const sfx = {
+    red: () => { tone(523, 0.07, 'triangle', 0.045); tone(1046, 0.04, 'sine', 0.015, 1, 0.02); },
+    white: () => { tone(784, 0.07, 'triangle', 0.04); tone(1568, 0.04, 'sine', 0.012, 1, 0.02); },
+    off: () => tone(330, 0.06, 'sine', 0.03, 0.7),
+    bad: () => tone(180, 0.15, 'square', 0.03, 0.8),
+    line: () => [0, 7].forEach((s, i) => tone(988 * Math.pow(2, s / 12), 0.07, 'sine', 0.025, 1, i * 0.05)),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => [0, 4, 7, 12, 9, 12, 16, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.05, 1, 0.05 + i * 0.08)),
+  };
+
+  // ——— Levels: a random full pattern, then stitches unpicked while the answer stays unique ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  let LINES = [];
+  function makeLines() { LINES = []; for (let k = 0; k < N; k++) { const r = [], c = []; for (let j = 0; j < N; j++) { r.push(k * N + j); c.push(j * N + k); } LINES.push(r, c); } }
+  // fill what the rules force; false on a contradiction
+  function propagate(gr) {
+    const half = N / 2;
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const L of LINES) {
+        let n1 = 0, n2 = 0;
+        for (const i of L) { if (gr[i] === 1) n1++; else if (gr[i] === 2) n2++; }
+        if (n1 > half || n2 > half) return false;
+        if ((n1 === half || n2 === half) && n1 + n2 < N) { const v = n1 === half ? 2 : 1; for (const i of L) if (!gr[i]) gr[i] = v; changed = true; continue; }
+        for (let j = 0; j + 2 < N; j++) {
+          const a = gr[L[j]], b = gr[L[j + 1]], c = gr[L[j + 2]];
+          if (a && a === b && a === c) return false;
+          if (a && a === b && !c) { gr[L[j + 2]] = 3 - a; changed = true; }
+          else if (b && b === c && !a) { gr[L[j]] = 3 - b; changed = true; }
+          else if (a && a === c && !b) { gr[L[j + 1]] = 3 - a; changed = true; }
+        }
+      }
+    }
+    // no two finished rows (or columns) alike
+    for (let p = 0; p < 2; p++) {
+      const seen = new Set();
+      for (let k = 0; k < N; k++) { const L = LINES[k * 2 + p]; if (L.some((i) => !gr[i])) continue; const key = L.map((i) => gr[i]).join(''); if (seen.has(key)) return false; seen.add(key); }
+    }
+    return true;
+  }
+  // counts answers up to limit; with r, tries colours in random order (to knit a fresh pattern)
+  function solve(start, limit, r, out) {
+    let count = 0;
+    (function rec(gr) {
+      if (count >= limit) return;
+      if (!propagate(gr)) return;
+      const i = gr.indexOf(0);
+      if (i < 0) { count++; if (out) out.push(gr.slice()); return; }
+      const order = r && r() < 0.5 ? [2, 1] : [1, 2];
+      for (const v of order) { const n = gr.slice(); n[i] = v; rec(n); if (count >= limit) return; }
+    })(start.slice());
+    return count;
+  }
+  function generate(seed, level) {
+    const r = rng(seed); makeLines();
+    const full = []; solve(new Array(N * N).fill(0), 1, r, full);
+    const q = full[0], giv = q.slice();
+    const order = [...Array(N * N).keys()]; for (let k = order.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [order[k], order[j]] = [order[j], order[k]]; }
+    const removed = [];
+    for (const i of order) { const v = giv[i]; giv[i] = 0; if (solve(giv, 2) !== 1) giv[i] = v; else removed.push(i); }
+    // the first levels keep a few more stitches to start from
+    const extra = level <= 1 ? 0.3 : level <= 3 ? 0.15 : level <= 6 ? 0.06 : 0;
+    for (let k = 0; k < Math.round(removed.length * extra); k++) { const i = removed[k]; giv[i] = q[i]; }
+    return { q, giv };
+  }
+  function load(level) {
+    cur = level; store.set('sviter-level', cur);
+    N = sizeFor(level);
+    const gen = generate(level * 7919 + N * 31 + 17, level);
+    sol = gen.q; given = []; mark = new Array(N * N).fill(0);
+    for (let i = 0; i < N * N; i++) if (gen.giv[i]) { given.push(i); mark[i] = gen.giv[i]; }
+    bad = new Set(); badLines = new Set(); played = 0; hints = 0; parts = []; won = 0; paint = null; pop = new Array(N * N).fill(0);
+    layout(); state = 'play'; $('win').hidden = true; check(); updateBar();
+    say(level === 1 ? 'Довяжи узор' : `Уровень ${level}`, '#ffffff', level === 1 ? 'не больше двух одинаковых петель подряд' : N > sizeFor(level - 1) ? `узор стал больше: ${N}×${N}` : '');
+  }
+  function layout() {
+    const top = W < 560 ? 150 : 110, bottom = 96, aw = W - 40, ah = H - top - bottom;
+    cs = Math.max(22, Math.min((aw - 60) / N, ah / (N + 2.7), 64));
+    gx = (W - cs * N) / 2; gy = top + (ah - cs * (N + 2.7)) / 2 + cs * 1.1;
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+
+  // ——— Moves ———
+  const lineCount = (L, v) => L.reduce((n, i) => n + (mark[i] === v), 0);
+  function check() {
+    bad = new Set(); badLines = new Set();
+    for (let k = 0; k < LINES.length; k++) {
+      const L = LINES[k];
+      for (let j = 0; j + 2 < N; j++) { const a = mark[L[j]]; if (a && a === mark[L[j + 1]] && a === mark[L[j + 2]]) { bad.add(L[j]); bad.add(L[j + 1]); bad.add(L[j + 2]); } }
+      if (lineCount(L, 1) > N / 2 || lineCount(L, 2) > N / 2) badLines.add(k);
+    }
+    for (let p = 0; p < 2; p++) {
+      const seen = new Map();
+      for (let k = 0; k < N; k++) { const L = LINES[k * 2 + p]; if (L.some((i) => !mark[i])) continue; const key = L.map((i) => mark[i]).join(''); if (seen.has(key)) { badLines.add(k * 2 + p); badLines.add(seen.get(key)); } else seen.set(key, k * 2 + p); }
+    }
+    if (bad.size || badLines.size || mark.includes(0)) return false;
+    return true;
+  }
+  function setMark(i, m, quiet) {
+    if (given.includes(i) || mark[i] === m) return;
+    const full = (k) => LINES[k].every((j) => mark[j]);
+    const before = LINES.map((_, k) => full(k));
+    mark[i] = m;
+    if (m) { pop[i] = 1; const c = YARN[m][2]; for (let k = 0; k < 6; k++) parts.push({ x: gx + (i % N + 0.5) * cs, y: gy + (((i / N) | 0) + 0.5) * cs, vx: (Math.random() - 0.5) * 80, vy: -Math.random() * 80, t: 0, life: 0.5, c }); }
+    const prevBad = bad.size + badLines.size, done = check();
+    if (!quiet) {
+      if (bad.size + badLines.size > prevBad) sfx.bad();
+      else if (m && LINES.some((_, k) => !before[k] && full(k) && !badLines.has(k))) sfx.line();
+      else if (m === 1) sfx.red(); else if (m === 2) sfx.white(); else sfx.off();
+    }
+    if (done) win();
+  }
+  function hint() {
+    if (state !== 'play') return;
+    let wrong = -1; for (let i = 0; i < N * N; i++) if (mark[i] && mark[i] !== sol[i]) { wrong = i; break; }
+    const empty = [...Array(N * N).keys()].filter((i) => !mark[i]);
+    if (wrong < 0 && !empty.length) return;
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    // first fix a wrong stitch, else knit the one the rules give away most easily
+    let i = wrong;
+    if (i < 0) {
+      const gr = mark.slice(); makeLines();
+      const forced = gr.slice(); propagate(forced);
+      i = empty.find((j) => forced[j] === sol[j]) ?? empty[0];
+    }
+    setMark(i, sol[i], true); flash(i); updateBar();
+  }
+  const flashes = []; function flash(i) { flashes.push({ i, t: 0 }); }
+  const par = () => [Math.round(N * N * 0.9 + 15), Math.round(N * N * 2.4 + 40)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; paint = null;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('sviter-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — узор как у бабушки!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 1600);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    if (state === 'play' && mark.some((m, i) => m && !given.includes(i))) played += dt;
+    if (state === 'won') won += dt;
+    for (let i = 0; i < pop.length; i++) pop[i] = Math.max(0, pop[i] - dt * 4);
+    for (const f of flashes) f.t += dt; while (flashes.length && flashes[0].t > 1) flashes.shift();
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 140 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— Drawing ———
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  // one knitted stitch: two slanted loops making a V
+  function stitch(x, y, s, cols, k) {
+    const [c, dark, light] = cols, w = s * 0.34 * k, h = s * 0.74 * k;
+    for (const side of [-1, 1]) {
+      g.save(); g.translate(x + side * w * 0.5, y); g.rotate(side * -0.42);
+      g.fillStyle = dark; g.beginPath(); g.ellipse(0, 1, w * 0.5, h * 0.5, 0, 0, 7); g.fill();
+      g.fillStyle = c; g.beginPath(); g.ellipse(0, 0, w * 0.44, h * 0.46, 0, 0, 7); g.fill();
+      g.fillStyle = light; g.globalAlpha = 0.45; g.beginPath(); g.ellipse(-w * 0.12, -h * 0.14, w * 0.14, h * 0.24, 0, 0, 7); g.fill(); g.globalAlpha = 1;
+      g.restore();
+    }
+  }
+  const GREEN = ['#2f7a5e', '#1f5a46', '#4fa07f'], EMPTY = ['#3b4a63', '#2a364b', '#56688a'];
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // a cosy room: warm wallpaper with little stars, a lamp's glow
+    const bg = g.createRadialGradient(W * 0.5, H * 0.3, 40, W * 0.5, H * 0.5, Math.max(W, H)); bg.addColorStop(0, '#5a2a30'); bg.addColorStop(1, '#22101a'); g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#ffd98a18'; g.font = '16px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let y = 30, r = 0; y < H; y += 56, r++) for (let x = (r % 2) * 40 + 20; x < W; x += 80) g.fillText('✦', x, y);
+    g.textBaseline = 'alphabetic';
+    if (state === 'start') return;
+    // the sweater: green body, sleeves, ribbed hem and collar, with the pattern panel on the chest
+    const P = cs * 0.9, x0 = gx - P * 1.1, y0 = gy - P * 1.1, x1 = gx + cs * N + P * 1.1, y1 = gy + cs * N + cs * 1.45, sw = Math.min(cs * 1.5, 70), len = (y1 - y0) * 0.92;
+    // sleeves hang from the shoulders, a little apart, with red cuffs
+    for (const side of [-1, 1]) {
+      g.save(); g.translate(side < 0 ? x0 + sw * 0.35 : x1 - sw * 0.35, y0 + P * 0.35); g.rotate(-side * 0.3);
+      g.fillStyle = GREEN[1]; rr(-sw / 2, 0, sw, len, sw * 0.4); g.fill();
+      g.fillStyle = '#c4202f'; rr(-sw / 2, len - sw * 0.45, sw, sw * 0.45, [0, 0, sw * 0.4, sw * 0.4]); g.fill();
+      g.restore();
+    }
+    g.fillStyle = GREEN[0]; rr(x0, y0, x1 - x0, y1 - y0, 22); g.fill();
+    // knit texture on the green
+    g.globalAlpha = 0.3; const ks = cs * 0.5;
+    for (let yy = y0 + ks / 2; yy < y1 - ks * 0.6; yy += ks * 0.9) for (let xx = x0 + ks / 2; xx < x1 - ks / 3; xx += ks) { if (xx > gx - 4 && xx < gx + cs * N + 4 && yy > gy - 4 && yy < gy + cs * N + 4) continue; stitch(xx, yy, ks, GREEN, 0.9); }
+    g.globalAlpha = 1;
+    g.fillStyle = '#c4202f'; rr(x0, y1 - P * 0.5, x1 - x0, P * 0.5, [0, 0, 22, 22]); g.fill();
+    g.strokeStyle = '#a51a28'; g.lineWidth = 2; g.beginPath(); for (let xx = x0 + 6; xx < x1; xx += 7) { g.moveTo(xx, y1 - P * 0.45); g.lineTo(xx, y1 - 4); } g.stroke();
+    g.fillStyle = '#c4202f'; g.beginPath(); g.ellipse((x0 + x1) / 2, y0, cs * 1.3, P * 0.5, 0, 0, Math.PI); g.fill();
+    g.fillStyle = '#22101a'; g.beginPath(); g.ellipse((x0 + x1) / 2, y0, cs * 1.0, P * 0.34, 0, 0, Math.PI); g.fill();
+    // the pattern panel
+    g.fillStyle = '#1b2436'; rr(gx - 6, gy - 6, cs * N + 12, cs * N + 12, 10); g.fill();
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const i = r * N + c, x = gx + (c + 0.5) * cs, y = gy + (r + 0.5) * cs, m = mark[i];
+      const wave = state === 'won' ? Math.max(0, Math.sin(won * 6 - (r + c) * 0.5)) * 0.12 : 0;
+      if (!m) { g.globalAlpha = 0.55; stitch(x, y, cs, EMPTY, 0.95); g.globalAlpha = 1; continue; }
+      stitch(x, y, cs, YARN[m], 1 + pop[i] * 0.2 + wave);
+      if (given.includes(i)) { g.fillStyle = m === 1 ? '#ffd23f' : '#a51a28'; g.beginPath(); g.arc(x, y + cs * 0.36, Math.max(1.5, cs * 0.04), 0, 7); g.fill(); }
+    }
+    g.strokeStyle = '#ffffff10'; g.lineWidth = 1; g.beginPath();
+    for (let k = 1; k < N; k++) { g.moveTo(gx + k * cs, gy); g.lineTo(gx + k * cs, gy + N * cs); g.moveTo(gx, gy + k * cs); g.lineTo(gx + N * cs, gy + k * cs); }
+    g.stroke();
+    // three in a line: a dashed red frame round them
+    for (const i of bad) { const x = gx + (i % N) * cs, y = gy + ((i / N) | 0) * cs; g.strokeStyle = '#ff4d5e'; g.lineWidth = 3; g.setLineDash([5, 4]); g.strokeRect(x + 3, y + 3, cs - 6, cs - 6); g.setLineDash([]); }
+    for (const k of badLines) { const idx = k >> 1, row = k % 2 === 0; g.strokeStyle = '#ff4d5eaa'; g.lineWidth = 3; g.setLineDash([8, 5]); if (row) g.strokeRect(gx + 1, gy + idx * cs + 1, N * cs - 2, cs - 2); else g.strokeRect(gx + idx * cs + 1, gy + 1, cs - 2, N * cs - 2); g.setLineDash([]); }
+    // what each row and column still needs: red and white counters, gold when the line is done right
+    const dot = Math.max(5, Math.min(9, cs * 0.16)), fs = Math.round(Math.max(10, Math.min(14, cs * 0.24)));
+    g.font = `800 ${fs}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const counter = (x, y, L, k, vertical) => {
+      const n1 = N / 2 - lineCount(L, 1), n2 = N / 2 - lineCount(L, 2), done = !n1 && !n2 && !badLines.has(k);
+      if (done) { g.fillStyle = '#ffd23f'; g.fillText('✓', x, y); return; }
+      const off = vertical ? [0, dot * 1.25] : [dot * 1.25, 0];
+      [[n1, YARN[1][0], -1], [n2, YARN[2][0], 1]].forEach(([n, c, s]) => {
+        const cx = x + off[0] * s, cy = y + off[1] * s;
+        g.fillStyle = n < 0 ? '#ff4d5e' : c; g.beginPath(); g.arc(cx, cy, dot, 0, 7); g.fill();
+        g.fillStyle = n < 0 ? '#fff' : s < 0 ? '#ffffff' : '#3a2a20'; g.fillText(n, cx, cy + 0.5);
+      });
+    };
+    for (let k = 0; k < N; k++) { counter(gx + N * cs + cs * 0.55, gy + (k + 0.5) * cs, LINES[k * 2], k * 2, true); counter(gx + (k + 0.5) * cs, gy + N * cs + cs * 0.5, LINES[k * 2 + 1], k * 2 + 1, false); }
+    g.textBaseline = 'alphabetic';
+    for (const f of flashes) { const x = gx + (f.i % N) * cs, y = gy + ((f.i / N) | 0) * cs; g.strokeStyle = `rgba(255, 210, 63, ${1 - f.t})`; g.lineWidth = 4; g.strokeRect(x + 2, y + 2, cs - 4, cs - 4); }
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, 2.2, 0, 7); g.fill(); } g.globalAlpha = 1;
+    // after the win: snowflakes fall over the finished sweater
+    if (state === 'won') { g.fillStyle = '#ffffffd0'; g.font = '16px system-ui'; g.textAlign = 'center'; for (let i = 0; i < 24; i++) { const x = ((i * 97) % W), y = ((i * 53 + won * (60 + (i % 4) * 20)) % (H + 40)) - 20; g.globalAlpha = Math.min(1, won); g.fillText('❄', x + Math.sin(won + i) * 12, y); } g.globalAlpha = 1; }
+    g.textAlign = 'center'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '', knit = mark.filter(Boolean).length;
+    g.fillText(`🧶 ${knit} из ${N * N} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.4) {
+      const a = Math.min(1, (2.4 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = Math.max(ty + 60, gy - cs * 1.6);
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 20); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 20); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; layout(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'sviter',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🧶 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  function cellAt(x, y) { const c = Math.floor((x - gx) / cs), r = Math.floor((y - gy) / cs); return c >= 0 && r >= 0 && c < N && r < N ? r * N + c : -1; }
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0 || given.includes(i)) return;
+    // a tap cycles empty → red → white → empty; dragging knits the same colour along the way
+    paint = { id: e.pointerId, from: i, mode: (mark[i] + 1) % 3, moved: false, seen: new Set([i]) };
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!paint || e.pointerId !== paint.id) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0 || paint.seen.has(i)) return;
+    if (!paint.moved) { paint.moved = true; setMark(paint.from, paint.mode); }
+    paint.seen.add(i); if (state === 'play' && !given.includes(i)) setMark(i, paint.mode);
+  });
+  const up = (e) => {
+    if (!paint || e.pointerId !== paint.id) return;
+    const p = paint; paint = null;
+    if (p.moved || state !== 'play') return;
+    setMark(p.from, p.mode);
+  };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', () => { paint = null; });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play' && e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('sviter-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // #preview: an 8×8 pattern more than half knitted, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(4); msg = null;
+    for (let i = 0; i < N * N; i++) if (!mark[i] && (i * 7) % 9 < 6) mark[i] = sol[i];
+    check(); played = 52;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__sviter = { get state() { return state; }, get N() { return N; }, get sol() { return sol; }, get given() { return given; }, get mark() { return mark; }, get bad() { return bad; }, get badLines() { return badLines; }, get cell() { return [gx, gy, cs]; }, setMark, hint, load, begin, generate: (seed, n, lv = 5) => { N = n; return generate(seed, lv); }, solve: (gr, lim) => { makeLines(); return solve(gr, lim); }, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

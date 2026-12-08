@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-salyut"></script>
+<script src="../../shared/fx.js" data-mute="salyut-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Салют 3D — FreasyGames 3D</title>
+<meta name="description" content="Салют 3D на FreasyGames: объёмный ночной город с большой ёлкой на площади — поджигай ракеты одной искрой и собирай цепочки взрывов. Общие рекорды с обычным Салютом.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Салют <span>3D</span></h1>
+    <p>Объёмный ночной город: дома с горящими окнами, золотой купол, телебашня, а на площади — большая ёлка с гирляндой. Над крышами залпами взлетают ракеты. У тебя одна искра на залп: нажми на небо, и ракета, которая влетит в огонёк, взорвётся и подожжёт соседние.</p>
+    <p>Каждая следующая ракета в цепочке дороже. Взорви сколько нужно в залпе — иначе минус сердечко, а весь залп целиком вернёт сердечко. Рекорды общие с обычным Салютом.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · лучшая цепочка: <b id="chainStart">0</b></p>
+    <button class="play" id="go" type="button">Запускать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Одно касание неба — одна искра на залп</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Салют окончен</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Залпов: <b id="wavesOver">0</b> · лучшая цепочка: <b id="chainOver">0</b> · ракет: <b id="rocketsOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · лучшая цепочка: <b id="bestChainOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё раз ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // The sky is measured in metres: x across, y up from the roofs. Rockets fly up, slow down and burn out at the top.
+  const SKY = 22, GRAV = 9, COLS = ['#ff4d5e', '#ffd23f', '#5df2a5', '#6fb1ff', '#c28bff', '#ff8a2b', '#ff6fae'];
+  const RAD = { norm: 3, big: 4.5, gold: 3 }, LIVE = 1;
+
+  let best = +store.get('salyut-best', 0) || 0, bestChain = +store.get('salyut-best-chain', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('salyut-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('salyut-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, SW = 20;
+  // rocket: {x, y, vx, vy, col, kind, st: 'wait'|'fly'|'dud', at, burn}; boom: {x, y, R, t, col, kind, k}
+  let state = 'start', rockets = [], booms = [], sparks = [], pops = [], msg = null;
+  let score = 0, hearts = 3, wave = 0, waveT = 0, need = 0, got = 0, total = 0, spark = 1, chain = 0, topChain = 0, allRockets = 0, pause = 0, time = 0, flash = 0, endT = 0, waves = 0;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 3);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  let boomsThisFrame = 0;
+  const sfx = {
+    launch: () => tone(500 + Math.random() * 300, 0.5, 'sine', 0.012, 2.6),
+    spark: () => { tone(1800, 0.08, 'triangle', 0.04, 0.5); noise(0.1, 0.3, 5000, 'highpass'); },
+    boom: (k, big) => {
+      if (boomsThisFrame++ > 2) return;
+      noise(big ? 0.9 : 0.6, big ? 0.9 : 0.7, big ? 380 : 520);
+      tone(70 + Math.random() * 20, 0.35, 'sine', 0.08, 0.5);
+      // the higher in the chain, the higher the crackle
+      tone(660 * Math.pow(2, Math.min(24, k) / 12), 0.12, 'triangle', 0.025, 1, 0.05);
+      noise(0.5, 0.18, 6000, 'highpass', 0.25);
+    },
+    fizzle: () => tone(300, 0.3, 'sine', 0.02, 0.5),
+    good: () => [0, 4, 7, 12].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.14, 'triangle', 0.05, 1, i * 0.06)),
+    all: () => [0, 4, 7, 12, 16, 19, 24].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.16, 'triangle', 0.05, 1, i * 0.06)),
+    bad: () => { tone(330, 0.25, 'sawtooth', 0.04, 0.6); tone(220, 0.35, 'sawtooth', 0.04, 0.6, 0.15); },
+  };
+
+  // ——— Waves ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  function startWave() {
+    wave++; spark = 1; got = 0; chain = 0;
+    const n = Math.min(16, 4 + wave), spread = rnd(0.8, 1.6) + Math.min(1.5, wave * 0.08);
+    total = n; need = Math.min(n, Math.ceil(n * (0.35 + Math.min(0.25, wave * 0.025))));
+    // rockets go up in a few bunches; the wind from wave 5 leans them sideways
+    const wind = wave >= 5 ? rnd(-1, 1) * Math.min(2.2, (wave - 4) * 0.35) : 0, bunches = 1 + Math.floor(Math.random() * Math.min(3, wave / 3));
+    const centres = []; for (let b = 0; b < bunches; b++) centres.push([SW / 2 + rnd(-1, 1) * Math.min(SW * 0.3, 9), rnd(0, spread)]);
+    for (let i = 0; i < n; i++) {
+      const [cx, ct] = pick(centres), x = Math.max(0.6, Math.min(SW - 0.6, cx + rnd(-1, 1) * Math.min(3.5, SW * 0.12))), apex = rnd(0.55, 0.85) * SKY;
+      const kind = wave >= 3 && Math.random() < 0.12 ? 'gold' : wave >= 2 && Math.random() < 0.16 ? 'big' : 'norm';
+      rockets.push({ x, y: 0, vx: wind + (SW / 2 - x) * rnd(0, 0.12), vy: Math.sqrt(2 * GRAV * apex), col: kind === 'gold' ? '#ffd23f' : pick(COLS), kind, st: 'wait', at: Math.max(0, ct + rnd(-0.4, 0.4)), burn: rnd(0.5, 0.9), trail: [] });
+    }
+    waveT = 0;
+    say(`Залп ${wave}`, '#ffffff', `взорви ${need} из ${n}`);
+  }
+  function endWave() {
+    allRockets += got; waves++;
+    if (got >= total) {
+      const bonus = 50 * wave, heal = hearts < 3; score += bonus; sfx.all(); if (heal) hearts++;
+      say('Весь салют!', '#ffd23f', `+${bonus}${heal ? ' · +❤' : ''}`); FX.on('combo', 3, W / 2, H * 0.4);
+    } else if (got >= need) { sfx.good(); say(got >= need + 2 ? 'Красота!' : 'Залп!', '#5df2a5', `${got} из ${total}`); }
+    else {
+      hearts--; sfx.bad(); FX.shake(6, 240);
+      say('Мало огней', '#ff9a9a', hearts > 0 ? '❤'.repeat(hearts) : '');
+      if (hearts <= 0) { endT = 1.2; return; }
+    }
+    pause = 1.6;
+  }
+
+  // ——— Game ———
+  function reset() {
+    rockets = []; booms = []; sparks = []; pops = []; msg = null;
+    score = 0; hearts = 3; wave = 0; waves = 0; total = 0; need = 0; got = 0; spark = 1; chain = 0; topChain = 0; allRockets = 0; pause = 0.8; flash = 0; endT = 0;
+    layout();
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function start() { unlockAudio(); reset(); state = 'play'; $('start').hidden = true; $('over').hidden = true; }
+  function over() {
+    state = 'over';
+    const run = { new_score: score, new_chain: topChain }, record = score > best;
+    if (record) { best = score; store.set('salyut-best', best); runs.score = run; if (score) setTimeout(() => FX.record(), 400); }
+    if (topChain > bestChain) { bestChain = topChain; store.set('salyut-best-chain', bestChain); runs.chain = run; }
+    store.set('salyut-runs', JSON.stringify(runs));
+    if (score) lb.submit(run);
+    FX.over();
+    $('final').textContent = score;
+    $('overText').innerHTML = (record && score ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('wavesOver').textContent = waves; $('chainOver').textContent = topChain; $('rocketsOver').textContent = allRockets;
+    showBests(); $('over').hidden = false;
+  }
+  function fire(x, y) {
+    if (state !== 'play' || spark <= 0 || pause > 0 || endT > 0 || !rockets.length) return false;
+    spark--; sfx.spark();
+    booms.push({ x, y, R: 1.5, t: 0, col: '#ffffff', kind: 'spark', k: 0 });
+    for (let i = 0; i < 24; i++) { const a = Math.random() * 6.28, v = rnd(2, 7); sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.3, 0.6), c: '#fff6c8', drag: 3, grav: 2 }); }
+    return true;
+  }
+  function burst(r) {
+    r.st = 'gone'; chain++; got++; topChain = Math.max(topChain, chain);
+    const pts = 10 * chain * (r.kind === 'gold' ? 3 : 1); score += pts;
+    booms.push({ x: r.x, y: r.y, R: RAD[r.kind], t: 0, col: r.col, kind: r.kind, k: chain });
+    sfx.boom(chain, r.kind === 'big'); flash = Math.min(1, flash + 0.25);
+    pops.push({ x: r.x, y: r.y, text: `+${pts}`, color: r.kind === 'gold' ? '#ffd23f' : '#ffffff', t: 0 });
+    // the shell: one ring of stars for a plain rocket, two for a big one, a golden willow for gold
+    const n = r.kind === 'big' ? 70 : 46, sp = RAD[r.kind] * 3.4;
+    for (let i = 0; i < n; i++) {
+      const a = i / n * 6.283 + Math.random() * 0.1, inner = r.kind === 'big' && i % 2, v = sp * (inner ? 0.55 : 1) * rnd(0.9, 1.08);
+      sparks.push({ x: r.x, y: r.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: r.kind === 'gold' ? rnd(1.6, 2.2) : rnd(0.9, 1.3), c: inner ? '#ffffff' : r.col, drag: r.kind === 'gold' ? 2.4 : 3.2, grav: r.kind === 'gold' ? 4 : 2.2, tw: r.kind !== 'norm' });
+    }
+    if (chain >= 5 && chain % 5 === 0) { FX.on('combo', Math.min(5, chain / 5 + 1), ...scr(r.x, r.y)); say(`Цепочка ${chain}!`, '#ffd23f', ''); }
+  }
+
+  function update(dt) {
+    time += dt; boomsThisFrame = 0; if (msg) msg.t += dt; flash = Math.max(0, flash - dt * 1.6);
+    for (const p of sparks) { p.t += dt; p.vx -= p.vx * p.drag * dt; p.vy -= p.vy * p.drag * dt + p.grav * dt; p.x += p.vx * dt; p.y += p.vy * dt; }
+    sparks = sparks.filter((p) => p.t < p.life);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    for (const b of booms) b.t += dt; booms = booms.filter((b) => b.t < LIVE + 0.2);
+    if (state !== 'play') return;
+    if (endT > 0) { endT -= dt; if (endT <= 0) over(); return; }
+    if (pause > 0) { pause -= dt; if (pause <= 0) startWave(); return; }
+    waveT += dt;
+    for (const r of rockets) {
+      if (r.st === 'wait') { if (waveT >= r.at) { r.st = 'fly'; sfx.launch(); } else continue; }
+      if (r.st === 'gone') continue;
+      r.vy -= GRAV * dt; r.x += r.vx * dt; r.y += r.vy * dt;
+      if (r.st === 'fly') {
+        if (Math.random() < 0.7) r.trail.push({ x: r.x, y: r.y, t: 0 });
+        if (r.vy < 0) { r.burn -= dt; if (r.burn <= 0) { r.st = 'dud'; sfx.fizzle(); pops.push({ x: r.x, y: r.y, text: '·', color: '#8890b0', t: 0 }); } }
+      }
+      for (const p of r.trail) p.t += dt; r.trail = r.trail.filter((p) => p.t < 0.5);
+    }
+    // a rocket that flies into a fire bursts: the chain goes on by itself
+    for (const b of booms) {
+      if (b.t > LIVE) continue;
+      const rad = b.R * Math.min(1, b.t / 0.28 + 0.15);
+      for (const r of rockets) if (r.st === 'fly' && Math.hypot(r.x - b.x, r.y - b.y) < rad + 0.35) burst(r);
+    }
+    rockets = rockets.filter((r) => r.st !== 'gone' && !(r.st === 'dud' && r.y < -1));
+    if (!rockets.some((r) => r.st === 'wait' || r.st === 'fly') && !booms.some((b) => b.t < LIVE) && total) { rockets = []; endWave(); total = 0; }
+  }
+
+  // ——— 3D ———
+  // the sky is the plane z = 0; its y = 0 lies on the roofs, BASE metres above the snowy square
+  const BASE = 7;
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Запускай салют в обычном Салюте.</p><a class="play" style="text-decoration:none;display:block" href="../../salyut/">Обычный Салют ↗</a></div></div>');
+    return;
+  }
+  const scene = new THREE.Scene();
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  scene.background = canvasTex(16, 256, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#070a20'); gr.addColorStop(0.7, '#182358'); gr.addColorStop(1, '#2f3a7a'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  scene.fog = new THREE.Fog('#1a2350', 50, 130);
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.3, 400);
+  scene.add(new THREE.HemisphereLight('#6a7ad0', '#141428', 0.45));
+  const moonL = new THREE.DirectionalLight('#b8c4ff', 0.35); moonL.position.set(-20, 40, 30); scene.add(moonL);
+  // the fireworks light up the square: one light follows the newest burst
+  const flashL = new THREE.PointLight('#ffffff', 0, 70, 1.5); scene.add(flashL);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const coneG = new THREE.ConeGeometry(1, 1, 12), cylG = new THREE.CylinderGeometry(1, 1, 1, 10), sphG = new THREE.SphereGeometry(1, 14, 10), boxG = new THREE.BoxGeometry(1, 1, 1);
+  const part = (geo, mat, sx, sy, sz, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); return m; };
+  const glowTex = canvasTex(64, 64, (c) => { const gr = c.createRadialGradient(32, 32, 1, 32, 32, 32); gr.addColorStop(0, '#ffffffff'); gr.addColorStop(0.25, '#ffffffaa'); gr.addColorStop(1, '#ffffff00'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); });
+  const dotTex = canvasTex(32, 32, (c) => { const gr = c.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, '#ffffffff'); gr.addColorStop(0.4, '#ffffffcc'); gr.addColorStop(1, '#ffffff00'); c.fillStyle = gr; c.fillRect(0, 0, 32, 32); });
+  const snowM = M('#dfe8fb', { emissive: '#3a4680', emissiveIntensity: 0.35 });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), snowM); ground.rotation.x = -Math.PI / 2; scene.add(ground);
+  const starG = new THREE.BufferGeometry(), stP = new Float32Array(400 * 3); for (let i = 0; i < 400; i++) { stP[i * 3] = Math.random() * 260 - 110; stP[i * 3 + 1] = 10 + Math.random() * 90; stP[i * 3 + 2] = -70 - Math.random() * 10; }
+  starG.setAttribute('position', new THREE.BufferAttribute(stP, 3)); const stars = new THREE.Points(starG, new THREE.PointsMaterial({ color: '#ffffff', size: 0.35, fog: false, transparent: true, opacity: 0.8 })); scene.add(stars);
+  const moon = new THREE.Mesh(new THREE.CircleGeometry(2.6, 32), new THREE.MeshBasicMaterial({ color: '#fff6d8', fog: false })); scene.add(moon);
+  const moonCut = new THREE.Mesh(new THREE.CircleGeometry(2.35, 32), new THREE.MeshBasicMaterial({ color: '#0b1030', fog: false })); scene.add(moonCut);
+  const SN = 500, sPos = new Float32Array(SN * 3), sGeo = new THREE.BufferGeometry(); for (let i = 0; i < SN; i++) { sPos[i * 3] = Math.random() * 60 - 15; sPos[i * 3 + 1] = Math.random() * 30; sPos[i * 3 + 2] = Math.random() * 30 - 2; }
+  sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+  const snowfall = new THREE.Points(sGeo, new THREE.PointsMaterial({ color: '#ffffff', size: 0.1, transparent: true, opacity: 0.8 })); snowfall.frustumCulled = false; scene.add(snowfall);
+
+  // ——— The city: tall blocks behind the sky, low houses in front of it, a square with a big fir ———
+  const town = new THREE.Group(); scene.add(town);
+  const winTex = (seed, cols, rows) => canvasTex(128, 256, (c, w, h) => {
+    c.fillStyle = '#10142e'; c.fillRect(0, 0, w, h);
+    const cw = w / cols, ch = h / rows;
+    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+      const s = (seed * 31 + i * 7 + j * 13) % 11; if (s >= 5) continue;
+      c.fillStyle = s < 2 ? '#ffcf73' : s < 4 ? '#ffb45a' : '#9fc3ff'; c.fillRect(i * cw + cw * 0.25, j * ch + ch * 0.25, cw * 0.5, ch * 0.5);
+    }
+  });
+  const darkM = M('#10142e'), roofSnow = M('#ffffff', { emissive: '#5a66a0', emissiveIntensity: 0.4 });
+  const bulbs = [];
+  function block(x, w, h, z, d, seed) {
+    const tex = winTex(seed, Math.max(2, Math.round(w / 1.3)), Math.max(3, Math.round(h / 1.4))), front = new THREE.MeshLambertMaterial({ map: tex, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.9 });
+    const b = new THREE.Mesh(boxG, [darkM, darkM, darkM, darkM, front, darkM]); b.scale.set(w, h, d); b.position.set(x + w / 2, h / 2, z); town.add(b);
+    town.add(part(boxG, roofSnow, w + 0.1, 0.22, d + 0.1, x + w / 2, h + 0.1, z));
+    return b;
+  }
+  function buildCity() {
+    while (town.children.length) town.remove(town.children[0]);
+    bulbs.length = 0;
+    // the far row: tall blocks of flats behind the fireworks, with a dome and a TV tower
+    let x = -24, k = 0;
+    while (x < SW + 24) {
+      const w = rnd(4, 8), h = BASE + rnd(2, 9); block(x, w, h, -16 - rnd(0, 4), 6, k);
+      if (k % 6 === 3) { town.add(part(new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), M('#c9a24a', { emissive: '#4a3a10' }), w * 0.28, w * 0.28, w * 0.28, x + w / 2, h, -16)); town.add(part(cylG, M('#c9a24a'), 0.08, 2, 0.08, x + w / 2, h + w * 0.28 + 1, -16)); }
+      if (k % 9 === 5) { town.add(part(coneG, darkM, 0.9, 12, 0.9, x + w / 2, h + 6, -18)); const red = part(sphG, new THREE.MeshBasicMaterial({ color: '#ff4d5e' }), 0.25, 0.25, 0.25, x + w / 2, h + 12, -18); town.add(red); bulbs.push({ m: red, col: new THREE.Color('#ff4d5e'), j: 99 }); }
+      x += w + rnd(-0.5, 0.6); k++;
+    }
+    // the near row: low houses whose roofs hide where the rockets start
+    x = -20; k = 50;
+    while (x < SW + 20) { const w = rnd(3, 6), h = BASE - rnd(0.2, 1.6); block(x, w, h, -3.5 - rnd(0, 1.5), 4, k); x += w + rnd(0.2, 1.2); k++; }
+    // the square: the big fir with its garland, benches and lamp posts
+    const tx = SW / 2, tz = 11, fir = new THREE.Group();
+    fir.add(part(cylG, M('#4a2c14'), 0.25, 1, 0.25, 0, 0.5, 0));
+    [[2.4, 2.6, 1.6], [1.9, 2.2, 3], [1.35, 1.8, 4.2]].forEach(([r, h, y], i) => { fir.add(part(coneG, M(['#1f4a40', '#2a5e50', '#347060'][i]), r, h, r, 0, y, 0)); fir.add(part(coneG, roofSnow, r * 0.5, h * 0.3, r * 0.5, 0, y + h * 0.33, 0)); });
+    const star = part(new THREE.OctahedronGeometry(1), new THREE.MeshBasicMaterial({ color: '#ffd23f' }), 0.3, 0.4, 0.12, 0, 5.35, 0); fir.add(star);
+    const sg = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: '#ffd23f', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); sg.scale.set(2, 2, 1); sg.position.y = 5.35; fir.add(sg);
+    for (let j = 0; j < 40; j++) {
+      const t = j / 40, y = 0.9 + t * 4.2, r = (1 - t) * 2.3 + 0.2, a = j * 2.4, col = COLS[j % COLS.length];
+      const b = part(sphG, new THREE.MeshBasicMaterial({ color: col }), 0.09, 0.09, 0.09, Math.cos(a) * r, y, Math.sin(a) * r); fir.add(b); bulbs.push({ m: b, col: new THREE.Color(col), j });
+    }
+    fir.position.set(tx, 0, tz); town.add(fir);
+    for (const s of [-1, 1]) for (const dz of [0, 6]) {
+      const l = new THREE.Group(); l.add(part(cylG, M('#2b2d3d'), 0.06, 3.2, 0.06, 0, 1.6, 0)); l.add(part(sphG, new THREE.MeshBasicMaterial({ color: '#ffe7a8' }), 0.18, 0.2, 0.18, 0, 3.3, 0));
+      const gl = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: '#ffd98a', transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending })); gl.scale.set(1.6, 1.6, 1); gl.position.y = 3.3; l.add(gl);
+      l.position.set(tx + s * 6.5, 0, tz - 2 + dz); town.add(l);
+    }
+    fitCamera();
+  }
+
+  // ——— Rockets, bursts and sparks ———
+  function rocketMesh(r) {
+    const grp = new THREE.Group(), body = new THREE.Group();
+    const m = M(r.col, { emissive: r.col, emissiveIntensity: 0.3 });
+    body.add(part(cylG, m, 0.09, 0.42, 0.09, 0, 0, 0)); body.add(part(coneG, m, 0.11, 0.2, 0.11, 0, 0.31, 0));
+    if (r.kind === 'big') body.add(part(cylG, M('#ffffff'), 0.095, 0.08, 0.095, 0, 0.05, 0));
+    grp.add(body);
+    const gl = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: r.col, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending })); gl.scale.setScalar(r.kind === 'big' ? 1.1 : 0.8); grp.add(gl);
+    grp.userData = { body, gl, m };
+    return grp;
+  }
+  function boomMesh(b) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: b.col, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    return s;
+  }
+  const maps = { rocket: new Map(), boom: new Map() };
+  function sync(map, list, make) {
+    const alive = new Set(list);
+    for (const [o, m] of map) if (!alive.has(o)) { scene.remove(m); map.delete(o); }
+    for (const o of list) if (!map.has(o)) { const m = make(o); scene.add(m); map.set(o, m); }
+  }
+  const MAXP = 3000, pPos = new Float32Array(MAXP * 3), pCol = new Float32Array(MAXP * 3), pGeo = new THREE.BufferGeometry();
+  pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3)); pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+  const sparkPts = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.42, map: dotTex, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); sparkPts.frustumCulled = false; scene.add(sparkPts);
+  const cTmp = new THREE.Color();
+
+  const v3 = new THREE.Vector3();
+  function scr(x, y, z = 0) { v3.set(x, y + BASE, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; }
+  const camT = new THREE.Vector3();
+  // the camera stands at the back of the square and looks up at the sky; pulled back until the whole sky fits under the HUD
+  function fitCamera() {
+    if (!W) return;
+    const top = (W < 560 ? 150 : 100) / H;
+    camera.aspect = W / H; camera.fov = 45; camera.updateProjectionMatrix();
+    camT.set(SW / 2, BASE + SKY * 0.42, 0);
+    const pts = [[0, BASE + SKY, 0], [SW, BASE + SKY, 0], [0, BASE - 0.5, 0], [SW, BASE - 0.5, 0]];
+    let d = 8;
+    for (; d < 200; d += 0.25) {
+      camera.position.set(SW / 2, 4.6, d); camera.lookAt(camT); camera.updateMatrixWorld();
+      let ok = true; for (const [x, y, z] of pts) { v3.set(x, y, z).project(camera); if (Math.abs(v3.x) > 1.0 || v3.y > 1 - top * 2 || v3.y < -0.48) { ok = false; break; } }
+      if (ok) break;
+    }
+    const kz = (d + 60) / d; moon.position.set(SW / 2 + (SW * 0.14 - SW / 2) * kz, 4.6 + (BASE + SKY * 0.8 - 4.6) * kz, -60); moon.scale.setScalar(kz * 0.8); moonCut.scale.setScalar(kz * 0.8); moonCut.position.set(moon.position.x + 0.9 * kz * 0.8, moon.position.y + 0.55 * kz * 0.8, -59.9);
+  }
+  function draw(dt = 0.016) {
+    sync(maps.rocket, rockets.filter((r) => r.st !== 'wait'), rocketMesh);
+    for (const [r, grp] of maps.rocket) {
+      const { body, gl, m } = grp.userData;
+      grp.position.set(r.x, r.y + BASE, 0); body.rotation.z = -Math.atan2(r.vx, r.vy);
+      if (r.st === 'dud') { m.color.set('#555a78'); m.emissiveIntensity = 0; gl.visible = false; }
+      else gl.material.opacity = 0.4 + 0.2 * Math.sin(time * 30 + r.x);
+    }
+    sync(maps.boom, booms, boomMesh);
+    let newest = null;
+    for (const [b, s] of maps.boom) {
+      const rad = b.R * Math.min(1, b.t / 0.28 + 0.15), a = Math.max(0, 1 - b.t / LIVE);
+      s.position.set(b.x, b.y + BASE, -0.1); s.scale.setScalar(rad * 2.4); s.material.opacity = a * (b.kind === 'spark' ? 0.9 : 0.55);
+      if (b.t < LIVE && (!newest || b.t < newest.t)) newest = b;
+    }
+    if (newest) { flashL.position.set(newest.x, newest.y + BASE, 6); flashL.color.set(newest.col); }
+    flashL.intensity = Math.min(2.5, flash * 3.2);
+    // sparks: a bright head and a dimmer point behind it for a streak
+    let pc = 0;
+    const put = (x, y, col, k) => { if (pc >= MAXP) return; pPos[pc * 3] = x; pPos[pc * 3 + 1] = y + BASE; pPos[pc * 3 + 2] = 0; cTmp.set(col).multiplyScalar(k); pCol[pc * 3] = cTmp.r; pCol[pc * 3 + 1] = cTmp.g; pCol[pc * 3 + 2] = cTmp.b; pc++; };
+    for (const p of sparks) {
+      const k = 1 - p.t / p.life; if (p.tw && Math.sin(time * 40 + p.x * 9) > 0.6 && k < 0.5) continue;
+      const a = Math.min(1, k * 1.5); put(p.x, p.y, p.c, a); put(p.x - p.vx * 0.03, p.y - p.vy * 0.03, p.c, a * 0.5); put(p.x - p.vx * 0.06, p.y - p.vy * 0.06, p.c, a * 0.25);
+    }
+    for (const r of rockets) if (r.st !== 'wait') for (const p of r.trail) put(p.x, p.y, r.st === 'dud' ? '#8890b0' : '#ffcf73', (1 - p.t / 0.5) * (r.st === 'dud' ? 0.3 : 0.8));
+    pGeo.setDrawRange(0, pc); pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
+    for (const bl of bulbs) bl.m.material.color.copy(bl.col).multiplyScalar(0.35 + 0.65 * Math.max(0, Math.sin(time * 4 + bl.j)));
+    for (let i = 0; i < SN; i++) { let y = sPos[i * 3 + 1] - dt * (1 + (i % 5) * 0.35); if (y < 0) y += 30; sPos[i * 3 + 1] = y; sPos[i * 3] += Math.sin(time + i) * dt * 0.2; }
+    sGeo.attributes.position.needsUpdate = true;
+    stars.material.opacity = 0.55 + 0.25 * Math.sin(time * 0.7);
+    camera.position.x = SW / 2 + Math.sin(time * 0.2) * 0.6; camera.lookAt(camT);
+    renderer.render(scene, camera);
+    // the overlay: points, messages and the score
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (state === 'start') return;
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    for (const p of pops) { const [x, y] = scr(p.x, p.y + p.t * 1.5); g.globalAlpha = Math.min(1, (1.2 - p.t) * 3); g.font = '800 18px Manrope, system-ui'; g.lineWidth = 5; g.strokeStyle = '#1d2a55'; g.strokeText(p.text, x, y); g.fillStyle = p.color; g.fillText(p.text, x, y); }
+    g.globalAlpha = 1;
+    hud();
+    if (msg && msg.t < 2 && state === 'play') {
+      const a = Math.min(1, (2 - msg.t) * 3), my = scr(SW / 2, SKY * 0.55)[1]; g.globalAlpha = a; g.font = '800 28px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 24); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 24); }
+      g.globalAlpha = 1;
+    }
+  }
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  let builtSW = 0;
+  function layout() {
+    SW = Math.max(12, Math.min(44, (SKY + 4) * (W / H) * 0.95));
+    if (Math.abs(SW - builtSW) > 0.01) { builtSW = SW; buildCity(); } else fitCamera();
+  }
+  function hud() {
+    const phone = W < 560, ty0 = phone ? 92 : 40;
+    g.fillStyle = '#1d1e31d9'; rr(W / 2 - 125, ty0 - 28, 250, 58, 16); g.fill();
+    g.textAlign = 'center'; g.font = '800 26px Manrope, system-ui'; g.fillStyle = '#ffffff'; g.fillText(score, W / 2, ty0);
+    g.font = '800 12px Manrope, system-ui'; g.fillStyle = got >= need && total ? '#5df2a5' : '#bfe9ff';
+    const goal = total ? ` · 🎆 ${got} из ${need}` : '', sp = total ? (spark ? ' · ✦ искра' : ' · ✦ —') : '';
+    g.fillText(`${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · залп ${Math.max(1, wave)}${goal}${sp}`, W / 2, ty0 + 20);
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; layout(); }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('chainStart').textContent = $('bestChainOver').textContent = bestChain; }
+
+  const lb = FreasyLeaderboard({
+    key: 'salyut',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за один салют.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'chain', title: 'Цепочка', column: 'best_chain', order: 'desc', note: 'Больше всего ракет, взорванных одной искрой.', format: (v) => `🎆 ${v}` },
+    ],
+    bests: () => [runs.score, runs.chain].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  const ndc = new THREE.Vector2(), ray = new THREE.Raycaster(), skyPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hitP = new THREE.Vector3();
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    ndc.set(e.clientX / W * 2 - 1, -(e.clientY / H) * 2 + 1); ray.setFromCamera(ndc, camera);
+    if (!ray.ray.intersectPlane(skyPlane, hitP)) return;
+    const y = hitP.y - BASE; if (y > 0.5) fire(hitP.x, y);
+  });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('salyut-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset();
+  // #preview: a chain in full swing over the 3D city — bursts of every kind and rockets still flying into them, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); pause = 0; wave = 6; total = 10; need = 6; got = 5; chain = 5; spark = 0; score = 2180; hearts = 2; topChain = 9; msg = null;
+    const pts = [[0.3, 0.62, 'big', '#c28bff', 0.42], [0.47, 0.72, 'norm', '#ff4d5e', 0.3], [0.62, 0.58, 'gold', '#ffd23f', 0.55], [0.78, 0.7, 'norm', '#5df2a5', 0.18], [0.16, 0.45, 'norm', '#6fb1ff', 0.7]];
+    for (const [fx, fy, kind, col, t] of pts) {
+      const r = { x: fx * SW, y: fy * SKY, kind, col, st: 'fly' }; chain = 0; burst(r);
+      const b = booms[booms.length - 1]; b.t = t;
+      for (const p of sparks) if (p.t === 0 && Math.abs(p.x - r.x) < 0.01) { p.mark = t; }
+    }
+    // let the sparks fly out to where they would be at their burst's age
+    for (const p of sparks) { const age = p.mark || 0.3; for (let s = 0; s < age / 0.02; s++) { p.vx -= p.vx * p.drag * 0.02; p.vy -= p.vy * p.drag * 0.02 + p.grav * 0.02; p.x += p.vx * 0.02; p.y += p.vy * 0.02; } p.t = age; p.life = age + 1; }
+    chain = 5; pops = [];
+    for (const [fx, fy, col] of [[0.88, 0.5, '#ff8a2b'], [0.55, 0.35, '#6fb1ff'], [0.38, 0.28, '#ff6fae']]) rockets.push({ x: fx * SW, y: fy * SKY, vx: 0, vy: 6, col, kind: 'norm', st: 'fly', at: 0, burn: 1, trail: Array.from({ length: 10 }, (_, i) => ({ x: fx * SW, y: fy * SKY - i * 0.35, t: i * 0.04 })) });
+    pops = [{ x: 0.47 * SW, y: 0.72 * SKY + 1, text: '+40', color: '#ffffff', t: 0.2 }, { x: 0.62 * SW, y: 0.58 * SKY + 1, text: '+150', color: '#ffd23f', t: 0.1 }];
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__salyut3d = { scr, get state() { return state; }, get rockets() { return rockets; }, get booms() { return booms; }, get score() { return score; }, get hearts() { return hearts; }, get wave() { return wave; }, get got() { return got; }, get need() { return need; }, get total() { return total; }, get spark() { return spark; }, get pause() { return pause; }, get chain() { return chain; }, get size() { return [SW, SKY]; }, fire, start, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
