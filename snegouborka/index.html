@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="snegouborka"></script>
+<script src="../shared/fx.js" data-mute="snegouborka-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Снегоуборка — FreasyGames</title>
+<meta name="description" content="Снегоуборка на FreasyGames: ночью над городом метель, а ты водишь снегоуборочную машину по улицам. Расчищай дороги, пока машины не застряли в сугробах, выручай застрявших и посыпай улицы солью.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🚜 Новая игра</div>
+    <h1><span>Снегоуборка</span></h1>
+    <p>Ночью над городом метель, и снег на улицах растёт с каждой секундой. Ты водишь снегоуборочную машину: где она проехала, там снова чистый асфальт.</p>
+    <p>Машины горожан едут по своим делам, но в глубоком сугробе застревают. Успей расчистить улицу под ними, пока не приехал эвакуатор, — три эвакуатора, и смена окончена. Мешок соли на дороге: улицы, по которым проедешь, долго не заметает.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · машин за смену: <b id="carsStart">0</b></p>
+    <button class="play" id="go" type="button">На смену ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Смахни или нажми в сторону — машина повернёт на ближайшем перекрёстке · стрелки и WASD тоже работают</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Смена окончена</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Смена: <b id="timeOver">0:00</b> · машин проехало: <b id="carsOver">0</b> · выручено: <b id="freedOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · машин за смену: <b id="bestCarsOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё смена ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // The city is a grid of tiles: streets run along every third column and row, houses fill the blocks between.
+  // Directions: 0 right, 1 down, 2 left, 3 up.
+  const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  const DEEP = 2.2, STUCK_MAX = 12, PLOW_V = 4.6, CAR_V = 2.3;
+  const CAR_COLS = ['#e0303f', '#3a6bff', '#2fbf7f', '#ff8a2b', '#9a7bff', '#ff6fae', '#f4f4f4', '#27c3d6'];
+
+  let best = +store.get('snegouborka-best', 0) || 0, bestCars = +store.get('snegouborka-best-cars', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('snegouborka-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('snegouborka-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, ts = 30, mx = 0, my = 0, C = 13, R = 19;
+  // snow: depth on every tile (0…3); salt: seconds a tile stays salted; drift: how hard the wind piles snow on each tile
+  // plow / car: {x, y, d, t} — on tile (x, y), heading d, t of the way to the next tile
+  let state = 'start', snow = [], salt = [], drift = [], blocks = [], plow = null, cars = [], items = [], parts = [], pops = [], flakes = [], msg = null;
+  let score = 0, bonus = 0, hearts = 3, delivered = 0, freed = 0, cleared = 0, time = 0, shift = 0, endT = 0, carT = 0, itemT = 0, storm = null, stormT = 0, boost = 0, honkT = 0, scrapeT = 0;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const sfx = {
+    start: () => { tone(220, 0.3, 'sawtooth', 0.03, 1.5); tone(330, 0.3, 'sawtooth', 0.02, 1.5, 0.1); },
+    scrape: (s) => noise(0.12, 0.12 + s * 0.06, 500 + s * 300, 'bandpass'),
+    turn: () => tone(880, 0.03, 'sine', 0.012),
+    honk: () => { tone(415, 0.16, 'square', 0.025); tone(523, 0.16, 'square', 0.02); },
+    stuck: () => { tone(330, 0.12, 'square', 0.03); tone(262, 0.18, 'square', 0.03, 1, 0.13); },
+    free: (k) => [0, 4, 7, 12].forEach((s, i) => tone(523 * Math.pow(2, (s + Math.min(12, k)) / 12), 0.1, 'triangle', 0.045, 1, i * 0.05)),
+    out: () => tone(1046, 0.08, 'sine', 0.025),
+    salt: () => [0, 7, 12, 19].forEach((s, i) => tone(659 * Math.pow(2, s / 12), 0.12, 'sine', 0.045, 1, i * 0.06)),
+    tow: () => { noise(0.5, 0.5, 300); tone(196, 0.5, 'sawtooth', 0.05, 0.5); },
+    storm: () => noise(1.4, 0.35, 900, 'bandpass'),
+  };
+
+  // ——— The city ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const inside = (x, y) => x >= 0 && y >= 0 && x < C && y < R;
+  const road = (x, y) => inside(x, y) && (x % 3 === 0 || y % 3 === 0);
+  const id = (x, y) => y * C + x;
+  const cross = (x, y) => x % 3 === 0 && y % 3 === 0;
+  function build() {
+    // a wide screen gets a wide city, a tall one a tall city
+    const aw = W - 16, ah = H - (W < 560 ? 150 : 104) - 14, wide = aw / ah;
+    const [bx, by] = wide > 1.25 ? [6, 4] : wide < 0.8 ? [4, 6] : [5, 5];
+    C = bx * 3 + 1; R = by * 3 + 1;
+    snow = new Array(C * R).fill(0); salt = new Array(C * R).fill(0);
+    drift = []; for (let i = 0; i < C * R; i++) drift.push(rnd(0.55, 1.45));
+    // every block is a house, a little park or the square with the big tree
+    blocks = [];
+    for (let j = 0; j < by; j++) for (let i = 0; i < bx; i++) {
+      const h = Math.random(), mid = i === Math.floor(bx / 2) && j === Math.floor(by / 2);
+      blocks.push({ x: i * 3 + 1, y: j * 3 + 1, kind: mid ? 'tree' : h < 0.2 ? 'park' : 'house', roof: ['#b5423a', '#5a6fb0', '#3f8a6a', '#8a5a9a', '#c07a2a'][Math.floor(Math.random() * 5)], win: Math.random() * 100, smoke: Math.random() < 0.6 });
+    }
+    layout();
+  }
+  function layout() {
+    const top = W < 560 ? 150 : 104, aw = W - 16, ah = H - top - 14;
+    ts = Math.max(10, Math.min(aw / C, ah / R)); mx = (W - ts * C) / 2; my = top + (ah - ts * R) / 2;
+  }
+  // the edge tiles where streets leave the city
+  function gates() {
+    const o = [];
+    for (let x = 0; x < C; x += 3) { o.push([x, 0, 1]); o.push([x, R - 1, 3]); }
+    for (let y = 3; y < R - 1; y += 3) { o.push([0, y, 0]); o.push([C - 1, y, 2]); }
+    return o;
+  }
+  // where an entity is in tile units (centre of the tile it is on, moved t towards the next)
+  const posOf = (e) => [e.x + 0.5 + DIRS[e.d][0] * e.t, e.y + 0.5 + DIRS[e.d][1] * e.t];
+  const snowAt = (x, y) => (inside(x, y) ? snow[id(x, y)] : 0);
+
+  // ——— Game ———
+  function reset() {
+    build();
+    const cx = Math.round((C - 1) / 6) * 3, cy = Math.round((R - 1) / 6) * 3;
+    plow = { x: cx, y: cy, d: 0, t: 0, want: 0, moving: false };
+    cars = []; items = []; parts = []; pops = []; msg = null;
+    score = 0; bonus = 0; hearts = 3; delivered = 0; freed = 0; cleared = 0; shift = 0; endT = 0; carT = 1.5; itemT = 18; storm = null; stormT = 35; boost = 0; honkT = 0; update.leg = 0;
+    // a light dusting to start with
+    for (let i = 0; i < C * R; i++) snow[i] = Math.random() * 0.5;
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function start() { unlockAudio(); reset(); state = 'play'; $('start').hidden = true; $('over').hidden = true; sfx.start(); say('Смена началась!', '#ffffff', 'не дай машинам застрять'); }
+  function over() {
+    state = 'over';
+    const run = { new_score: score, new_cars: delivered }, record = score > best;
+    if (record) { best = score; store.set('snegouborka-best', best); runs.score = run; if (score) setTimeout(() => FX.record(), 400); }
+    if (delivered > bestCars) { bestCars = delivered; store.set('snegouborka-best-cars', bestCars); runs.cars = run; }
+    store.set('snegouborka-runs', JSON.stringify(runs));
+    if (score) lb.submit(run);
+    FX.over();
+    $('final').textContent = score;
+    $('overText').innerHTML = (record && score ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('timeOver').textContent = clock(shift); $('carsOver').textContent = delivered; $('freedOver').textContent = freed;
+    showBests(); $('over').hidden = false;
+  }
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function burst(x, y, n, col, sp = 2) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, v = rnd(0.3, sp); parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.3, 0.7), c: col, s: rnd(0.05, 0.12) }); } }
+  // the blade pushes the snow off a tile: points for every bit of it
+  function clearTile(x, y) {
+    if (!inside(x, y)) return;
+    const i = id(x, y), s = snow[i];
+    if (s > 0.25) {
+      const pts = Math.round(s * 4); bonus += pts; cleared++;
+      const [dx, dy] = DIRS[plow.d], px = x + 0.5, py = y + 0.5;
+      for (const side of [-1, 1]) for (let k = 0; k < 3 + s * 3; k++) parts.push({ x: px + dy * side * 0.4, y: py + dx * side * 0.4, vx: dy * side * rnd(0.5, 2.2) + dx * rnd(0, 1), vy: dx * side * rnd(0.5, 2.2) + dy * rnd(0, 1), t: 0, life: rnd(0.3, 0.6), c: '#ffffff', s: rnd(0.05, 0.11) });
+      scrapeT -= 1; if (scrapeT <= 0) { scrapeT = 2; sfx.scrape(s); }
+    }
+    snow[i] = 0;
+    if (plow.salting > 0) salt[i] = 24;
+  }
+  function stepPlow(dt) {
+    const p = plow;
+    if (!p.moving) {
+      // standing still: set off as soon as there is a street in the chosen direction
+      const [dx, dy] = DIRS[p.want];
+      if (road(p.x + dx, p.y + dy)) { p.d = p.want; p.t = 0; p.moving = true; } else return;
+    }
+    if (p.want === (p.d + 2) % 4 && p.t > 0) {
+      // turning round in the middle of a street
+      const [dx, dy] = DIRS[p.d]; p.x += dx; p.y += dy; p.d = p.want; p.t = 1 - p.t;
+    }
+    const [dx, dy] = DIRS[p.d], nx = p.x + dx, ny = p.y + dy;
+    p.t += PLOW_V * (boost > 0 ? 1.25 : 1) * (1 - 0.08 * snowAt(nx, ny)) * dt;
+    if (p.t > 0.45) clearTile(nx, ny);
+    if (p.t >= 1) {
+      p.x = nx; p.y = ny; p.t -= 1; clearTile(p.x, p.y);
+      const [wx, wy] = DIRS[p.want], [fx, fy] = DIRS[p.d];
+      if (p.want !== p.d && road(p.x + wx, p.y + wy)) { p.d = p.want; sfx.turn(); }
+      else if (!road(p.x + fx, p.y + fy)) { p.moving = false; p.t = 0; }
+      if (p.t >= 1) p.t = 0.99;
+    }
+    // pick-ups on the street
+    const [px, py] = posOf(p);
+    for (const it of items) if (!it.gone && Math.hypot(it.x + 0.5 - px, it.y + 0.5 - py) < 0.6) {
+      it.gone = true;
+      if (it.kind === 'salt') { p.salting = 14; sfx.salt(); say('Соль!', '#bfe9ff', 'где проедешь, долго не заметёт'); pops.push({ x: it.x + 0.5, y: it.y, text: '🧂', color: '#fff', t: 0 }); }
+      else { if (hearts < 3) { hearts++; pops.push({ x: it.x + 0.5, y: it.y, text: '+❤', color: '#5df2a5', t: 0 }); } else { bonus += 50; pops.push({ x: it.x + 0.5, y: it.y, text: '+50', color: '#fff', t: 0 }); } boost = 8; sfx.salt(); say('Горячий чай', '#ffd23f', 'машина едет быстрее'); }
+    }
+    items = items.filter((it) => !it.gone);
+  }
+  function spawnCar() {
+    // a gate the plow isn't standing in
+    const gs = gates().filter(([x, y]) => Math.abs(x - plow.x) + Math.abs(y - plow.y) > 2 && !cars.some((c) => c.x === x && c.y === y));
+    if (!gs.length) return;
+    const [x, y, d] = gs[Math.floor(Math.random() * gs.length)];
+    cars.push({ x, y, d, t: 0, col: CAR_COLS[Math.floor(Math.random() * CAR_COLS.length)], stuck: 0, honk: rnd(1, 3), age: 0, trips: 0 });
+  }
+  // at a crossing a car picks a way on (never straight back): straight on more often than a turn
+  function nextDir(c) {
+    const opts = [];
+    for (let d = 0; d < 4; d++) {
+      if (d === (c.d + 2) % 4) continue;
+      const nx = c.x + DIRS[d][0], ny = c.y + DIRS[d][1];
+      const exit = !inside(nx, ny) && c.age > 3;
+      if (road(nx, ny) || exit) opts.push(...Array(d === c.d ? 3 : 2).fill(d));
+    }
+    return opts.length ? opts[Math.floor(Math.random() * opts.length)] : (c.d + 2) % 4;
+  }
+  function stepCars(dt) {
+    for (const c of cars) {
+      c.age += dt;
+      const here = snowAt(c.x, c.y);
+      if (c.stuck > 0) {
+        // stuck: the plow must clear the snow under it before the tow truck comes
+        if (here < 0.6) { c.stuck = 0; c.free = 1; freed++; const pts = 30; bonus += pts; sfx.free(freed % 8); const [x, y] = posOf(c); pops.push({ x, y, text: `Выручил! +${pts}`, color: '#5df2a5', t: 0 }); burst(x, y, 14, '#ffd23f'); continue; }
+        c.stuck += dt; c.honk -= dt; if (c.honk <= 0) { c.honk = rnd(1.5, 3); sfx.honk(); }
+        if (c.stuck > STUCK_MAX) { c.gone = true; hearts--; sfx.tow(); FX.shake(8, 260); const [x, y] = posOf(c); pops.push({ x, y, text: 'Эвакуатор!', color: '#ff9a9a', t: 0 }); say(hearts > 0 ? 'Машину увёз эвакуатор' : 'Город замело', '#ff9a9a', hearts > 0 ? '❤'.repeat(hearts) : ''); if (hearts <= 0) endT = 1.4; }
+        continue;
+      }
+      c.free = Math.max(0, (c.free || 0) - dt);
+      if (here >= DEEP && !c.free && c.t > 0.2 && c.t < 0.8) { c.stuck = 0.001; sfx.stuck(); continue; }
+      c.t += CAR_V * Math.max(0.25, 1 - here / 3) * dt;
+      if (c.t >= 1) {
+        c.x += DIRS[c.d][0]; c.y += DIRS[c.d][1]; c.t -= 1;
+        if (!inside(c.x, c.y)) { c.gone = true; delivered++; bonus += 20; sfx.out(); pops.push({ x: clamp(c.x + 0.5, 0.5, C - 0.5), y: clamp(c.y + 0.5, 0.5, R - 0.5), text: '+20', color: '#ffffff', t: 0 }); continue; }
+        if (cross(c.x, c.y) || !road(c.x + DIRS[c.d][0], c.y + DIRS[c.d][1])) c.d = nextDir(c);
+      }
+    }
+    cars = cars.filter((c) => !c.gone);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92; } parts = parts.filter((p) => p.t < p.life);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    if (state !== 'play') return;
+    if (endT > 0) { endT -= dt; if (endT <= 0) over(); return; }
+    shift += dt; boost = Math.max(0, boost - dt); if (plow.salting > 0) plow.salting -= dt;
+    // the snow: always falling, harder as the night goes on, and much harder in a blizzard over half the city
+    const rate = 0.016 + Math.min(0.034, shift * 0.00011);
+    for (let y = 0; y < R; y++) for (let x = 0; x < C; x++) {
+      if (!road(x, y)) continue;
+      const i = id(x, y);
+      if (salt[i] > 0) { salt[i] -= dt; snow[i] = Math.max(0, snow[i] - dt * 0.2); continue; }
+      let k = rate * drift[i];
+      if (storm && (storm.axis ? (y < R / 2) === storm.side : (x < C / 2) === storm.side)) k *= 2.6;
+      snow[i] = Math.min(3, snow[i] + k * dt * rnd(0.6, 1.4));
+    }
+    stormT -= dt;
+    if (!storm && stormT <= 0) { storm = { axis: Math.random() < 0.5, side: Math.random() < 0.5, t: 9 }; sfx.storm(); say('Метель!', '#bfe9ff', storm.axis ? (storm.side ? 'на севере города' : 'на юге города') : (storm.side ? 'на западе города' : 'на востоке города')); }
+    if (storm) { storm.t -= dt; if (storm.t <= 0) { storm = null; stormT = rnd(28, 40); } }
+    stepPlow(dt); stepCars(dt);
+    carT -= dt;
+    const maxCars = Math.min(10, 3 + Math.floor(shift / 35));
+    if (carT <= 0) { carT = Math.max(1.2, 3.6 - shift / 70) * rnd(0.7, 1.3); if (cars.length < maxCars) spawnCar(); }
+    itemT -= dt;
+    if (itemT <= 0 && items.length < 2) {
+      itemT = rnd(16, 24);
+      const spots = []; for (let y = 0; y < R; y++) for (let x = 0; x < C; x++) if (road(x, y) && !cross(x, y) && Math.abs(x - plow.x) + Math.abs(y - plow.y) > 4) spots.push([x, y]);
+      const [x, y] = spots[Math.floor(Math.random() * spots.length)];
+      items.push({ x, y, kind: hearts < 3 && Math.random() < 0.4 ? 'tea' : Math.random() < 0.2 ? 'tea' : 'salt', t: 0 });
+    }
+    for (const it of items) it.t += dt;
+    score = Math.floor(shift) + bonus;
+    const leg = Math.floor(shift / 60);
+    if (leg > (update.leg || 0)) { update.leg = leg; say(`${leg} мин на смене`, '#ffffff', 'снегопад усиливается'); }
+  }
+
+  // ——— Drawing ———
+  const SX = (x) => mx + x * ts, SY = (y) => my + y * ts;
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  function drawBlock(b) {
+    const x = SX(b.x), y = SY(b.y), s = ts * 2, p = ts * 0.12;
+    g.fillStyle = '#8fa3c4'; g.fillRect(x, y, s, s); g.fillStyle = '#a7b9d6'; for (let k = 0; k < 5; k++) { g.beginPath(); g.ellipse(x + hash(b.win + k * 3) * s, y + hash(b.win + k * 5) * s, ts * 0.35, ts * 0.2, 0, 0, 7); g.fill(); }
+    if (b.kind === 'house') {
+      // a roof seen from above: two slopes under snow, coloured eaves, a chimney, lit windows in the yard light
+      g.fillStyle = '#00000033'; g.fillRect(x + p + 3, y + p + 4, s - p * 2, s - p * 2);
+      g.fillStyle = b.roof; rr(x + p, y + p, s - p * 2, s - p * 2, 3); g.fill();
+      g.fillStyle = '#f4f8ff'; rr(x + p * 1.8, y + p * 1.8, s - p * 3.6, (s - p * 3.6) / 2 - 1, 2); g.fill();
+      g.fillStyle = '#dfe8f5'; rr(x + p * 1.8, y + s / 2 + 1, s - p * 3.6, (s - p * 3.6) / 2 - 1, 2); g.fill();
+      g.fillStyle = '#8a8fa3'; g.fillRect(x + s * 0.66, y + s * 0.26, ts * 0.22, ts * 0.22);
+      g.fillStyle = '#ffd98a'; for (let k = 0; k < 3; k++) if (hash(b.win + k) < 0.7) g.fillRect(x + p * 0.3, y + p * 2 + k * s * 0.26, p * 0.5, s * 0.12);
+      if (b.smoke) for (let k = 0; k < 4; k++) { const f = (time * 0.4 + k / 4) % 1; g.globalAlpha = 0.35 * (1 - f); g.fillStyle = '#c8cfdd'; g.beginPath(); g.arc(x + s * 0.77 + f * ts * 0.7, y + s * 0.37 - f * ts * 0.9, ts * (0.1 + f * 0.2), 0, 7); g.fill(); } g.globalAlpha = 1;
+    } else if (b.kind === 'park') {
+      for (let k = 0; k < 4; k++) { const tx = x + s * (0.28 + (k % 2) * 0.44), ty = y + s * (0.3 + (k >> 1) * 0.42); fir(tx, ty, ts * 0.5); }
+    } else {
+      // the square with the big tree and its lights
+      g.fillStyle = '#c9d8ec'; g.beginPath(); g.arc(x + s / 2, y + s / 2, s * 0.42, 0, 7); g.fill();
+      fir(x + s / 2, y + s / 2, ts * 0.95);
+      for (let k = 0; k < 8; k++) { const a = k * 0.785 + time * 0.3; g.fillStyle = ['#ff4d5e', '#ffd23f', '#5db8ff', '#5df2a5'][k % 4]; g.globalAlpha = 0.6 + 0.4 * Math.sin(time * 5 + k); g.beginPath(); g.arc(x + s / 2 + Math.cos(a) * ts * 0.4, y + s / 2 + Math.sin(a) * ts * 0.4, ts * 0.06, 0, 7); g.fill(); } g.globalAlpha = 1;
+      g.fillStyle = '#ffd23f'; g.font = `${Math.round(ts * 0.36)}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('★', x + s / 2, y + s / 2);
+    }
+  }
+  function fir(x, y, r) {
+    g.fillStyle = '#00000030'; g.beginPath(); g.arc(x + 2, y + 3, r * 0.9, 0, 7); g.fill();
+    g.fillStyle = '#1f5a48'; g.beginPath(); for (let k = 0; k < 16; k++) { const a = k / 16 * 6.283, rr2 = r * (k % 2 ? 0.62 : 0.95); k ? g.lineTo(x + Math.cos(a) * rr2, y + Math.sin(a) * rr2) : g.moveTo(x + Math.cos(a) * rr2, y + Math.sin(a) * rr2); } g.fill();
+    g.fillStyle = '#ffffffcc'; g.beginPath(); g.arc(x - r * 0.15, y - r * 0.15, r * 0.38, 0, 7); g.fill();
+  }
+  function drawRoad(x, y) {
+    const i = id(x, y), s = snow[i], px = SX(x), py = SY(y);
+    g.fillStyle = '#2e3546'; g.fillRect(px, py, ts + 0.5, ts + 0.5);
+    // lane marks on the asphalt
+    if (!cross(x, y)) { g.fillStyle = '#d7b44a'; if (y % 3 === 0) g.fillRect(px + ts * 0.2, py + ts * 0.47, ts * 0.6, ts * 0.06); else g.fillRect(px + ts * 0.47, py + ts * 0.2, ts * 0.06, ts * 0.6); }
+    if (salt[i] > 0) { g.fillStyle = '#9fb4cf55'; g.fillRect(px, py, ts, ts); g.fillStyle = '#ffffffaa'; for (let k = 0; k < 5; k++) g.fillRect(px + hash(i * 5 + k) * ts, py + hash(i * 7 + k) * ts, 1.5, 1.5); }
+    if (s > 0.05) {
+      g.globalAlpha = Math.min(1, s / 1.5) * 0.94; g.fillStyle = '#f4f8ff'; g.fillRect(px, py, ts + 0.5, ts + 0.5); g.globalAlpha = 1;
+      if (s > 1.7) { g.fillStyle = '#dde8f7'; const k = (s - 1.7) / 1.3; for (let j = 0; j < 2; j++) { g.beginPath(); g.ellipse(px + ts * (0.3 + hash(i + j) * 0.4), py + ts * (0.3 + hash(i * 3 + j) * 0.4), ts * 0.2 * (0.6 + k), ts * 0.11 * (0.6 + k), hash(i + j * 9) * 3, 0, 7); g.fill(); } }
+      if (s >= DEEP) { g.strokeStyle = '#8fb0d8'; g.lineWidth = 1.5; g.setLineDash([3, 3]); g.strokeRect(px + 2, py + 2, ts - 4, ts - 4); g.setLineDash([]); }
+    }
+  }
+  function drawCar(c) {
+    const [x, y] = posOf(c), [dx, dy] = DIRS[c.d], lane = 0.2;
+    // keep to the right of the street
+    const cx = SX(x - dy * lane), cy = SY(y + dx * lane), a = Math.atan2(dy, dx);
+    g.save(); g.translate(cx, cy); g.rotate(a);
+    const L = ts * 0.62, w = ts * 0.34;
+    // headlights shine ahead
+    const gr = g.createLinearGradient(L / 2, 0, L / 2 + ts * 0.9, 0); gr.addColorStop(0, '#fff6c855'); gr.addColorStop(1, '#fff6c800');
+    g.fillStyle = gr; g.beginPath(); g.moveTo(L / 2, -w * 0.4); g.lineTo(L / 2 + ts * 0.9, -w * 0.8); g.lineTo(L / 2 + ts * 0.9, w * 0.8); g.lineTo(L / 2, w * 0.4); g.fill();
+    g.fillStyle = '#00000044'; rr(-L / 2 + 2, -w / 2 + 2, L, w, 4); g.fill();
+    g.fillStyle = c.col; rr(-L / 2, -w / 2, L, w, 4); g.fill();
+    g.fillStyle = '#1d2a55'; rr(-L * 0.12, -w * 0.38, L * 0.4, w * 0.76, 3); g.fill();
+    g.fillStyle = '#ffffffcc'; g.fillRect(-L * 0.08, -w * 0.32, L * 0.14, w * 0.64);
+    g.fillStyle = '#fff6c8'; g.fillRect(L / 2 - 3, -w / 2 + 1, 3, 3); g.fillRect(L / 2 - 3, w / 2 - 4, 3, 3);
+    g.fillStyle = '#ff4d5e'; g.fillRect(-L / 2, -w / 2 + 1, 2, 3); g.fillRect(-L / 2, w / 2 - 4, 2, 3);
+    g.restore();
+    if (c.stuck > 0) {
+      // snow piled round it and a ring counting down to the tow truck
+      g.fillStyle = '#ffffff'; for (let k = 0; k < 4; k++) { g.beginPath(); g.arc(cx + Math.cos(k * 1.57 + 0.6) * ts * 0.28, cy + Math.sin(k * 1.57 + 0.6) * ts * 0.22, ts * 0.13, 0, 7); g.fill(); }
+      const f = c.stuck / STUCK_MAX, ry = cy - ts * 0.55, r = Math.max(7, ts * 0.26);
+      g.fillStyle = '#1d1e31dd'; g.beginPath(); g.arc(cx, ry, r + 3, 0, 7); g.fill();
+      g.strokeStyle = f > 0.7 ? '#ff4d5e' : '#ffd23f'; g.lineWidth = 3; g.beginPath(); g.arc(cx, ry, r, -Math.PI / 2, -Math.PI / 2 + (1 - f) * 6.283); g.stroke();
+      g.fillStyle = '#ffffff'; g.font = `800 ${Math.round(r * 1.2)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('!', cx, ry + 1);
+    }
+  }
+  function drawPlow() {
+    const [x, y] = posOf(plow), a = Math.atan2(DIRS[plow.d][1], DIRS[plow.d][0]), cx = SX(x), cy = SY(y);
+    g.save(); g.translate(cx, cy); g.rotate(a);
+    const L = ts * 0.8, w = ts * 0.5;
+    g.fillStyle = '#00000055'; rr(-L / 2 + 3, -w / 2 + 3, L, w, 4); g.fill();
+    // the blade in front, the orange body, the cab and the flashing beacon
+    g.fillStyle = '#9aa4b8'; rr(L * 0.38, -ts * 0.47, ts * 0.14, ts * 0.94, 3); g.fill();
+    g.fillStyle = '#ff8a2b'; g.fillRect(L * 0.43, -ts * 0.47, ts * 0.06, ts * 0.94);
+    g.fillStyle = '#ffb020'; rr(-L / 2, -w / 2, L * 0.88, w, 4); g.fill();
+    g.fillStyle = '#e0901a'; g.fillRect(-L / 2, -w / 2, L * 0.45, w);
+    g.fillStyle = '#2a3550'; rr(L * 0.05, -w * 0.38, L * 0.28, w * 0.76, 3); g.fill();
+    g.fillStyle = '#bfe0ff'; g.fillRect(L * 0.24, -w * 0.3, L * 0.07, w * 0.6);
+    const on = Math.sin(time * 12) > 0; g.fillStyle = on ? '#ffd23f' : '#ff8a2b'; g.beginPath(); g.arc(L * 0.12, 0, ts * 0.07, 0, 7); g.fill();
+    if (plow.salting > 0) { g.fillStyle = '#ffffff'; for (let k = 0; k < 3; k++) g.fillRect(-L / 2 - 4 - Math.random() * 8, (Math.random() - 0.5) * w, 2, 2); }
+    g.restore();
+    const gl = g.createRadialGradient(cx, cy, 2, cx, cy, ts * 1.6); gl.addColorStop(0, Math.sin(time * 12) > 0 ? '#ffb02033' : '#ff8a2b22'); gl.addColorStop(1, '#ff8a2b00'); g.fillStyle = gl; g.fillRect(cx - ts * 1.6, cy - ts * 1.6, ts * 3.2, ts * 3.2);
+    // where the plow will turn next: a little arrow
+    if (plow.want !== plow.d || !plow.moving) {
+      const [wx, wy] = DIRS[plow.want], ax = cx + wx * ts * 0.75, ay = cy + wy * ts * 0.75;
+      g.save(); g.translate(ax, ay); g.rotate(Math.atan2(wy, wx)); g.fillStyle = '#ffd23fdd'; g.beginPath(); g.moveTo(ts * 0.2, 0); g.lineTo(-ts * 0.1, -ts * 0.15); g.lineTo(-ts * 0.1, ts * 0.15); g.fill(); g.restore();
+    }
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#141a30'; g.fillRect(0, 0, W, H);
+    if (!plow) return;
+    g.fillStyle = '#5d6f90'; rr(mx - 6, my - 6, ts * C + 12, ts * R + 12, 10); g.fill();
+    for (const b of blocks) drawBlock(b);
+    for (let y = 0; y < R; y++) for (let x = 0; x < C; x++) if (road(x, y)) drawRoad(x, y);
+    // street lamps at the crossings
+    for (let y = 0; y < R; y += 3) for (let x = 0; x < C; x += 3) if ((x + y) % 6 === 0) { const gl = g.createRadialGradient(SX(x + 0.5), SY(y + 0.5), 1, SX(x + 0.5), SY(y + 0.5), ts * 1.3); gl.addColorStop(0, '#ffe7a844'); gl.addColorStop(1, '#ffe7a800'); g.fillStyle = gl; g.fillRect(SX(x - 1), SY(y - 1), ts * 3, ts * 3); }
+    for (const it of items) { const bob = Math.sin(it.t * 4) * ts * 0.08; g.font = `${Math.round(ts * 0.62)}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(it.kind === 'salt' ? '🧂' : '☕', SX(it.x + 0.5), SY(it.y + 0.5) + bob); }
+    for (const c of cars) drawCar(c);
+    if (state !== 'start') drawPlow();
+    for (const p of parts) { g.globalAlpha = Math.min(1, (1 - p.t / p.life) * 1.5); g.fillStyle = p.c; const s = p.s * ts; g.fillRect(SX(p.x) - s / 2, SY(p.y) - s / 2, s, s); } g.globalAlpha = 1;
+    // the blizzard darkens its half of the city in swirling white
+    if (storm) {
+      const [x0, y0, w0, h0] = storm.axis ? [0, storm.side ? 0 : R / 2, C, R / 2] : [storm.side ? 0 : C / 2, 0, C / 2, R];
+      g.fillStyle = `rgba(220, 232, 255, ${0.14 + 0.06 * Math.sin(time * 3)})`; g.fillRect(SX(x0), SY(y0), w0 * ts, h0 * ts);
+      g.strokeStyle = '#ffffff66'; g.lineWidth = 1.5; g.beginPath();
+      for (let k = 0; k < 26; k++) { const fx = SX(x0 + hash(k) * w0), fy = SY(y0 + ((hash(k * 3) * h0 + time * 3) % h0)); g.moveTo(fx, fy); g.lineTo(fx - ts * 0.5, fy - ts * 0.2); }
+      g.stroke();
+    }
+    g.fillStyle = '#ffffffb0'; for (let i = 0; i < 60; i++) { const x = ((i * 131 + Math.sin(time + i) * 20) % W + W) % W, y = ((i * 71 + time * (40 + (i % 5) * 10)) % H + H) % H; g.beginPath(); g.arc(x, y, 1 + (i % 3) * 0.5, 0, 7); g.fill(); }
+    if (state === 'start') return;
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    for (const p of pops) { const x = clamp(SX(p.x), 80, W - 80), y = SY(p.y) - p.t * 30; g.globalAlpha = Math.min(1, (1.2 - p.t) * 3); g.font = `800 ${p.text.length > 6 ? 14 : 18}px Manrope, system-ui`; g.lineWidth = 5; g.strokeStyle = '#0b1e3a'; g.strokeText(p.text, x, y); g.fillStyle = p.color; g.fillText(p.text, x, y); }
+    g.globalAlpha = 1;
+    hud();
+    if (msg && msg.t < 2 && state === 'play') {
+      const a = Math.min(1, (2 - msg.t) * 3), my2 = H * 0.42; g.globalAlpha = a; g.font = '800 28px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#0b1e3a'; g.strokeText(msg.text, W / 2, my2); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my2);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my2 + 24); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my2 + 24); }
+      g.globalAlpha = 1;
+    }
+  }
+  function hud() {
+    const phone = W < 560, ty0 = phone ? 92 : 40;
+    g.fillStyle = '#1d1e31d9'; rr(W / 2 - 140, ty0 - 28, 280, 58, 16); g.fill();
+    g.textAlign = 'center'; g.font = '800 26px Manrope, system-ui'; g.fillStyle = '#ffffff'; g.fillText(score, W / 2, ty0);
+    const stuck = cars.filter((c) => c.stuck > 0).length;
+    g.font = '800 12px Manrope, system-ui'; g.fillStyle = stuck ? '#ffd23f' : '#bfe9ff';
+    g.fillText(`${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · ⏱ ${clock(shift)} · 🚗 ${delivered}${stuck ? ` · застряло: ${stuck}` : ''}${plow.salting > 0 ? ' · 🧂' : ''}`, W / 2, ty0 + 20);
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; layout(); }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('carsStart').textContent = $('bestCarsOver').textContent = bestCars; }
+
+  const lb = FreasyLeaderboard({
+    key: 'snegouborka',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну смену.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'cars', title: 'Машины', column: 'best_cars', order: 'desc', note: 'Больше всего машин, проехавших через город за одну смену.', format: (v) => `🚗 ${v}` },
+    ],
+    bests: () => [runs.score, runs.cars].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: swipe or tap towards where the plow should turn ———
+  function want(d) { if (state !== 'play' || !plow) return; plow.want = d; }
+  const dirTo = (dx, dy) => (Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3));
+  let swipe = null;
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false }; try { cv.setPointerCapture(e.pointerId); } catch {} });
+  cv.addEventListener('pointermove', (e) => {
+    if (!swipe || swipe.id !== e.pointerId) return;
+    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+    if (Math.hypot(dx, dy) > 22) { want(dirTo(dx, dy)); swipe.x = e.clientX; swipe.y = e.clientY; swipe.moved = true; }
+  });
+  const up = (e) => {
+    if (!swipe || swipe.id !== e.pointerId) return;
+    if (!swipe.moved && plow) { const [x, y] = posOf(plow); want(dirTo(e.clientX - SX(x), e.clientY - SY(y))); }
+    swipe = null;
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', () => { swipe = null; });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    const d = { ArrowRight: 0, KeyD: 0, ArrowDown: 1, KeyS: 1, ArrowLeft: 2, KeyA: 2, ArrowUp: 3, KeyW: 3 }[e.code];
+    if (d !== undefined && state === 'play') { e.preventDefault(); want(d); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('snegouborka-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', () => { resize(); });
+  resize(); showBests(); reset();
+  // #preview: the middle of a snowy night shift — cleared streets behind the plow, deep snow elsewhere, a stuck car and a blizzard, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); msg = null; cars = []; items = [];
+    for (let i = 0; i < C * R; i++) if (road(i % C, (i / C) | 0)) snow[i] = Math.min(3, 0.8 + drift[i] * 1.05 + Math.random() * 0.35);
+    // the way the plow came: freshly cleared right behind it, a little snow again further back
+    const way = []; const go = (x0, y0, x1, y1) => { const dx = Math.sign(x1 - x0), dy = Math.sign(y1 - y0); let x = x0, y = y0; while (x !== x1 || y !== y1) { way.push([x, y]); x += dx; y += dy; } };
+    go(0, 3, 9, 3); go(9, 3, 9, 9); go(9, 9, 3, 9);
+    way.forEach(([x, y], k) => { snow[id(x, y)] = (1 - k / way.length) * 0.9; });
+    plow.x = 4; plow.y = 9; plow.d = 2; plow.want = 1; plow.t = 0.3; plow.moving = true; plow.salting = 0;
+    const car = (x, y, d, col, extra) => cars.push(Object.assign({ x, y, d, t: 0.45, col, stuck: 0, honk: 9, age: 9, trips: 0 }, extra));
+    car(6, 3, 0, '#3a6bff'); car(9, 7, 3, '#e0303f'); car(12, 10, 1, '#2fbf7f', { stuck: 7.5 }); car(C - 1, 5, 1, '#ff8a2b'); car(7, 12, 0, '#f4f4f4'); car(3, R - 3, 3, '#9a7bff');
+    items.push({ x: 1, y: 12, kind: 'salt', t: 0 }, { x: 12, y: 2, kind: 'tea', t: 0 });
+    hearts = 2; shift = 263; bonus = 1688; delivered = 37; freed = 9; score = Math.floor(shift) + bonus; parts = []; pops = [{ x: 9.5, y: 7, text: '+20', color: '#ffffff', t: 0.3 }];
+    storm = { axis: true, side: false, t: 99 };
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__snegouborka = { get state() { return state; }, get plow() { return plow; }, get cars() { return cars; }, get snow() { return snow; }, get items() { return items; }, get score() { return score; }, get hearts() { return hearts; }, get delivered() { return delivered; }, get freed() { return freed; }, get shift() { return shift; }, get size() { return [C, R]; }, road, posOf, want, start, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

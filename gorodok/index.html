@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="gorodok"></script>
+<script src="../shared/fx.js" data-mute="gorodok-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Городок — FreasyGames</title>
+<meta name="description" content="Городок на FreasyGames: построй во дворе снежные башни разной высоты. В каждом ряду и столбце все высоты разные, а ребята по краям говорят, сколько башен им видно — высокие загораживают низкие. У каждого уровня одно решение.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+  .bar, .pad { position: fixed; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar { bottom: max(14px, env(safe-area-inset-bottom)); }
+  .pad { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 58px); gap: 6px; }
+  .bar[hidden], .pad[hidden] { display: none; }
+  .bar button, .pad button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .pad button { font-size: 19px; padding: 8px 0; min-width: 44px; background: #233a5ce6; border-color: #9fd0ff66; }
+  .pad button.on { background: #ffd23f; color: #1d1430; border-color: #ffd23f; }
+  .bar button:disabled, .pad button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 420px) { .bar { gap: 6px; } .bar button { padding: 11px 11px; font-size: 14px; } .pad button { min-width: 40px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="pad" id="pad" hidden></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button">⟲ Заново</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">⛄ Новая игра</div>
+    <h1><span>Городок</span></h1>
+    <p>Ребята строят во дворе снежный городок. В каждой клетке — башня высотой от одного до стольких блоков, сколько клеток в ряду, и в каждом ряду и столбце все высоты разные.</p>
+    <p>По краям стоят ребята и говорят, сколько башен им видно: высокая башня загораживает все низкие за собой. У каждого уровня одно решение.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Строить ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Выбери клетку и нажми высоту внизу · ещё одно нажатие на клетку — башня выше · цифры и стрелки на клавиатуре тоже работают · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  // the colour of the flag on top of a tower of each height
+  const FLAG = [null, '#5db8ff', '#5df2a5', '#ffd23f', '#ff8a2b', '#ff4d5e', '#b07bff'];
+  const sizeFor = (lv) => lv <= 2 ? 4 : lv <= 6 ? 5 : 6;
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('gorodok-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('gorodok-level', 1) || 1);
+  let muted = store.get('gorodok-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1, cs = 50, gx = 0, gy = 0;
+  // mark: 0 empty, else the tower's height; given: towers built from the start; sol: the answer
+  // clues: [top, bottom, left, right], each an array of N numbers (0 — that kid is away)
+  let state = 'start', N = 4, sol = [], given = [], mark = [], clues = [[], [], [], []], bad = new Set(), badClue = new Set(), sel = -1, time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, pop = [];
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  const SCALE = [0, 2, 4, 7, 9, 12, 14];
+  const sfx = {
+    build: (h) => { tone(392 * Math.pow(2, SCALE[h] / 12), 0.1, 'triangle', 0.05); tone(196 * Math.pow(2, SCALE[h] / 12), 0.06, 'sine', 0.03, 0.8); },
+    off: () => tone(330, 0.06, 'sine', 0.03, 0.7),
+    sel: () => tone(1200, 0.03, 'sine', 0.015),
+    bad: () => tone(180, 0.15, 'square', 0.03, 0.8),
+    line: () => [0, 7].forEach((s, i) => tone(988 * Math.pow(2, s / 12), 0.07, 'sine', 0.025, 1, i * 0.05)),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => [0, 4, 7, 12, 9, 12, 16, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.05, 1, 0.05 + i * 0.08)),
+  };
+
+  // ——— Levels: a random town, every kid in place, then kids sent home while the answer stays unique ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  // how many towers you see looking along a line: each one taller than all before it
+  const seen = (a) => { let m = 0, n = 0; for (const v of a) if (v > m) { m = v; n++; } return n; };
+  let PERMS = [], permsN = 0;
+  function makePerms() {
+    if (permsN === N) return; PERMS = []; permsN = N;
+    (function rec(p, used) { if (p.length === N) { PERMS.push(p.slice()); return; } for (let v = 1; v <= N; v++) if (!(used & (1 << v))) { p.push(v); rec(p, used | (1 << v)); p.pop(); } })([], 0);
+    for (const p of PERMS) { p.l = seen(p); p.r = seen(p.slice().reverse()); }
+  }
+  const rowOf = (gr, r) => gr.slice(r * N, r * N + N), colOf = (gr, c) => { const o = []; for (let r = 0; r < N; r++) o.push(gr[r * N + c]); return o; };
+  // counts answers up to limit (rows tried top to bottom, every row a permutation); 'lots' if the search runs too long
+  function solve(cl, giv, limit, r, out, cap = 120000) {
+    makePerms();
+    const [T, B, Lc, Rc] = cl, rows = [];
+    for (let k = 0; k < N; k++) {
+      let c = PERMS.filter((p) => (!Lc[k] || p.l === Lc[k]) && (!Rc[k] || p.r === Rc[k]) && p.every((v, j) => !giv[k * N + j] || giv[k * N + j] === v));
+      if (r) { c = c.slice(); for (let i = c.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [c[i], c[j]] = [c[j], c[i]]; } }
+      rows.push(c);
+    }
+    let count = 0, steps = 0;
+    const used = new Array(N).fill(0), mx = new Array(N).fill(0), vis = new Array(N).fill(0), pick = [];
+    (function rec(k) {
+      if (count >= limit || steps > cap) return;
+      if (k === N) {
+        for (let c = 0; c < N; c++) if (B[c] && seen(pick.map((p) => p[c]).reverse()) !== B[c]) return;
+        count++; if (out) out.push(pick.flat()); return;
+      }
+      for (const p of rows[k]) {
+        if (++steps > cap) return;
+        let ok = true;
+        for (let c = 0; c < N; c++) {
+          if (used[c] & (1 << p[c])) { ok = false; break; }
+          if (T[c]) { const v = vis[c] + (p[c] > mx[c] ? 1 : 0), m = Math.max(mx[c], p[c]); if (v > T[c] || (m === N && v !== T[c]) || v + (N - 1 - k) < T[c]) { ok = false; break; } }
+        }
+        if (!ok) continue;
+        const sv = vis.slice(), sm = mx.slice();
+        for (let c = 0; c < N; c++) { used[c] |= 1 << p[c]; if (p[c] > mx[c]) { mx[c] = p[c]; vis[c]++; } }
+        pick.push(p); rec(k + 1); pick.pop();
+        for (let c = 0; c < N; c++) { used[c] &= ~(1 << p[c]); mx[c] = sm[c]; vis[c] = sv[c]; }
+        if (count >= limit) return;
+      }
+    })(0);
+    return steps > cap ? 'lots' : count;
+  }
+  const allClues = (q) => [[...Array(N).keys()].map((c) => seen(colOf(q, c))), [...Array(N).keys()].map((c) => seen(colOf(q, c).reverse())), [...Array(N).keys()].map((r) => seen(rowOf(q, r))), [...Array(N).keys()].map((r) => seen(rowOf(q, r).reverse()))];
+  function generate(seed, level) {
+    const r = rng(seed), empty = new Array(N * N).fill(0), none = [0, 0, 0, 0].map(() => new Array(N).fill(0));
+    const full = []; solve(none, empty, 1, r, full, 1e7);
+    const q = full[0], cl = allClues(q), giv = empty.slice();
+    // a few towns are ambiguous even with every kid watching: build towers until they aren't
+    const cells = [...Array(N * N).keys()]; for (let k = cells.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [cells[k], cells[j]] = [cells[j], cells[k]]; }
+    for (let guard = 0; guard < N * N; guard++) {
+      const two = [], n = solve(cl, giv, 2, null, two); if (n === 1) break;
+      // build a tower where two answers disagree, so every given tower counts
+      const diff = n === 2 ? cells.filter((i) => !giv[i] && two[0][i] !== two[1][i]) : [];
+      const i = diff.length ? diff[0] : cells.find((j) => !giv[j]); giv[i] = q[i];
+    }
+    for (const i of cells) if (giv[i]) { giv[i] = 0; if (solve(cl, giv, 2) !== 1) giv[i] = q[i]; }
+    const slots = []; for (let s = 0; s < 4; s++) for (let k = 0; k < N; k++) slots.push([s, k]);
+    for (let k = slots.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [slots[k], slots[j]] = [slots[j], slots[k]]; }
+    const removed = [];
+    for (const [s, k] of slots) { const v = cl[s][k]; cl[s][k] = 0; if (solve(cl, giv, 2) !== 1) cl[s][k] = v; else removed.push([s, k, v]); }
+    // the first levels keep a few more kids to help
+    const extra = level <= 1 ? 0.5 : level <= 3 ? 0.3 : level <= 6 ? 0.15 : level <= 10 ? 0.06 : 0;
+    for (let k = 0; k < Math.round(removed.length * extra); k++) { const [s, i, v] = removed[k]; cl[s][i] = v; }
+    // and the very first one starts with a couple of towers
+    if (level <= 1) for (const i of cells.slice(-2)) giv[i] = q[i];
+    return { q, cl, giv };
+  }
+  function load(level) {
+    cur = level; store.set('gorodok-level', cur);
+    N = sizeFor(level);
+    const gen = generate(level * 7919 + N * 31 + 5, level);
+    sol = gen.q; clues = gen.cl; given = []; mark = new Array(N * N).fill(0);
+    for (let i = 0; i < N * N; i++) if (gen.giv[i]) { given.push(i); mark[i] = gen.giv[i]; }
+    bad = new Set(); badClue = new Set(); played = 0; hints = 0; parts = []; won = 0; pop = new Array(N * N).fill(0);
+    sel = mark.indexOf(0);
+    layout(); state = 'play'; $('win').hidden = true; check(); updateBar(); makePad();
+    say(level === 1 ? 'Построй городок' : `Уровень ${level}`, '#ffffff', level === 1 ? 'в ряду и столбце все высоты разные' : N > sizeFor(level - 1) ? `двор стал больше: ${N}×${N}` : '');
+  }
+  function layout() {
+    const top = W < 560 ? 150 : 110, bottom = 150, aw = W - 20, ah = H - top - bottom;
+    cs = Math.max(26, Math.min(aw / (N + 1.7), ah / (N + 2.6), 76));
+    gx = (W - cs * N) / 2; gy = top + (ah - cs * (N + 2.6)) / 2 + cs * 1.6;
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+
+  // ——— Moves ———
+  // the kids' lines of sight: side 0 looks down from the top, 1 up from the bottom, 2 right from the left, 3 left from the right
+  const sight = (s, k) => s === 0 ? colOf(mark, k) : s === 1 ? colOf(mark, k).reverse() : s === 2 ? rowOf(mark, k) : rowOf(mark, k).reverse();
+  function clueState(s, k) {
+    const want = clues[s][k]; if (!want) return 0;
+    const a = sight(s, k); if (a.includes(0)) return 0;
+    return seen(a) === want ? 1 : -1;
+  }
+  function check() {
+    bad = new Set(); badClue = new Set();
+    for (let k = 0; k < N; k++) for (const idx of [[...Array(N).keys()].map((j) => k * N + j), [...Array(N).keys()].map((j) => j * N + k)]) {
+      for (let a = 0; a < N; a++) for (let b = a + 1; b < N; b++) { const i = idx[a], j = idx[b]; if (mark[i] && mark[i] === mark[j]) { bad.add(i); bad.add(j); } }
+    }
+    for (let s = 0; s < 4; s++) for (let k = 0; k < N; k++) if (clueState(s, k) < 0) badClue.add(s * N + k);
+    return !bad.size && !badClue.size && !mark.includes(0);
+  }
+  function setMark(i, h, quiet) {
+    if (i < 0 || given.includes(i) || mark[i] === h) return;
+    const lineDone = () => { let n = 0; for (let s = 0; s < 4; s++) for (let k = 0; k < N; k++) if (clueState(s, k) > 0) n++; return n; };
+    const before = lineDone();
+    mark[i] = h;
+    if (h) { pop[i] = 1; for (let k = 0; k < 8; k++) parts.push({ x: gx + (i % N + 0.5) * cs, y: gy + (((i / N) | 0) + 0.5) * cs - h * towerStep(), vx: (Math.random() - 0.5) * 90, vy: -Math.random() * 90, t: 0, life: 0.6, c: '#ffffff' }); }
+    const prevBad = bad.size + badClue.size, done = check();
+    if (!quiet) {
+      if (bad.size + badClue.size > prevBad) sfx.bad();
+      else if (h && lineDone() > before) sfx.line();
+      else if (h) sfx.build(h); else sfx.off();
+    }
+    makePad();
+    if (done) win();
+  }
+  // after a tower is built, the selection hops to the next empty cell in the row (then anywhere)
+  function advance() {
+    if (sel < 0) return;
+    for (let k = 1; k <= N * N; k++) { const j = (sel + k) % (N * N); if (!mark[j]) { sel = j; return; } }
+  }
+  function put(h) {
+    if (state !== 'play' || sel < 0 || given.includes(sel)) return;
+    setMark(sel, h); if (h && state === 'play' && !bad.has(sel)) advance(); makePad();
+  }
+  function hint() {
+    if (state !== 'play') return;
+    let wrong = -1; for (let i = 0; i < N * N; i++) if (mark[i] && mark[i] !== sol[i]) { wrong = i; break; }
+    const empty = [...Array(N * N).keys()].filter((i) => !mark[i]);
+    if (wrong < 0 && !empty.length) return;
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    // first fix a wrong tower, else build the one with the fewest heights left to choose from
+    let i = wrong;
+    if (i < 0) {
+      const opts = (j) => { const r = (j / N) | 0, c = j % N, u = new Set(); for (let k = 0; k < N; k++) { u.add(mark[r * N + k]); u.add(mark[k * N + c]); } return N - [...u].filter(Boolean).length; };
+      i = empty.reduce((b, j) => (opts(j) < opts(b) ? j : b), empty[0]);
+    }
+    setMark(i, sol[i], true); sel = i; flash(i); updateBar(); if (state === 'play') advance(); makePad();
+  }
+  const flashes = []; function flash(i) { flashes.push({ i, t: 0 }); }
+  const par = () => [Math.round(N * N * 3 + 15), Math.round(N * N * 7 + 40)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; sel = -1;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('gorodok-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — всем ребятам видно что надо!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); makePad(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 1600);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    if (state === 'play' && mark.some((m, i) => m && !given.includes(i))) played += dt;
+    if (state === 'won') won += dt;
+    for (let i = 0; i < pop.length; i++) pop[i] = Math.max(0, pop[i] - dt * 4);
+    for (const f of flashes) f.t += dt; while (flashes.length && flashes[0].t > 1) flashes.shift();
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 160 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— Drawing ———
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  const towerStep = () => cs * Math.min(0.15, 0.72 / N);
+  // a snow tower: blocks stacked up, a crenellated top, the height written on it and a flag of that height's colour
+  function tower(x, y, h, k, isGiven, err) {
+    const w = cs * 0.7 * k, st = towerStep() * k, base = y + cs * 0.3, top = base - cs * 0.3 - h * st, x0 = x - w / 2;
+    g.fillStyle = '#00000030'; g.beginPath(); g.ellipse(x + 3, base + 2, w * 0.58, cs * 0.12, 0, 0, 7); g.fill();
+    // body: front face and a shaded right side
+    g.fillStyle = '#b9cfe8'; g.fillRect(x0 + w, top + cs * 0.06, w * 0.12, base - top - cs * 0.06);
+    const grd = g.createLinearGradient(x0, 0, x0 + w, 0); grd.addColorStop(0, '#ffffff'); grd.addColorStop(1, '#dbe9f8');
+    g.fillStyle = grd; g.fillRect(x0, top + cs * 0.22, w, base - top - cs * 0.22);
+    g.strokeStyle = '#a9c2df'; g.lineWidth = 1;
+    g.beginPath(); for (let b = 1; b < h; b++) { const yy = base - b * st; g.moveTo(x0, yy); g.lineTo(x0 + w, yy); } g.stroke();
+    // top face, with little battlements
+    g.fillStyle = '#f4f9ff'; rr(x0 - 1, top, w + 2, cs * 0.3, 5); g.fill();
+    g.fillStyle = '#e2eefa'; for (let b = 0; b < 3; b++) g.fillRect(x0 + b * w * 0.4, top - cs * 0.07, w * 0.2, cs * 0.09);
+    // the flag
+    g.strokeStyle = '#3a3a52'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x + w * 0.32, top + cs * 0.05); g.lineTo(x + w * 0.32, top - cs * 0.28); g.stroke();
+    g.fillStyle = FLAG[h] || '#fff'; g.beginPath(); g.moveTo(x + w * 0.32, top - cs * 0.28); g.lineTo(x + w * 0.32 + cs * 0.2, top - cs * 0.21); g.lineTo(x + w * 0.32, top - cs * 0.14); g.fill();
+    g.font = `800 ${Math.round(cs * 0.34)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = err ? '#e0303f' : isGiven ? '#1d2a55' : '#2f6fd0'; g.fillText(h, x - w * 0.08, top + cs * 0.16 + 1);
+    if (isGiven) { g.fillStyle = '#1d2a55'; g.fillRect(x - w * 0.22, top + cs * 0.29, w * 0.28, 2); }
+  }
+  // a kid by the yard holding up how many towers they see
+  function kid(x, y, n, stt, k) {
+    const s = cs * 0.5;
+    const coat = ['#e0303f', '#3a6bff', '#2fbf7f', '#ff8a2b', '#9a7bff', '#ff6fae'][k % 6];
+    g.fillStyle = coat; rr(x - s * 0.36, y + s * 0.12, s * 0.72, s * 0.5, s * 0.2); g.fill();
+    g.fillStyle = '#f1c7a3'; g.beginPath(); g.arc(x, y - s * 0.05, s * 0.3, 0, 7); g.fill();
+    g.fillStyle = coat; g.beginPath(); g.arc(x, y - s * 0.12, s * 0.31, Math.PI, 0); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x, y - s * 0.45, s * 0.1, 0, 7); g.fill(); g.fillRect(x - s * 0.32, y - s * 0.15, s * 0.64, s * 0.08);
+    g.fillStyle = '#2b2d3d'; g.beginPath(); g.arc(x - s * 0.1, y, s * 0.04, 0, 7); g.arc(x + s * 0.1, y, s * 0.04, 0, 7); g.fill();
+    // the sign
+    const bw = s * 0.62; g.fillStyle = stt > 0 ? '#ffd23f' : stt < 0 ? '#ff4d5e' : '#ffffff'; rr(x - bw / 2, y + s * 0.2, bw, bw * 0.78, 5); g.fill();
+    g.strokeStyle = '#1d2a5540'; g.lineWidth = 1; g.stroke();
+    g.font = `800 ${Math.round(s * 0.5)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = stt < 0 ? '#ffffff' : '#1d2a55'; g.fillText(n, x, y + s * 0.2 + bw * 0.41);
+  }
+  // where each kid stands: x, y of their head
+  function kidAt(s, k) {
+    if (s === 0) return [gx + (k + 0.5) * cs, gy - cs * 0.95];
+    if (s === 1) return [gx + (k + 0.5) * cs, gy + N * cs + cs * 0.28];
+    if (s === 2) return [gx - cs * 0.62, gy + (k + 0.5) * cs - cs * 0.22];
+    return [gx + N * cs + cs * 0.62, gy + (k + 0.5) * cs - cs * 0.22];
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // a winter evening: a deep blue sky, the snowy yard and lit windows of the houses round it
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#1a2a5a'); bg.addColorStop(0.55, '#36508a'); bg.addColorStop(1, '#8aa6d6'); g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    for (let k = 0; k < 9; k++) {
+      const bw = W / 9, bx = k * bw, bh = H * (0.22 + ((k * 37) % 5) * 0.035);
+      g.fillStyle = k % 2 ? '#24325e' : '#2a3a6a'; g.fillRect(bx, H * 0.52 - bh, bw + 1, bh + H);
+      g.fillStyle = '#ffd98a'; for (let yy = H * 0.52 - bh + 14; yy < H * 0.5; yy += 22) for (let xx = bx + 8; xx < bx + bw - 10; xx += 18) if (((xx * 7 + yy * 3 + k) | 0) % 5 < 2) g.fillRect(xx, yy, 7, 9);
+    }
+    g.fillStyle = '#e8f1fb'; g.fillRect(0, H * 0.5, W, H);
+    g.fillStyle = '#ffffff'; for (let i = 0; i < 40; i++) { const x = ((i * 131) % W), y = ((i * 71 + time * (22 + (i % 5) * 7)) % H); g.globalAlpha = 0.7; g.beginPath(); g.arc(x + Math.sin(time + i) * 8, y, 1.2 + (i % 3) * 0.6, 0, 7); g.fill(); } g.globalAlpha = 1;
+    if (state === 'start') return;
+    // the yard: a trampled square of snow with a little fence
+    g.fillStyle = '#c9dcf2'; rr(gx - 8, gy - 8, cs * N + 16, cs * N + 16, 14); g.fill();
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) { g.fillStyle = (r + c) % 2 ? '#f2f7fd' : '#e6eff9'; g.fillRect(gx + c * cs, gy + r * cs, cs, cs); }
+    if (sel >= 0 && state === 'play') {
+      const sr = (sel / N) | 0, sc = sel % N;
+      g.fillStyle = '#ffd23f22'; g.fillRect(gx, gy + sr * cs, N * cs, cs); g.fillRect(gx + sc * cs, gy, cs, N * cs);
+      g.strokeStyle = '#ffb020'; g.lineWidth = 3; g.strokeRect(gx + sc * cs + 2, gy + sr * cs + 2, cs - 4, cs - 4);
+    }
+    // the kids at the top and the sides stand behind the towers; the bottom ones in front
+    for (let k = 0; k < N; k++) if (clues[0][k]) kid(...kidAt(0, k), clues[0][k], badClue.has(k) ? -1 : clueState(0, k), k);
+    for (const sd of [2, 3]) for (let k = 0; k < N; k++) if (clues[sd][k]) kid(...kidAt(sd, k), clues[sd][k], badClue.has(sd * N + k) ? -1 : clueState(sd, k), k + sd);
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const i = r * N + c, h = mark[i]; if (!h) continue;
+      const wave = state === 'won' ? Math.max(0, Math.sin(won * 6 - (r + c) * 0.6)) * 0.1 : 0;
+      tower(gx + (c + 0.5) * cs, gy + (r + 0.5) * cs, h, 1 + pop[i] * 0.15 + wave, given.includes(i), bad.has(i));
+    }
+    for (let k = 0; k < N; k++) if (clues[1][k]) kid(...kidAt(1, k), clues[1][k], badClue.has(N + k) ? -1 : clueState(1, k), k + 1);
+    for (const f of flashes) { const x = gx + (f.i % N) * cs, y = gy + ((f.i / N) | 0) * cs; g.strokeStyle = `rgba(255, 210, 63, ${1 - f.t})`; g.lineWidth = 4; g.strokeRect(x + 2, y + 2, cs - 4, cs - 4); }
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, 2.4, 0, 7); g.fill(); } g.globalAlpha = 1;
+    // after the win: fireworks of snow over the town
+    if (state === 'won') { g.font = '18px system-ui'; g.textAlign = 'center'; for (let i = 0; i < 24; i++) { const x = ((i * 97) % W), y = ((i * 53 + won * (60 + (i % 4) * 20)) % (H + 40)) - 20; g.globalAlpha = Math.min(1, won); g.fillStyle = FLAG[1 + (i % 6)]; g.fillText('✦', x + Math.sin(won + i) * 12, y); } g.globalAlpha = 1; }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '', built = mark.filter(Boolean).length;
+    g.fillText(`🏰 ${built} из ${N * N} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.4) {
+      const a = Math.min(1, (2.4 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = ty + 62;
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 20); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 20); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; layout(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; }
+  function makePad() {
+    const pad = $('pad'); pad.hidden = state !== 'play';
+    if (pad.children.length !== N + 1) {
+      pad.innerHTML = '';
+      for (let h = 1; h <= N; h++) { const b = document.createElement('button'); b.type = 'button'; b.textContent = h; b.addEventListener('click', (e) => { unlockAudio(); put(h); e.currentTarget.blur(); }); pad.appendChild(b); }
+      const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Снести башню'); x.addEventListener('click', (e) => { put(0); e.currentTarget.blur(); }); pad.appendChild(x);
+    }
+    const can = sel >= 0 && !given.includes(sel);
+    [...pad.children].forEach((b, k) => { b.disabled = !can; b.classList.toggle('on', can && k < N && mark[sel] === k + 1); });
+  }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'gorodok',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🏰 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  function cellAt(x, y) {
+    // a tall tower can be tapped on its top too
+    const c = Math.floor((x - gx) / cs); if (c < 0 || c >= N) return -1;
+    for (let r = N - 1; r >= 0; r--) { const h = mark[r * N + c], top = gy + r * cs - (h ? Math.max(0, h * towerStep() - cs * 0.4) : 0); if (y >= top && y < gy + (r + 1) * cs) return r * N + c; }
+    return -1;
+  }
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0) return;
+    // tapping the chosen cell again builds the tower one block higher (and back to nothing after the tallest)
+    if (i === sel && !given.includes(i)) { setMark(i, (mark[i] + 1) % (N + 1)); return; }
+    sel = i; sfx.sel(); makePad();
+  });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button, .pad button')) return;
+    if (state === 'play') {
+      if (e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+      const d = /^[1-9]$/.test(e.key) ? +e.key : -1;
+      if (d >= 1 && d <= N) { e.preventDefault(); put(d); return; }
+      if (e.key === '0' || e.code === 'Backspace' || e.code === 'Delete') { e.preventDefault(); put(0); return; }
+      const mv = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.code];
+      if (mv) { e.preventDefault(); if (sel < 0) sel = 0; else { const c = (sel % N + mv[0] + N) % N, r = (((sel / N) | 0) + mv[1] + N) % N; sel = r * N + c; } makePad(); return; }
+    }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('gorodok-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // #preview: a 5×5 town more than half built, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(5); msg = null;
+    for (let i = 0; i < N * N; i++) if (!mark[i] && (i * 7) % 9 < 6) mark[i] = sol[i];
+    sel = mark.indexOf(0); check(); played = 47; $('pad').hidden = true;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__gorodok = { get state() { return state; }, get N() { return N; }, get sol() { return sol; }, get given() { return given; }, get mark() { return mark; }, get clues() { return clues; }, get bad() { return bad; }, get badClue() { return badClue; }, get sel() { return sel; }, set sel(v) { sel = v; }, get cell() { return [gx, gy, cs]; }, setMark, put, hint, load, begin, cellAt, generate: (seed, n, lv = 5) => { N = n; return generate(seed, lv); }, solve: (cl, giv, lim) => solve(cl, giv, lim), tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

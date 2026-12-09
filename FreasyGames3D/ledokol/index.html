@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-ledokol"></script>
+<script src="../../shared/fx.js" data-mute="ledokol-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Ледокол 3D — FreasyGames 3D</title>
+<meta name="description" content="Ледокол 3D на FreasyGames: объёмный северный пролив под полярным сиянием — веди красный ледокол, расталкивай льдины, прорубай канал в сплошном льду и спасай полярников. Общие рекорды с обычной игрой Ледокол.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Ледокол <span>3D</span></h1>
+    <p>Объёмный северный пролив под полярным сиянием: снежные берега с маяками и полярными станциями, льдины и айсберги. Веди красный ледокол вперёд — мелкие льдины он расталкивает, а сплошной лёд прорубает, только медленнее.</p>
+    <p>Айсберги ему не по зубам — каждый удар стоит сердечка. На льдинах ждут полярники: подойди к ним вплотную, чтобы забрать на борт. Спасённые подряд умножают очки, спасательный круг чинит корпус. Рекорды общие с обычной игрой Ледокол.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · спасено за рейс: <b id="savedStart">0</b></p>
+    <button class="play" id="go" type="button">Отдать швартовы ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Веди пальцем или мышью — ледокол повернёт туда · стрелки и A/D тоже работают</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Ледокол встал во льдах</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Пройдено: <b id="distOver">0</b> м · спасено: <b id="savedOver">0</b> · льдин растолкано: <b id="floesOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · спасено за рейс: <b id="bestSavedOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё рейс ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // The strait is measured in metres: x across the channel (0…CW), y forward along the voyage.
+  const SHIP_L = 3.2, SHIP_W = 1.3, HULL_R = 0.62;
+
+  let best = +store.get('ledokol-best', 0) || 0, bestSaved = +store.get('ledokol-best-saved', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('ledokol-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('ledokol-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, u = 30, ox = 0, sy0 = 500, CW = 14;
+  // ship: {x, y, vx, v}; floe: {x, y, r, vx, vy, rot, va, shape, kind: 'floe'|'berg'|'rescue'|'santa'|'buoy', saved}
+  // sheet: solid ice {y0, y1, ch: [{x, y}] — the channel the ship has cut}
+  let state = 'start', ship = null, floes = [], sheets = [], parts = [], pops = [], smoke = [], msg = null;
+  let score = 0, bonus = 0, hearts = 3, saved = 0, combo = 1, pushed = 0, travelled = 0, time = 0, hurt = 0, endT = 0, nextY = 0, bergY = -99, sheetY = 0, tx = 7, keyDir = 0, crunchT = 0, scrape = 0;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const sfx = {
+    horn: () => { tone(110, 0.9, 'sawtooth', 0.05); tone(138, 0.9, 'sawtooth', 0.04); },
+    crunch: () => noise(0.18, 0.25, 1800 + Math.random() * 900, 'bandpass'),
+    push: (r) => { noise(0.12, 0.3, 700, 'lowpass'); tone(160 / r, 0.1, 'sine', 0.05, 0.7); },
+    crack: () => { noise(0.25, 0.5, 2600, 'bandpass'); tone(900, 0.05, 'square', 0.02, 0.5); },
+    crash: () => { noise(0.6, 0.9, 300); tone(80, 0.5, 'sawtooth', 0.07, 0.5); },
+    save: (k) => [0, 4, 7, 12].forEach((s, i) => tone(523 * Math.pow(2, (s + Math.min(12, k * 2)) / 12), 0.12, 'triangle', 0.05, 1, i * 0.06)),
+    heal: () => [0, 7, 12].forEach((s, i) => tone(659 * Math.pow(2, s / 12), 0.15, 'sine', 0.05, 1, i * 0.08)),
+    miss: () => tone(300, 0.25, 'triangle', 0.035, 0.6),
+    scrape: () => noise(0.15, 0.2, 400, 'bandpass'),
+  };
+
+  // ——— The strait ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // the shores wind a little, so the channel is never a straight line
+  const wl = (y) => 0.35 + 0.35 * Math.sin(y * 0.21) + 0.25 * Math.sin(y * 0.57 + 2) + 0.4;
+  const wr = (y) => CW - (0.35 + 0.35 * Math.sin(y * 0.19 + 1) + 0.25 * Math.sin(y * 0.63) + 0.4);
+  const shape = (n = 9) => Array.from({ length: n }, () => rnd(0.78, 1.12));
+  function addFloe(kind, x, y, r) {
+    const f = { x, y, r, vx: 0, vy: 0, rot: Math.random() * 6.28, va: rnd(-0.1, 0.1), shape: shape(kind === 'berg' ? 8 : 10), kind, saved: false, ph: Math.random() * 6 };
+    floes.push(f); return f;
+  }
+  const inSheetAt = (y, pad = 0) => sheets.some((s) => y > s.y0 - pad && y < s.y1 + pad);
+  function spawnRow(y) {
+    const d = y - 10, L = wl(y) + 0.6, R = wr(y) - 0.6;
+    // solid ice: a band across the whole strait the ship has to cut through
+    if (d > 160 && y > sheetY && Math.random() < 0.07) {
+      const len = rnd(12, 18 + Math.min(14, d / 100)); sheets.push({ y0: y, y1: y + len, ch: [], seed: Math.random() * 100 }); sheetY = y + len + rnd(35, 60);
+    }
+    const sheet = inSheetAt(y, 1.5);
+    const pBerg = 0.12 + Math.min(0.2, d / 2500), r = Math.random();
+    if (r < pBerg && y - bergY > 4.5 && d > 25) {
+      bergY = y; const rr = rnd(1.2, 1.7 + Math.min(0.6, d / 1500)); addFloe('berg', rnd(L + rr * 0.5, R - rr * 0.5), y, rr); return;
+    }
+    if (r < pBerg + 0.09 && d > 15) { addFloe(d > 600 && Math.random() < 0.06 ? 'santa' : 'rescue', rnd(L + 1, R - 1), y, 1.05); return; }
+    if (r < pBerg + 0.115 && d > 250) { addFloe('buoy', rnd(L + 0.5, R - 0.5), y, 0.42); return; }
+    if (sheet) return;
+    const n = 1 + Math.floor(Math.random() * (d > 200 ? 4 : 3));
+    for (let k = 0; k < n; k++) { const rr = rnd(0.45, 1.1); addFloe('floe', rnd(L + rr, R - rr), y + rnd(-0.8, 0.8), rr); }
+  }
+
+  // ——— Game ———
+  function reset() {
+    layout();
+    ship = { x: CW / 2, y: 10, vx: 0, v: 4 }; tx = ship.x;
+    floes = []; sheets = []; parts = []; pops = []; smoke = []; msg = null;
+    score = 0; bonus = 0; hearts = 3; saved = 0; combo = 1; pushed = 0; travelled = 0; hurt = 0; endT = 0; nextY = 22; bergY = -99; sheetY = 0; crunchT = 0; scrape = 0;
+    // the harbour: a few floes to warm up on
+    for (let y = 14; y < 22; y += 2.5) addFloe('floe', rnd(wl(y) + 1, wr(y) - 1), y, rnd(0.5, 0.9));
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function start() { unlockAudio(); reset(); state = 'play'; $('start').hidden = true; $('over').hidden = true; sfx.horn(); say('Полный вперёд!', '#ffffff', 'спасай полярников, обходи айсберги'); }
+  function over() {
+    state = 'over';
+    const run = { new_score: score, new_saved: saved }, record = score > best;
+    if (record) { best = score; store.set('ledokol-best', best); runs.score = run; if (score) setTimeout(() => FX.record(), 400); }
+    if (saved > bestSaved) { bestSaved = saved; store.set('ledokol-best-saved', bestSaved); runs.saved = run; }
+    store.set('ledokol-runs', JSON.stringify(runs));
+    if (score) lb.submit(run);
+    FX.over();
+    $('final').textContent = score;
+    $('overText').innerHTML = (record && score ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('distOver').textContent = Math.floor(travelled); $('savedOver').textContent = saved; $('floesOver').textContent = pushed;
+    showBests(); $('over').hidden = false;
+  }
+  function burstAt(x, y, n, col, sp = 3) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, v = rnd(0.5, sp); parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.4, 0.9), c: col, s: rnd(1.5, 3.5) }); } }
+  function rescue(f) {
+    f.saved = true;
+    if (f.kind === 'buoy') {
+      f.gone = true;
+      if (hearts < 3) { hearts++; sfx.heal(); say('Корпус залатан', '#5df2a5', '❤'.repeat(hearts)); pops.push({ x: f.x, y: f.y, text: '+❤', color: '#5df2a5', t: 0 }); }
+      else { bonus += 50; sfx.heal(); pops.push({ x: f.x, y: f.y, text: '+50', color: '#ffffff', t: 0 }); }
+      return;
+    }
+    const pts = (f.kind === 'santa' ? 500 : 100) * combo; bonus += pts; saved++; sfx.save(combo);
+    pops.push({ x: f.x, y: f.y + 0.6, text: `+${pts}`, color: f.kind === 'santa' ? '#ffd23f' : '#ffffff', t: 0 });
+    burstAt(f.x, f.y, 18, f.kind === 'santa' ? '#ffd23f' : '#ff8a2b');
+    if (f.kind === 'santa') { say('Дед Мороз на борту!', '#ffd23f', `+${pts}`); FX.on('combo', 4, SX(f.x), SY(f.y)); }
+    else if (combo >= 2) { say(`Спасено подряд: ${combo}`, '#ffd23f', `×${combo}`); if (combo >= 3) FX.on('combo', Math.min(5, combo), SX(f.x), SY(f.y)); }
+    combo = Math.min(5, combo + 1);
+    // the floe stays behind with the flag, and becomes an ordinary floe
+    f.kind = 'floe'; f.flag = true;
+  }
+  function crash(f, nx, ny) {
+    if (hurt > 0 || endT > 0) return;
+    hearts--; hurt = 1.6; combo = 1; sfx.crash(); FX.shake(10, 320);
+    ship.v *= 0.35; ship.vx = (nx >= 0 ? 1 : -1) * 4.5; tx = clamp(ship.x + (nx >= 0 ? 2.5 : -2.5), wl(ship.y) + 0.8, wr(ship.y) - 0.8);
+    burstAt(ship.x + nx * 0.6, ship.y + ny * 0.6, 26, '#dff3ff', 5);
+    say(hearts > 0 ? 'Пробоина!' : 'Корпус не выдержал', '#ff9a9a', hearts > 0 ? '❤'.repeat(hearts) : '');
+    if (hearts <= 0) endT = 1.3;
+  }
+  // the hull as three circles: bow, middle and stern
+  function hull() {
+    const a = Math.atan2(ship.vx, Math.max(1, ship.v)), sx = Math.sin(a), cy = Math.cos(a);
+    return [-1.05, 0, 1.05].map((k) => [ship.x + sx * k, ship.y + cy * k]);
+  }
+
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.94; p.vy *= 0.94; } parts = parts.filter((p) => p.t < p.life);
+    for (const p of smoke) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; } smoke = smoke.filter((p) => p.t < 2.2);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    if (state !== 'play') return;
+    if (endT > 0) { endT -= dt; ship.v *= Math.pow(0.3, dt); ship.y += ship.v * dt; if (endT <= 0) over(); return; }
+    hurt = Math.max(0, hurt - dt);
+    const inSheet = sheets.some((s) => ship.y + 1.5 > s.y0 && ship.y - 1.5 < s.y1);
+    const base = 4.6 + Math.min(3.6, travelled / 320), want = base * (inSheet ? 0.6 : 1);
+    ship.v += (want - ship.v) * Math.min(1, dt * (ship.v > want ? 3 : 0.7));
+    // steering: the ship turns towards the finger, but not faster than a ship can
+    if (keyDir) tx = clamp(tx + keyDir * 9 * dt, 0, CW);
+    const wv = clamp((tx - ship.x) * 3.2, -5.5, 5.5); ship.vx += (wv - ship.vx) * Math.min(1, dt * 5);
+    const y0 = ship.y; ship.x += ship.vx * dt; ship.y += ship.v * dt; travelled += ship.y - y0;
+    const L = wl(ship.y) + SHIP_W / 2 + 0.15, R = wr(ship.y) - SHIP_W / 2 - 0.15;
+    if (ship.x < L || ship.x > R) { ship.x = clamp(ship.x, L, R); ship.vx *= -0.3; ship.v *= Math.pow(0.4, dt); scrape -= dt; if (scrape <= 0) { scrape = 0.3; sfx.scrape(); burstAt(ship.x + (ship.x <= L ? -0.6 : 0.6), ship.y, 3, '#ffffff', 2); } }
+    // the bow cuts the solid ice and leaves an open channel behind
+    for (const s of sheets) {
+      const bow = ship.y + SHIP_L / 2 - 0.2;
+      if (bow > s.y0 - 0.5 && ship.y - SHIP_L / 2 < s.y1 + 0.5) {
+        const last = s.ch[s.ch.length - 1];
+        if (!last || ship.y - last.y > 0.25) s.ch.push({ x: ship.x, y: ship.y });
+      }
+    }
+    if (inSheet) {
+      crunchT -= dt; if (crunchT <= 0) { crunchT = rnd(0.12, 0.25); sfx.crunch(); }
+      const a = Math.atan2(ship.vx, ship.v); for (let k = 0; k < 2; k++) parts.push({ x: ship.x + Math.sin(a) * 1.5 + rnd(-0.6, 0.6), y: ship.y + 1.5, vx: rnd(-3, 3), vy: rnd(-1, 1.5), t: 0, life: rnd(0.4, 0.8), c: '#ffffff', s: rnd(1.5, 3) });
+    }
+    // smoke from the funnel and foam in the wake
+    if (Math.random() < dt * 14) smoke.push({ x: ship.x + rnd(-0.1, 0.1), y: ship.y - 0.3, vx: rnd(-0.4, 0.4) - 0.5, vy: -ship.v * 0.2, t: 0, s: rnd(0.25, 0.4) });
+    if (Math.random() < dt * 30) parts.push({ x: ship.x + rnd(-0.5, 0.5), y: ship.y - 1.6, vx: rnd(-0.6, 0.6), vy: -rnd(0, 0.5), t: 0, life: rnd(0.8, 1.4), c: '#bfe0ff', s: rnd(1, 2.5) });
+
+    // floes drift, get pushed, bump each other and the shores
+    for (const f of floes) {
+      f.x += f.vx * dt; f.y += f.vy * dt; const k = Math.exp(-1.3 * dt); f.vx *= k; f.vy *= k; f.rot += f.va * dt; f.ph += dt;
+      if (f.kind === 'floe') { const l = wl(f.y) + f.r * 0.8, r = wr(f.y) - f.r * 0.8; if (f.x < l) { f.x = l; f.vx = Math.abs(f.vx) * 0.5; } if (f.x > r) { f.x = r; f.vx = -Math.abs(f.vx) * 0.5; } }
+    }
+    const moving = floes.filter((f) => f.kind === 'floe' && Math.abs(f.vx) + Math.abs(f.vy) > 0.05);
+    for (const a of moving) for (const b of floes) {
+      if (a === b || b.kind !== 'floe') continue;
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), m = (a.r + b.r) * 0.85;
+      if (d > 0.001 && d < m) { const nx = dx / d, ny = dy / d, o = (m - d) / 2; a.x -= nx * o; a.y -= ny * o; b.x += nx * o; b.y += ny * o; const rv = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny; if (rv > 0) { a.vx -= nx * rv * 0.5; a.vy -= ny * rv * 0.5; b.vx += nx * rv * 0.5; b.vy += ny * rv * 0.5; } }
+    }
+    const H3 = hull();
+    for (const f of floes) {
+      if (f.gone) continue;
+      let hit = null;
+      for (const [hx, hy] of H3) { const dx = f.x - hx, dy = f.y - hy, d = Math.hypot(dx, dy); if (d < f.r * 0.9 + HULL_R + (f.kind === 'rescue' || f.kind === 'santa' || f.kind === 'buoy' ? 0.55 : 0)) { hit = [dx / (d || 1), dy / (d || 1), d, hx, hy]; break; } }
+      if (!hit) continue;
+      const [nx, ny, d, hx, hy] = hit;
+      if ((f.kind === 'rescue' || f.kind === 'santa' || f.kind === 'buoy') && !f.saved) { rescue(f); continue; }
+      if (f.kind === 'berg') { crash(f, -nx, -ny); continue; }
+      // a small floe cracks under the bow; a bigger one is shoved aside
+      const m = f.r * 0.9 + HULL_R;
+      if (f.r < 0.62 && ship.v > 5 && !f.flag) { f.gone = true; sfx.crack(); burstAt(f.x, f.y, 14, '#eaf6ff', 3.5); bonus += 5; pushed++; pops.push({ x: f.x, y: f.y, text: '+5', color: '#bfe9ff', t: 0 }); continue; }
+      f.x = hx + nx * m; f.y = hy + ny * m;
+      const kick = 1.2 + ship.v * 0.45; f.vx = nx * kick + ship.vx * 0.6; f.vy = ny * kick * 0.6 + ship.v * 0.55; f.va = rnd(-1, 1);
+      if (!f.bumped) { f.bumped = true; pushed++; sfx.push(f.r); }
+      ship.v *= 1 - Math.min(0.06, 0.035 * f.r);
+    }
+    // what slipped past behind the stern
+    for (const f of floes) if (!f.gone && f.y < ship.y - 4 && !f.saved && (f.kind === 'rescue' || f.kind === 'santa')) { f.saved = true; combo = 1; sfx.miss(); pops.push({ x: clamp(f.x, 1, CW - 1), y: ship.y - 1.5, text: 'Полярник остался на льдине', color: '#bfe9ff', t: 0 }); }
+    floes = floes.filter((f) => !f.gone && f.y > ship.y - 14);
+    sheets = sheets.filter((s) => s.y1 > ship.y - 14);
+    while (nextY < ship.y + viewAhead() + 3) { spawnRow(nextY); nextY += Math.max(1.5, rnd(2.2, 3.4) - Math.min(1, travelled / 1500)); }
+    score = Math.floor(travelled) + bonus;
+    const leg = Math.floor(travelled / 500);
+    if (leg > (update.leg || 0)) { update.leg = leg; say(`${leg * 500} м`, '#ffffff', leg === 1 ? 'дальше чаще айсберги' : 'лёд становится толще'); }
+  }
+
+  // ——— 3D ———
+  // The strait lies on the water: x across (world X = x − CW/2), y forward along the voyage (world Z = −y).
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Веди ледокол в обычной игре Ледокол.</p><a class="play" style="text-decoration:none;display:block" href="../../ledokol/">Обычный Ледокол ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  scene.background = canvasTex(16, 256, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#070b22'); gr.addColorStop(0.6, '#13284f'); gr.addColorStop(1, '#2a4a78'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  scene.fog = new THREE.Fog('#1b3258', 24, 52);
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.3, 300);
+  scene.add(new THREE.HemisphereLight('#a8c4f0', '#0a1830', 0.7));
+  const moonL = new THREE.DirectionalLight('#dfe9ff', 0.6); moonL.castShadow = true; moonL.shadow.mapSize.set(2048, 2048); moonL.shadow.bias = -0.0008; scene.add(moonL); scene.add(moonL.target);
+  Object.assign(moonL.shadow.camera, { left: -16, right: 16, top: 24, bottom: -14, near: 1, far: 70 });
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const sphG = new THREE.SphereGeometry(1, 14, 10), boxG = new THREE.BoxGeometry(1, 1, 1), cylG = new THREE.CylinderGeometry(1, 1, 1, 14), coneG = new THREE.ConeGeometry(1, 1, 10);
+  const part = (geo, mat, sx, sy, sz, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; return m; };
+  const glowTex = canvasTex(64, 64, (c) => { const gr = c.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, '#ffffffff'); gr.addColorStop(0.3, '#ffffff88'); gr.addColorStop(1, '#ffffff00'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); });
+  const WX = (x) => x - CW / 2, WZ = (y) => -y;
+
+  // the water: a dark sea with ripples that slide past as the ship moves
+  const waterTex = canvasTex(256, 256, (c, w) => { c.fillStyle = '#0e3157'; c.fillRect(0, 0, w, w); c.strokeStyle = '#ffffff22'; c.lineWidth = 3; for (let k = 0; k < 40; k++) { const x = (k * 97) % w, y = (k * 61) % w; c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + 10, y - 5, x + 20, y); c.stroke(); } });
+  waterTex.wrapS = waterTex.wrapT = THREE.RepeatWrapping; waterTex.repeat.set(12, 12);
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), new THREE.MeshLambertMaterial({ map: waterTex, color: '#7fa8d8' })); water.rotation.x = -Math.PI / 2; water.receiveShadow = true; scene.add(water);
+  // the aurora high over the strait
+  const auroraTex = canvasTex(256, 64, (c, w, h) => { const gr = c.createLinearGradient(0, h, 0, 0); gr.addColorStop(0, '#5df2a5aa'); gr.addColorStop(0.5, '#5df2a544'); gr.addColorStop(1, '#9a7bff00'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  const auroras = [0, 1, 2].map((k) => { const geo = new THREE.PlaneGeometry(80, 14, 40, 1); const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: auroraTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false })); m.userData.base = geo.attributes.position.array.slice(); m.userData.k = k; scene.add(m); return m; });
+  const starG = new THREE.BufferGeometry(), stP = new Float32Array(300 * 3); for (let i = 0; i < 300; i++) { stP[i * 3] = Math.random() * 200 - 100; stP[i * 3 + 1] = 15 + Math.random() * 60; stP[i * 3 + 2] = -60 - Math.random() * 10; }
+  starG.setAttribute('position', new THREE.BufferAttribute(stP, 3)); const stars = new THREE.Points(starG, new THREE.PointsMaterial({ color: '#ffffff', size: 0.35, fog: false })); scene.add(stars);
+  const SN = 600, sPos = new Float32Array(SN * 3), sGeo = new THREE.BufferGeometry(); for (let i = 0; i < SN; i++) { sPos[i * 3] = Math.random() * 30 - 15; sPos[i * 3 + 1] = Math.random() * 10; sPos[i * 3 + 2] = -Math.random() * 40 + 8; }
+  sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+  const snowfall = new THREE.Points(sGeo, new THREE.PointsMaterial({ color: '#ffffff', size: 0.08, transparent: true, opacity: 0.85 })); snowfall.frustumCulled = false; scene.add(snowfall);
+
+  // the shores: snowy banks in 1-metre slices that move up ahead of the ship, with firs, rocks, stations and lighthouses
+  const snowM = M('#eef4ff', { emissive: '#3a4a80', emissiveIntensity: 0.18 }), rockM = M('#5a6a86'), firM = M('#1f4a40'), capM = M('#ffffff', { emissive: '#8a96c8', emissiveIntensity: 0.2 });
+  const SLICE = 1, SLICES = 64, shore = [];
+  function decoFor(k, side) {
+    const h = hash(k * 2 + (side > 0 ? 7 : 0)), g2 = new THREE.Group();
+    if (h < 0.4) { const s = 0.9 + hash(k + 9) * 0.9; g2.add(part(coneG, firM, 0.5 * s, 1.5 * s, 0.5 * s, 0, 0.75 * s, 0)); g2.add(part(coneG, capM, 0.25 * s, 0.5 * s, 0.25 * s, 0, 1.25 * s, 0, false)); }
+    else if (h < 0.55) { g2.add(part(sphG, rockM, 0.7, 0.45, 0.6, 0, 0.1, 0)); g2.add(part(sphG, capM, 0.5, 0.2, 0.45, -0.1, 0.4, 0, false)); }
+    else if (h < 0.63) {
+      // a polar station: a red hut with lit windows and a snowy roof
+      g2.add(part(boxG, M('#c4202f'), 1.8, 1, 1.1, 0, 0.5, 0)); g2.add(part(boxG, capM, 1.95, 0.18, 1.25, 0, 1.06, 0));
+      for (let i = 0; i < 3; i++) g2.add(part(boxG, new THREE.MeshBasicMaterial({ color: '#ffcf73' }), 0.22, 0.25, 0.02, -0.55 + i * 0.55, 0.55, side < 0 ? 0.56 : -0.56, false));
+      g2.add(part(cylG, M('#c8cfdd'), 0.03, 1.4, 0.03, 0.7, 1.6, 0));
+    } else if (h < 0.68) {
+      // a lighthouse with a sweeping beam
+      g2.add(part(cylG, M('#ffffff'), 0.35, 3, 0.45, 0, 1.5, 0)); g2.add(part(cylG, M('#e0303f'), 0.37, 0.5, 0.42, 0, 1.6, 0)); g2.add(part(cylG, M('#e0303f'), 0.4, 0.4, 0.4, 0, 3.2, 0));
+      const lamp = new THREE.Mesh(sphG, new THREE.MeshBasicMaterial({ color: '#fff6c8' })); lamp.scale.setScalar(0.22); lamp.position.y = 3.2; g2.add(lamp);
+      const beam = new THREE.Mesh(new THREE.ConeGeometry(1.4, 9, 12, 1, true), new THREE.MeshBasicMaterial({ color: '#fff6c8', transparent: true, opacity: 0.06, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false }));
+      beam.rotation.z = Math.PI / 2; beam.position.x = 4.5; const piv = new THREE.Group(); piv.position.y = 3.2; piv.add(beam); g2.add(piv); g2.userData.beam = piv;
+    } else if (h < 0.73) { g2.add(part(sphG, M('#ffffff'), 0.45, 0.32, 0.3, 0, 0.3, 0)); g2.add(part(sphG, M('#ffffff'), 0.18, 0.18, 0.18, side * 0.4, 0.5, 0)); g2.add(part(sphG, M('#2b2d3d'), 0.05, 0.05, 0.05, side * 0.55, 0.55, 0.08, false)); }
+    return g2;
+  }
+  for (let k = 0; k < SLICES; k++) for (const side of [-1, 1]) {
+    const g2 = new THREE.Group();
+    g2.add(part(boxG, snowM, 30, 1.1, SLICE + 0.02, side * 15, 0.35, 0)); g2.add(part(boxG, rockM, 0.5, 0.9, SLICE + 0.02, 0, 0.15, 0));
+    scene.add(g2); shore.push({ g: g2, side, k: -1, deco: null });
+  }
+  function placeShores() {
+    const k0 = Math.floor((ship.y - 12) / SLICE);
+    for (let n = 0; n < SLICES; n++) {
+      const k = k0 + n, idx = ((k % SLICES) + SLICES) % SLICES;
+      for (const side of [-1, 1]) {
+        const s = shore[idx * 2 + (side > 0 ? 1 : 0)];
+        const y = (k + 0.5) * SLICE, edge = side < 0 ? wl(y) - 0.2 : wr(y) + 0.2;
+        s.g.position.set(WX(edge), 0, WZ(y));
+        if (s.k !== k) {
+          s.k = k; if (s.deco) s.g.remove(s.deco); s.deco = null;
+          if (k % 3 === 0) { const d = decoFor(k / 3, side); if (d.children.length) { d.position.set(side * (1.2 + hash(k / 3 + 3) * 4.5), 0.9, 0); s.g.add(d); s.deco = d; } }
+        }
+        if (s.deco && s.deco.userData.beam) s.deco.userData.beam.rotation.y = time * 1.4 + k;
+      }
+    }
+  }
+
+  // floes and bergs: a flat outline pushed up into a slab (a berg is tall and peaked)
+  const floeTop = M('#eef8ff', { emissive: '#5a78b0', emissiveIntensity: 0.15 }), floeSide = M('#a9cdee'), bergM = M('#e9f5ff', { emissive: '#4a6aa0', emissiveIntensity: 0.2 }), bergSide = M('#6f9cc8');
+  const coatM = M('#ff6a1a'), santaM = M('#e0303f'), whiteM = M('#ffffff'), skinM = M('#f1c7a3'), tentM = M('#ff8a2b'), poleM = M('#2b2d3d'), flagM = M('#e0303f');
+  function outline(f, k = 1) { const s = new THREE.Shape(), n = f.shape.length; for (let i = 0; i < n; i++) { const a = i / n * 6.283, r = f.r * f.shape[i] * k, x = Math.cos(a) * r, y = Math.sin(a) * r * 0.92; i ? s.lineTo(x, y) : s.moveTo(x, y); } s.closePath(); return s; }
+  function person(coat, santa) {
+    const p = new THREE.Group();
+    p.add(part(cylG, coat, 0.17, 0.45, 0.14, 0, 0.32, 0)); p.add(part(boxG, whiteM, 0.36, 0.06, 0.3, 0, 0.12, 0, false));
+    p.add(part(sphG, skinM, 0.13, 0.13, 0.13, 0, 0.66, 0)); p.add(part(sphG, santa ? whiteM : coat, 0.15, 0.09, 0.15, 0, 0.73, 0, false));
+    if (santa) { p.add(part(coneG, santaM, 0.12, 0.3, 0.12, 0.04, 0.88, 0, false)); p.add(part(sphG, whiteM, 0.12, 0.1, 0.06, 0, 0.58, 0.1, false)); p.add(part(sphG, M('#8a5a2b'), 0.2, 0.22, 0.2, -0.3, 0.3, 0)); }
+    const arms = [-1, 1].map((s) => { const a = new THREE.Group(); a.position.set(s * 0.17, 0.5, 0); a.add(part(cylG, coat, 0.05, 0.32, 0.05, 0, 0.16, 0)); p.add(a); return a; });
+    p.userData.arms = arms; return p;
+  }
+  function makeFloe(f) {
+    const g2 = new THREE.Group();
+    if (f.kind === 'buoy') {
+      const ring = new THREE.Group();
+      for (let k = 0; k < 4; k++) { const t = part(new THREE.TorusGeometry(0.32, 0.1, 8, 12, Math.PI / 2), k % 2 ? whiteM : flagM, 1, 1, 1, 0, 0.12, 0); t.rotation.x = -Math.PI / 2; t.rotation.z = k * Math.PI / 2; ring.add(t); }
+      g2.add(ring); g2.userData.ring = ring; return g2;
+    }
+    const berg = f.kind === 'berg', hgt = berg ? 0.9 : 0.24;
+    const geo = new THREE.ExtrudeGeometry(outline(f), { depth: hgt, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.08, bevelSegments: 1 });
+    const slab = new THREE.Mesh(geo, [berg ? bergM : floeTop, berg ? bergSide : floeSide]); slab.rotation.x = -Math.PI / 2; slab.position.y = -0.12; slab.castShadow = slab.receiveShadow = true; g2.add(slab);
+    if (berg) {
+      // the peaks of the berg
+      const pk = part(new THREE.ConeGeometry(f.r * 0.75, f.r * 1.6, 7), bergM, 1, 1, 1, f.r * 0.15, hgt + f.r * 0.7, 0); pk.rotation.y = f.rot; g2.add(pk);
+      g2.add(part(new THREE.ConeGeometry(f.r * 0.45, f.r * 1.0, 6), bergSide, 1, 1, 1, -f.r * 0.35, hgt + f.r * 0.4, f.r * 0.2));
+    }
+    const top = hgt;
+    const tent = new THREE.Group(); tent.add(part(new THREE.ConeGeometry(0.4, 0.55, 4), tentM, 1, 1, 1, 0, 0.27, 0)); tent.position.set(-0.4, top, 0.1); g2.add(tent);
+    const pr = person(coatM, false); pr.position.set(0.2, top, 0.05); g2.add(pr);
+    const sa = person(santaM, true); sa.position.set(0, top, 0); g2.add(sa);
+    const fl = new THREE.Group(); fl.add(part(cylG, poleM, 0.02, 0.8, 0.02, 0, 0.4, 0)); const cloth = part(boxG, flagM, 0.36, 0.22, 0.02, 0.18, 0.68, 0, false); fl.add(cloth); fl.position.set(0.45, top, 0); fl.userData.cloth = cloth; g2.add(fl);
+    g2.userData = { tent, pr, sa, fl, top };
+    return g2;
+  }
+  const floeMeshes = new Map();
+  function syncFloes() {
+    const live = new Set(floes);
+    for (const [f, m] of floeMeshes) if (!live.has(f)) { scene.remove(m); m.traverse((o) => { if (o.geometry && o.geometry !== sphG && o.geometry !== boxG && o.geometry !== cylG && o.geometry !== coneG) o.geometry.dispose(); }); floeMeshes.delete(f); }
+    for (const f of floes) {
+      let m = floeMeshes.get(f); if (!m) { m = makeFloe(f); scene.add(m); floeMeshes.set(f, m); }
+      m.position.set(WX(f.x), Math.sin(f.ph * 1.6) * 0.04, WZ(f.y)); m.rotation.y = -f.rot;
+      const u = m.userData;
+      if (u.ring) { u.ring.rotation.y = time; continue; }
+      if (u.tent) {
+        u.tent.visible = f.kind === 'rescue'; u.pr.visible = f.kind === 'rescue'; u.sa.visible = f.kind === 'santa'; u.fl.visible = !!f.flag || f.kind === 'rescue' || f.kind === 'santa';
+        for (const p of [u.pr, u.sa]) if (p.visible) { p.rotation.y = f.rot + Math.atan2(WX(ship.x) - WX(f.x), WZ(ship.y) - WZ(f.y)); p.userData.arms.forEach((a, k) => { a.rotation.z = (k ? -1 : 1) * (2.4 + Math.sin(time * 9) * 0.5); }); }
+        u.fl.userData.cloth.rotation.y = Math.sin(time * 4 + f.ph) * 0.3;
+      }
+    }
+  }
+
+  // solid ice: a slab across the strait; the channel the ship has cut is drawn on it as open water
+  const sheetTop = M('#d7e9fa', { emissive: '#4a6aa0', emissiveIntensity: 0.15 }), sheetSide = M('#9fc4e6'), chanM = new THREE.MeshLambertMaterial({ color: '#123a63', polygonOffset: true, polygonOffsetFactor: -2 }), rimM = new THREE.MeshLambertMaterial({ color: '#b7d3ee', polygonOffset: true, polygonOffsetFactor: -1 });
+  const sheetMeshes = new Map();
+  function makeSheet(s) {
+    const g2 = new THREE.Group(), sh = new THREE.Shape(), L = (y) => wl(y) - 0.2, R = (y) => wr(y) + 0.2;
+    const jag = (y, k) => y + Math.sin(k * 1.7 + s.seed) * 0.35;
+    sh.moveTo(WX(L(s.y0)), jag(s.y0, L(s.y0)));
+    for (let x = L(s.y0); x <= R(s.y0); x += 0.6) sh.lineTo(WX(x), jag(s.y0, x));
+    for (let y = s.y0; y <= s.y1; y += 0.6) sh.lineTo(WX(R(y)), y);
+    for (let x = R(s.y1); x >= L(s.y1); x -= 0.6) sh.lineTo(WX(x), jag(s.y1, x * 1.3));
+    for (let y = s.y1; y >= s.y0; y -= 0.6) sh.lineTo(WX(L(y)), y);
+    // in shape space y runs forward; turned flat it becomes −Z
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.3, bevelEnabled: false });
+    const slab = new THREE.Mesh(geo, [sheetTop, sheetSide]); slab.rotation.x = -Math.PI / 2; slab.position.y = -0.18; slab.receiveShadow = true; g2.add(slab);
+    // cracks on the ice
+    for (let k = Math.ceil(s.y0); k < s.y1 - 1; k += 2) { const x = L(k) + hash(k + s.seed) * (R(k) - L(k)); const c = part(boxG, rimM, 0.05, 0.01, 1.4, WX(x + 0.6), 0.125, WZ(k + 0.9)); c.rotation.y = 0.6; c.receiveShadow = false; c.castShadow = false; g2.add(c); }
+    g2.userData = { n: 0 };
+    return g2;
+  }
+  function syncSheets() {
+    const live = new Set(sheets);
+    for (const [s, m] of sheetMeshes) if (!live.has(s)) { scene.remove(m); m.traverse((o) => { if (o.geometry && o.geometry !== boxG) o.geometry.dispose(); }); sheetMeshes.delete(s); }
+    for (const s of sheets) {
+      let m = sheetMeshes.get(s); if (!m) { m = makeSheet(s); scene.add(m); sheetMeshes.set(s, m); }
+      // a piece of channel for every new point the bow has cut
+      while (m.userData.n < s.ch.length) {
+        const i = m.userData.n++, p = s.ch[i], q = i ? s.ch[i - 1] : { x: p.x, y: p.y - 3 }, len = Math.hypot(p.x - q.x, p.y - q.y) + 0.12, a = Math.atan2(p.x - q.x, p.y - q.y);
+        for (const [mat, w, y] of [[rimM, SHIP_W + 0.6, 0.13], [chanM, SHIP_W + 0.25, 0.135]]) { const c = new THREE.Mesh(boxG, mat); c.scale.set(w, 0.01, len); c.position.set(WX((p.x + q.x) / 2), y, WZ((p.y + q.y) / 2)); c.rotation.y = -a; c.receiveShadow = true; m.add(c); }
+        if (i % 2) { const ch = part(boxG, floeTop, 0.18 + hash(i) * 0.2, 0.1, 0.18, WX(p.x + (hash(i + s.seed) - 0.5) * SHIP_W), 0.15, WZ(p.y)); ch.rotation.y = i; m.add(ch); }
+      }
+    }
+  }
+
+  // the icebreaker: a red hull with a sharp bow, white deck and bridge, a yellow funnel and a searchlight
+  const shipG = new THREE.Group(); scene.add(shipG);
+  (function buildShip() {
+    const L = SHIP_L, w = SHIP_W, hull = new THREE.Shape();
+    hull.moveTo(0, L / 2); hull.quadraticCurveTo(w * 0.62, L * 0.25, w / 2, -L * 0.38); hull.lineTo(w * 0.38, -L / 2); hull.lineTo(-w * 0.38, -L / 2); hull.lineTo(-w / 2, -L * 0.38); hull.quadraticCurveTo(-w * 0.62, L * 0.25, 0, L / 2);
+    const hg = new THREE.ExtrudeGeometry(hull, { depth: 0.75, bevelEnabled: false }), hm = new THREE.Mesh(hg, [M('#e8eef8'), M('#c4202f')]);
+    hm.rotation.x = -Math.PI / 2; hm.position.y = -0.3; hm.castShadow = true; shipG.add(hm);
+    const band = new THREE.Mesh(new THREE.ExtrudeGeometry(hull, { depth: 0.18, bevelEnabled: false }), M('#2b2d3d')); band.rotation.x = -Math.PI / 2; band.position.y = -0.32; band.scale.set(1.01, 1.01, 1); shipG.add(band);
+    shipG.add(part(boxG, M('#ffffff'), w * 0.62, 0.7, L * 0.3, 0, 0.8, L * 0.02));
+    shipG.add(part(boxG, M('#ffffff'), w * 0.5, 0.45, L * 0.18, 0, 1.35, L * 0.0));
+    const winM = new THREE.MeshBasicMaterial({ color: '#ffcf73' });
+    for (let k = -2; k <= 2; k++) shipG.add(part(boxG, winM, 0.1, 0.1, 0.02, k * 0.12, 1.42, -L * 0.09 - 0.01, false));
+    for (let k = -1; k <= 1; k++) for (const s of [-1, 1]) shipG.add(part(boxG, winM, 0.02, 0.1, 0.14, s * w * 0.31 + s * 0.01, 0.85, k * 0.28, false));
+    shipG.add(part(cylG, M('#ffd23f'), 0.2, 0.7, 0.24, 0, 1.55, L * 0.16)); shipG.add(part(cylG, M('#2b2d3d'), 0.21, 0.12, 0.25, 0, 1.93, L * 0.16));
+    shipG.add(part(cylG, M('#c8cfdd'), 0.03, 1.1, 0.03, 0, 2.0, -L * 0.02));
+    const pad = part(new THREE.TorusGeometry(0.22, 0.02, 6, 20), M('#ffd23f'), 1, 1, 1, 0, 0.46, L * 0.36, false); pad.rotation.x = Math.PI / 2; shipG.add(pad);
+    shipG.add(part(boxG, M('#c4202f'), 0.25, 0.15, 0.25, 0, 0.5, -L * 0.36));
+    const beam = new THREE.Mesh(new THREE.ConeGeometry(2.4, 9, 16, 1, true), new THREE.MeshBasicMaterial({ color: '#fff6c8', transparent: true, opacity: 0.05, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+    beam.rotation.x = Math.PI / 2 - 0.12; beam.position.set(0, 1.0, -L * 0.2 - 4.5); shipG.add(beam);
+  })();
+  const spot = new THREE.SpotLight('#fff6c8', 1.1, 16, 0.5, 0.6, 1.2); spot.position.set(0, 1.6, -0.5); shipG.add(spot); const spotT = new THREE.Object3D(); spotT.position.set(0, 0, -8); shipG.add(spotT); spot.target = spotT;
+  // smoke puffs and ice crumbs
+  const PUFFS = 50, puffs = []; for (let i = 0; i < PUFFS; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: '#c8cfdd', transparent: true, depthWrite: false, opacity: 0 })); scene.add(s); puffs.push(s); }
+  const MAXP = 400, pPos = new Float32Array(MAXP * 3), pCol = new Float32Array(MAXP * 3), pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3)); pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+  const crumbs = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.11, vertexColors: true, transparent: true })); crumbs.frustumCulled = false; scene.add(crumbs);
+  const tmpC = new THREE.Color();
+
+  // the camera rides behind and above the ship, looking ahead up the strait
+  const viewAhead = () => 30;
+  const camT = new THREE.Vector3(), v3 = new THREE.Vector3();
+  function placeCamera() {
+    const sx = ship ? ship.x : CW / 2, sy = ship ? ship.y : 10, tall = H > W;
+    const back = tall ? 12 : 10, up = tall ? 12.5 : 9.5;
+    camera.position.set(WX(sx) * 0.55, up, WZ(sy) + back);
+    camT.set(WX(sx) * 0.7, 0, WZ(sy) - (tall ? 5 : 7));
+    if (hurt > 0) camera.position.x += Math.sin(time * 60) * 0.12 * hurt;
+    camera.lookAt(camT);
+  }
+  function scr(x, y, z) { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; }
+  const SX = (x) => scr(WX(x), 0.5, WZ(ship ? ship.y : 0))[0], SY = (y) => scr(WX(ship ? ship.x : CW / 2), 0.5, WZ(y))[1];
+  // the strait is wider on a wide screen, as in the flat game
+  function layout() { CW = clamp(9 + (W / H - 0.5) * 6, 9, 16); }
+
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  function draw(dt = 0.016) {
+    if (!ship) return;
+    placeCamera();
+    const sz = WZ(ship.y);
+    water.position.set(WX(ship.x), -0.02, sz - 20); waterTex.offset.set(0, (ship.y / 10) % 1);
+    auroras.forEach((m) => { const k = m.userData.k, a = m.geometry.attributes.position, b = m.userData.base; for (let i = 0; i < a.count; i++) { const x = b[i * 3]; a.setZ(i, Math.sin(x * 0.08 + time * 0.3 + k * 2) * 4); a.setY(i, b[i * 3 + 1] + Math.sin(x * 0.05 + time * 0.2 + k) * 1.5); } a.needsUpdate = true; m.position.set(WX(ship.x) * 0.3 + (k - 1) * 18, 20 + k * 3, sz - 55 - k * 4); m.material.opacity = 0.55 + 0.25 * Math.sin(time * 0.5 + k); });
+    stars.position.set(WX(ship.x) * 0.3, 0, sz);
+    moonL.position.set(WX(ship.x) - 8, 18, sz + 6); moonL.target.position.set(WX(ship.x), 0, sz - 6);
+    placeShores(); syncFloes(); syncSheets();
+    // the ship turns where it is heading and rolls a little
+    const a = Math.atan2(ship.vx, Math.max(1, ship.v));
+    shipG.position.set(WX(ship.x), Math.sin(time * 2) * 0.04, sz); shipG.rotation.set(0, -a, -a * 0.25 + Math.sin(time * 1.7) * 0.02);
+    shipG.visible = state !== 'start' && !(hurt > 0 && Math.floor(hurt * 10) % 2);
+    // smoke from the funnel
+    for (let i = 0; i < PUFFS; i++) { const p = smoke[i], s = puffs[i]; if (!p) { s.material.opacity = 0; continue; } const f = p.t / 2.2; s.position.set(WX(p.x), 2 + p.t * 0.9, WZ(p.y)); const k = (p.s + p.t * 0.25) * 2.2; s.scale.set(k, k, 1); s.material.opacity = 0.35 * (1 - f); }
+    let pc = 0; for (const p of parts) { if (pc >= MAXP) break; pPos[pc * 3] = WX(p.x); pPos[pc * 3 + 1] = 0.15 + (1 - p.t / p.life) * 0.25; pPos[pc * 3 + 2] = WZ(p.y); tmpC.set(p.c); pCol[pc * 3] = tmpC.r; pCol[pc * 3 + 1] = tmpC.g; pCol[pc * 3 + 2] = tmpC.b; pc++; }
+    pGeo.setDrawRange(0, pc); pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
+    for (let i = 0; i < SN; i++) { let y = sPos[i * 3 + 1] - dt * (1.2 + (i % 5) * 0.3); if (y < 0) y += 10; sPos[i * 3 + 1] = y; }
+    sGeo.attributes.position.needsUpdate = true; snowfall.position.set(WX(ship.x) * 0.6, 0, sz);
+    renderer.render(scene, camera);
+    // the overlay: points flying up, the score and messages
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (state === 'start') return;
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    for (const p of pops) { const [px, py] = scr(WX(p.x), 1.2, WZ(p.y)); const x = clamp(px, 90, W - 90), y = py - p.t * 30; g.globalAlpha = Math.min(1, (1.2 - p.t) * 3); g.font = `800 ${p.text.length > 6 ? 14 : 20}px Manrope, system-ui`; g.lineWidth = 5; g.strokeStyle = '#0b1e3a'; g.strokeText(p.text, x, y); g.fillStyle = p.color; g.fillText(p.text, x, y); }
+    g.globalAlpha = 1;
+    hud();
+    if (msg && msg.t < 2 && state === 'play') {
+      const a2 = Math.min(1, (2 - msg.t) * 3), my = H * 0.3; g.globalAlpha = a2; g.font = '800 28px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#0b1e3a'; g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 24); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 24); }
+      g.globalAlpha = 1;
+    }
+  }
+  function hud() {
+    const phone = W < 560, ty0 = phone ? 92 : 40;
+    g.fillStyle = '#1d1e31d9'; rr(W / 2 - 130, ty0 - 28, 260, 58, 16); g.fill();
+    g.textAlign = 'center'; g.font = '800 26px Manrope, system-ui'; g.fillStyle = '#ffffff'; g.fillText(score, W / 2, ty0);
+    g.font = '800 12px Manrope, system-ui'; g.fillStyle = combo > 1 ? '#ffd23f' : '#bfe9ff';
+    g.fillText(`${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · ${Math.floor(travelled)} м · 🧑‍🚀 ${saved}${combo > 1 ? ` ×${combo}` : ''}`, W / 2, ty0 + 20);
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600;
+    renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr;
+    camera.aspect = W / H; camera.fov = H > W ? 62 : 50; camera.updateProjectionMatrix();
+    const oldCW = CW; layout();
+    if (ship && Math.abs(oldCW - CW) > 0.01) {
+      const k = CW / oldCW; ship.x *= k; tx *= k; for (const f of floes) f.x *= k; for (const s of sheets) for (const p of s.ch) p.x *= k;
+      for (const [, m] of sheetMeshes) scene.remove(m); sheetMeshes.clear(); for (const s of shore) s.k = -1;
+    }
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('savedStart').textContent = $('bestSavedOver').textContent = bestSaved; }
+
+  const lb = FreasyLeaderboard({
+    key: 'ledokol',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за один рейс.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'saved', title: 'Спасённые', column: 'best_saved', order: 'desc', note: 'Больше всего полярников, спасённых за один рейс.', format: (v) => `🧑‍🚀 ${v}` },
+    ],
+    bests: () => [runs.score, runs.saved].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: the ship heads for the finger ———
+  let steer = null;
+  // the finger's spot on the water, straight across from the ship
+  const toX = (px) => { const ndc = new THREE.Vector2(px / W * 2 - 1, 0); const r = new THREE.Raycaster(); r.setFromCamera(ndc, camera); const pl = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3(); if (!r.ray.intersectPlane(pl, hit)) return tx; return clamp(hit.x + CW / 2, 0, CW); };
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; steer = e.pointerId; tx = toX(e.clientX); try { cv.setPointerCapture(e.pointerId); } catch {} });
+  cv.addEventListener('pointermove', (e) => { if (state !== 'play') return; if (steer === e.pointerId || e.pointerType === 'mouse') tx = toX(e.clientX); });
+  const up = (e) => { if (steer === e.pointerId) steer = null; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  const keys = new Set();
+  const dirOf = () => (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0);
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') { keys.add('l'); keyDir = dirOf(); e.preventDefault(); return; }
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') { keys.add('r'); keyDir = dirOf(); e.preventDefault(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  addEventListener('keyup', (e) => {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.delete('l');
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.delete('r');
+    keyDir = dirOf();
+  });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('ledokol-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset();
+  // #preview: the ship cutting a channel through solid ice, floes shoved aside, an explorer and a berg ahead, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); msg = null; floes = []; sheets = []; parts = []; smoke = [];
+    ship.y = 420; ship.x = CW * 0.45; ship.v = 6; ship.vx = 0.8; tx = ship.x; travelled = 410; score = 1860; bonus = 1450; saved = 6; combo = 3; hearts = 2; pushed = 41; update.leg = 0;
+    const s = { y0: 413, y1: 421.5, ch: [], seed: 3 }; for (let y = 413; y <= 420; y += 0.25) s.ch.push({ x: ship.x - 0.8 * (420 - y) / 7 * 1.5, y }); sheets.push(s);
+    const add = (kind, fx, dy, r, extra) => Object.assign(addFloe(kind, wl(ship.y + dy) + fx * (wr(ship.y + dy) - wl(ship.y + dy)), ship.y + dy, r), extra);
+    add('floe', 0.15, 3.5, 0.9); add('floe', 0.75, 4.2, 0.7); add('floe', 0.55, 5.5, 1.0); add('floe', 0.3, 7, 0.6); add('floe', 0.88, 8.4, 0.95); add('floe', 0.1, 9.8, 0.75); add('floe', 0.62, 11.5, 0.55);
+    add('rescue', 0.7, 6.8, 1.05); add('berg', 0.25, 12.5, 1.8); add('buoy', 0.85, 13.5, 0.42); add('santa', 0.45, 16, 1.05); add('floe', 0.72, 15, 0.8); add('floe', 0.2, 17.5, 0.9);
+    for (let i = 0; i < 40; i++) smoke.push({ x: ship.x - i * 0.05, y: ship.y - 0.3 - i * 0.06, vx: 0, vy: 0, t: i * 0.05, s: 0.3 });
+    for (let i = 0; i < 60; i++) parts.push({ x: ship.x + rnd(-0.6, 0.6), y: ship.y - 1.6 - Math.random() * 5, vx: 0, vy: 0, t: Math.random() * 0.5, life: 1.4, c: '#bfe0ff', s: rnd(1, 2.5) });
+    pops = [{ x: ship.x + 2.5, y: ship.y + 2.5, text: '+300', color: '#ffffff', t: 0.2 }];
+    update = (dt) => { time += dt; for (const f of floes) f.ph += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__ledokol3d = { scr, get floeMeshes() { return floeMeshes.size; }, get state() { return state; }, get ship() { return ship; }, get floes() { return floes; }, get sheets() { return sheets; }, get score() { return score; }, get hearts() { return hearts; }, get saved() { return saved; }, get travelled() { return travelled; }, get combo() { return combo; }, get CW() { return CW; }, wl, wr, setTx: (x) => { tx = x; }, start, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

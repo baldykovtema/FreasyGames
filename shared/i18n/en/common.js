@@ -937,5 +937,21 @@ FreasyI18n.add({
 "Играть: Салют 3D": "Play: Fireworks 3D",
 "Под ёлкой 3D": "Under the Tree 3D",
 "Объёмная заснеженная поляна посреди ночного леса: под ёлками появляются коробки с лентами и бантами, вокруг сугробы, а после решения на ёлках загораются огоньки. Те же уровни и звёзды, что в 2D.": "A 3D snowy glade in the middle of a night forest: boxes with ribbons and bows appear under the firs among the snowdrifts, and once it's solved the trees light up. Same levels and stars as in 2D.",
-"Играть: Под ёлкой 3D": "Play: Under the Tree 3D"
+"Играть: Под ёлкой 3D": "Play: Under the Tree 3D",
+"78 бесплатных игр": "78 free games",
+"Снегоуборка": "Snowplow",
+"Скриншот Снегоуборки: ночной заснеженный город сверху, оранжевая снегоуборочная машина расчистила улицы до асфальта, машины горожан с фарами, одна застряла в сугробе": "Snowplow screenshot: a snowy city at night seen from above, an orange snowplow has cleared streets down to the asphalt, people's cars with their headlights on, one stuck in a snowdrift",
+"Над ночным городом метель. Води снегоуборочную машину по улицам, расчищай сугробы и выручай застрявшие машины, пока не приехал эвакуатор.": "A blizzard over the city at night. Drive the snowplow through the streets, clear the snowdrifts and rescue stuck cars before the tow truck arrives.",
+"Открыть Снегоуборку в новой вкладке": "Open Snowplow in a new tab",
+"Городок": "Snow Town",
+"Скриншот Городка: снежный двор, на клетках снежные башни разной высоты с флажками, по краям ребята с табличками, сколько башен им видно": "Snow Town screenshot: a snowy yard with snow towers of different heights with flags on the cells, and kids around the edges holding signs saying how many towers they can see",
+"Построй во дворе снежные башни: в каждом ряду и столбце все высоты разные, а ребята по краям говорят, сколько башен им видно. Высокие загораживают низкие.": "Build snow towers in the yard: every row and column has all different heights, and the kids around the edges say how many towers they can see. Tall towers hide shorter ones.",
+"Открыть Городок в новой вкладке": "Open Snow Town in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже шестьдесят четыре игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Sixty-four games already, with more to come.",
+"Ледокол 3D": "Icebreaker 3D",
+"Объёмный северный пролив под полярным сиянием: снежные берега с маяками и полярными станциями, айсберги и льдины, а красный ледокол прорубает за собой канал во льду. Те же правила и рекорды, что в 2D.": "A 3D northern strait under the northern lights: snowy shores with lighthouses and polar stations, icebergs and floes, and a red icebreaker cutting a channel through the ice behind it. The same rules and records as in 2D.",
+"Играть: Ледокол 3D": "Play: Icebreaker 3D",
+"Свитер 3D": "Sweater 3D",
+"Объёмный вязаный свитер висит на вешалке в уютной комнате: трещит камин, мигает ёлка, за окном идёт снег, а каждая петля узора — настоящая. Те же уровни и звёзды, что в 2D.": "A 3D knitted sweater hangs on a hanger in a cosy room: the fire crackles, the tree twinkles, snow falls outside the window, and every stitch of the pattern is real. The same levels and stars as in 2D.",
+"Играть: Свитер 3D": "Play: Sweater 3D"
 });

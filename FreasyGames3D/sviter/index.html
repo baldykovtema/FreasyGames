@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-sviter"></script>
+<script src="../../shared/fx.js" data-mute="sviter-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Свитер 3D — FreasyGames 3D</title>
+<meta name="description" content="Свитер 3D на FreasyGames: объёмный вязаный свитер висит на вешалке в уютной комнате у камина — довяжи узор красными и белыми петлями. Общие уровни и рекорды с обычной игрой Свитер.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 420px) { .bar { gap: 6px; } .bar button { padding: 11px 11px; font-size: 14px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button">⟲ Заново</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Свитер <span>3D</span></h1>
+    <p>Объёмный вязаный свитер висит на вешалке в уютной комнате: трещит камин, мигает ёлка, за окном идёт снег. Довяжи узор на груди красными и белыми петлями.</p>
+    <p>Правила: подряд не больше двух петель одного цвета — ни в ряду, ни в столбце. В каждом ряду и столбце красных и белых поровну. И два ряда (или два столбца) не могут быть одинаковыми. Уровни и рекорды общие с обычной игрой Свитер.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Вязать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми — красная петля, ещё раз — белая, ещё раз — распустить · веди пальцем — тот же цвет · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  // 1 — red yarn, 2 — white yarn
+  const YARN = [null, ['#d22b3a', '#a51a28', '#ff6b78'], ['#f6f0e4', '#cdbfa8', '#ffffff']];
+  const sizeFor = (lv) => lv <= 2 ? 6 : lv <= 6 ? 8 : 10;
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('sviter-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('sviter-level', 1) || 1);
+  let muted = store.get('sviter-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1, cs = 50, gx = 0, gy = 0;
+  // mark: 0 not knitted, 1 red, 2 white; given: stitches knitted from the start; sol: the answer
+  let state = 'start', N = 6, sol = [], given = [], mark = [], bad = new Set(), badLines = new Set(), time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, paint = null, pop = [];
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  const sfx = {
+    red: () => { tone(523, 0.07, 'triangle', 0.045); tone(1046, 0.04, 'sine', 0.015, 1, 0.02); },
+    white: () => { tone(784, 0.07, 'triangle', 0.04); tone(1568, 0.04, 'sine', 0.012, 1, 0.02); },
+    off: () => tone(330, 0.06, 'sine', 0.03, 0.7),
+    bad: () => tone(180, 0.15, 'square', 0.03, 0.8),
+    line: () => [0, 7].forEach((s, i) => tone(988 * Math.pow(2, s / 12), 0.07, 'sine', 0.025, 1, i * 0.05)),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => [0, 4, 7, 12, 9, 12, 16, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.05, 1, 0.05 + i * 0.08)),
+  };
+
+  // ——— Levels: a random full pattern, then stitches unpicked while the answer stays unique ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  let LINES = [];
+  function makeLines() { LINES = []; for (let k = 0; k < N; k++) { const r = [], c = []; for (let j = 0; j < N; j++) { r.push(k * N + j); c.push(j * N + k); } LINES.push(r, c); } }
+  // fill what the rules force; false on a contradiction
+  function propagate(gr) {
+    const half = N / 2;
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const L of LINES) {
+        let n1 = 0, n2 = 0;
+        for (const i of L) { if (gr[i] === 1) n1++; else if (gr[i] === 2) n2++; }
+        if (n1 > half || n2 > half) return false;
+        if ((n1 === half || n2 === half) && n1 + n2 < N) { const v = n1 === half ? 2 : 1; for (const i of L) if (!gr[i]) gr[i] = v; changed = true; continue; }
+        for (let j = 0; j + 2 < N; j++) {
+          const a = gr[L[j]], b = gr[L[j + 1]], c = gr[L[j + 2]];
+          if (a && a === b && a === c) return false;
+          if (a && a === b && !c) { gr[L[j + 2]] = 3 - a; changed = true; }
+          else if (b && b === c && !a) { gr[L[j]] = 3 - b; changed = true; }
+          else if (a && a === c && !b) { gr[L[j + 1]] = 3 - a; changed = true; }
+        }
+      }
+    }
+    // no two finished rows (or columns) alike
+    for (let p = 0; p < 2; p++) {
+      const seen = new Set();
+      for (let k = 0; k < N; k++) { const L = LINES[k * 2 + p]; if (L.some((i) => !gr[i])) continue; const key = L.map((i) => gr[i]).join(''); if (seen.has(key)) return false; seen.add(key); }
+    }
+    return true;
+  }
+  // counts answers up to limit; with r, tries colours in random order (to knit a fresh pattern)
+  function solve(start, limit, r, out) {
+    let count = 0;
+    (function rec(gr) {
+      if (count >= limit) return;
+      if (!propagate(gr)) return;
+      const i = gr.indexOf(0);
+      if (i < 0) { count++; if (out) out.push(gr.slice()); return; }
+      const order = r && r() < 0.5 ? [2, 1] : [1, 2];
+      for (const v of order) { const n = gr.slice(); n[i] = v; rec(n); if (count >= limit) return; }
+    })(start.slice());
+    return count;
+  }
+  function generate(seed, level) {
+    const r = rng(seed); makeLines();
+    const full = []; solve(new Array(N * N).fill(0), 1, r, full);
+    const q = full[0], giv = q.slice();
+    const order = [...Array(N * N).keys()]; for (let k = order.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [order[k], order[j]] = [order[j], order[k]]; }
+    const removed = [];
+    for (const i of order) { const v = giv[i]; giv[i] = 0; if (solve(giv, 2) !== 1) giv[i] = v; else removed.push(i); }
+    // the first levels keep a few more stitches to start from
+    const extra = level <= 1 ? 0.3 : level <= 3 ? 0.15 : level <= 6 ? 0.06 : 0;
+    for (let k = 0; k < Math.round(removed.length * extra); k++) { const i = removed[k]; giv[i] = q[i]; }
+    return { q, giv };
+  }
+  function load(level) {
+    cur = level; store.set('sviter-level', cur);
+    N = sizeFor(level);
+    const gen = generate(level * 7919 + N * 31 + 17, level);
+    sol = gen.q; given = []; mark = new Array(N * N).fill(0);
+    for (let i = 0; i < N * N; i++) if (gen.giv[i]) { given.push(i); mark[i] = gen.giv[i]; }
+    bad = new Set(); badLines = new Set(); played = 0; hints = 0; parts = []; won = 0; paint = null; pop = new Array(N * N).fill(0);
+    layout(); state = 'play'; $('win').hidden = true; check(); updateBar();
+    say(level === 1 ? 'Довяжи узор' : `Уровень ${level}`, '#ffffff', level === 1 ? 'не больше двух одинаковых петель подряд' : N > sizeFor(level - 1) ? `узор стал больше: ${N}×${N}` : '');
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+
+  // ——— Moves ———
+  const lineCount = (L, v) => L.reduce((n, i) => n + (mark[i] === v), 0);
+  function check() {
+    bad = new Set(); badLines = new Set();
+    for (let k = 0; k < LINES.length; k++) {
+      const L = LINES[k];
+      for (let j = 0; j + 2 < N; j++) { const a = mark[L[j]]; if (a && a === mark[L[j + 1]] && a === mark[L[j + 2]]) { bad.add(L[j]); bad.add(L[j + 1]); bad.add(L[j + 2]); } }
+      if (lineCount(L, 1) > N / 2 || lineCount(L, 2) > N / 2) badLines.add(k);
+    }
+    for (let p = 0; p < 2; p++) {
+      const seen = new Map();
+      for (let k = 0; k < N; k++) { const L = LINES[k * 2 + p]; if (L.some((i) => !mark[i])) continue; const key = L.map((i) => mark[i]).join(''); if (seen.has(key)) { badLines.add(k * 2 + p); badLines.add(seen.get(key)); } else seen.set(key, k * 2 + p); }
+    }
+    if (bad.size || badLines.size || mark.includes(0)) return false;
+    return true;
+  }
+  function setMark(i, m, quiet) {
+    if (given.includes(i) || mark[i] === m) return;
+    const full = (k) => LINES[k].every((j) => mark[j]);
+    const before = LINES.map((_, k) => full(k));
+    mark[i] = m;
+    if (m) { pop[i] = 1; const c = YARN[m][2]; for (let k = 0; k < 8; k++) parts.push({ x: cX(i), y: cY(i), z: 0.5, vx: (Math.random() - 0.5) * 2, vy: Math.random() * 2, vz: Math.random() * 1.5, t: 0, life: 0.6, c }); }
+    const prevBad = bad.size + badLines.size, done = check();
+    if (!quiet) {
+      if (bad.size + badLines.size > prevBad) sfx.bad();
+      else if (m && LINES.some((_, k) => !before[k] && full(k) && !badLines.has(k))) sfx.line();
+      else if (m === 1) sfx.red(); else if (m === 2) sfx.white(); else sfx.off();
+    }
+    if (done) win();
+  }
+  function hint() {
+    if (state !== 'play') return;
+    let wrong = -1; for (let i = 0; i < N * N; i++) if (mark[i] && mark[i] !== sol[i]) { wrong = i; break; }
+    const empty = [...Array(N * N).keys()].filter((i) => !mark[i]);
+    if (wrong < 0 && !empty.length) return;
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    // first fix a wrong stitch, else knit the one the rules give away most easily
+    let i = wrong;
+    if (i < 0) {
+      const gr = mark.slice(); makeLines();
+      const forced = gr.slice(); propagate(forced);
+      i = empty.find((j) => forced[j] === sol[j]) ?? empty[0];
+    }
+    setMark(i, sol[i], true); flash(i); updateBar();
+  }
+  const flashes = []; function flash(i) { flashes.push({ i, t: 0 }); }
+  const par = () => [Math.round(N * N * 0.9 + 15), Math.round(N * N * 2.4 + 40)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; paint = null;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('sviter-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — узор как у бабушки!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 1600);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    if (state === 'play' && mark.some((m, i) => m && !given.includes(i))) played += dt;
+    if (state === 'won') won += dt;
+    for (let i = 0; i < pop.length; i++) pop[i] = Math.max(0, pop[i] - dt * 4);
+    for (const f of flashes) f.t += dt; while (flashes.length && flashes[0].t > 1) flashes.shift();
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vy -= 5 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— 3D ———
+  // the sweater hangs on a hanger in a cosy room: column c runs along x, row r down y (row 0 at the top); the stitches face the camera (+z)
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Вяжи узор в обычной игре Свитер.</p><a class="play" style="text-decoration:none;display:block" href="../../sviter/">Обычный Свитер ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  scene.background = new THREE.Color('#22101a');
+  scene.fog = new THREE.Fog('#22101a', 30, 70);
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.3, 200);
+  scene.add(new THREE.HemisphereLight('#ffe2c8', '#3a1a20', 0.55));
+  const lamp = new THREE.DirectionalLight('#ffe7c8', 0.55); lamp.castShadow = true; lamp.shadow.mapSize.set(2048, 2048); lamp.shadow.bias = -0.0008; scene.add(lamp); scene.add(lamp.target);
+  const fireL = new THREE.PointLight('#ff9a40', 1.2, 22, 2); scene.add(fireL);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const sphG = new THREE.SphereGeometry(1, 14, 10), boxG = new THREE.BoxGeometry(1, 1, 1), cylG = new THREE.CylinderGeometry(1, 1, 1, 14), coneG = new THREE.ConeGeometry(1, 1, 12);
+  const part = (geo, mat, sx, sy, sz, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; return m; };
+  const glowTex = canvasTex(64, 64, (c) => { const gr = c.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, '#ffffffff'); gr.addColorStop(0.3, '#ffffff88'); gr.addColorStop(1, '#ffffff00'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); });
+  // knitted fabric: rows of little V stitches
+  const knitTex = (base, dark, light) => { const t = canvasTex(128, 128, (c, w) => {
+    c.fillStyle = base; c.fillRect(0, 0, w, w);
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) for (const s of [-1, 1]) {
+      c.save(); c.translate(x * 32 + 16 + s * 6, y * 32 + 16); c.rotate(s * -0.42);
+      c.fillStyle = dark; c.beginPath(); c.ellipse(0, 1, 6, 13, 0, 0, 7); c.fill();
+      c.fillStyle = base; c.beginPath(); c.ellipse(0, 0, 5, 12, 0, 0, 7); c.fill();
+      c.fillStyle = light; c.globalAlpha = 0.5; c.beginPath(); c.ellipse(-1.5, -3, 1.6, 5, 0, 0, 7); c.fill(); c.globalAlpha = 1; c.restore();
+    }
+  }); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
+  const greenTex = knitTex('#2f7a5e', '#1f5a46', '#4fa07f'), redTex = knitTex('#c4202f', '#8e1622', '#ff6b78');
+  const yarnM = [M('#3b4a63', { transparent: true, opacity: 0.5 }), M('#d22b3a'), M('#f6f0e4')];
+  const yarnHi = [null, M('#ff6b78', { emissive: '#ff2030', emissiveIntensity: 0.25 }), M('#ffffff', { emissive: '#fff4d8', emissiveIntensity: 0.2 })];
+
+  // the room: a warm wall with little stars, a wooden floor, a window with the snowy night, the fireplace and the tree
+  const room = new THREE.Group(); scene.add(room);
+  const wallTex = canvasTex(256, 256, (c, w) => { c.fillStyle = '#6a2e34'; c.fillRect(0, 0, w, w); c.fillStyle = '#ffd98a30'; c.font = '28px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; for (let y = 0, r = 0; y < w + 20; y += 64, r++) for (let x = (r % 2) * 32; x < w + 20; x += 64) c.fillText('✦', x + 16, y + 16); c.fillStyle = '#00000022'; for (let x = 0; x < w; x += 32) c.fillRect(x, 0, 2, w); });
+  wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping; wallTex.repeat.set(10, 5);
+  const floorTex = canvasTex(256, 256, (c, w) => { for (let k = 0; k < 8; k++) { c.fillStyle = k % 2 ? '#7a4a2a' : '#87542f'; c.fillRect(0, k * 32, w, 32); c.fillStyle = '#00000030'; c.fillRect(0, k * 32, w, 2); c.fillRect(((k * 97) % w), k * 32, 2, 32); } });
+  floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping; floorTex.repeat.set(8, 4);
+  const nightTex = canvasTex(128, 160, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#0d1638'); gr.addColorStop(1, '#2a3f78'); c.fillStyle = gr; c.fillRect(0, 0, w, h); c.fillStyle = '#fff6d8'; c.beginPath(); c.arc(92, 34, 14, 0, 7); c.fill(); c.fillStyle = '#e8f1fb'; c.beginPath(); c.moveTo(0, h); c.quadraticCurveTo(40, h - 40, 70, h - 28); c.quadraticCurveTo(100, h - 46, w, h - 30); c.lineTo(w, h); c.fill(); c.fillStyle = '#1f4a40'; for (const x of [20, 46, 104]) { c.beginPath(); c.moveTo(x, h - 70); c.lineTo(x - 12, h - 30); c.lineTo(x + 12, h - 30); c.fill(); } });
+  let winFlakes = null, fireSprites = [], treeBulbs = [], PY = 6, WALLZ = -2.4;
+  function buildRoom() {
+    while (room.children.length) room.remove(room.children[0]);
+    fireSprites = []; treeBulbs = [];
+    const side = N / 2 + 4.2;
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(90, 40), new THREE.MeshLambertMaterial({ map: wallTex })); wall.position.set(0, 18, WALLZ); wall.receiveShadow = true; room.add(wall);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(90, 40), new THREE.MeshLambertMaterial({ map: floorTex })); floor.rotation.x = -Math.PI / 2; floor.position.z = WALLZ + 20; floor.receiveShadow = true; room.add(floor);
+    room.add(part(boxG, M('#4a1e24'), 90, 0.5, 0.2, 0, 0.25, WALLZ + 0.1));
+    // the window, behind the sweater and a little to the side, with snow falling outside
+    const wx = side - 1.2, wy = PY + N * 0.25;
+    const win = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 4), new THREE.MeshBasicMaterial({ map: nightTex })); win.position.set(wx, wy, WALLZ + 0.02); room.add(win);
+    const frameM = M('#f4ecdc');
+    room.add(part(boxG, frameM, 3.5, 0.18, 0.2, wx, wy + 2.05, WALLZ + 0.1)); room.add(part(boxG, frameM, 3.5, 0.24, 0.35, wx, wy - 2.05, WALLZ + 0.15));
+    room.add(part(boxG, frameM, 0.18, 4.2, 0.2, wx - 1.7, wy, WALLZ + 0.1)); room.add(part(boxG, frameM, 0.18, 4.2, 0.2, wx + 1.7, wy, WALLZ + 0.1)); room.add(part(boxG, frameM, 0.1, 4, 0.15, wx, wy, WALLZ + 0.1)); room.add(part(boxG, frameM, 3.2, 0.1, 0.15, wx, wy + 0.4, WALLZ + 0.1));
+    const fg = new THREE.BufferGeometry(), fp = new Float32Array(60 * 3); for (let k = 0; k < 60; k++) { fp[k * 3] = wx + (Math.random() - 0.5) * 3; fp[k * 3 + 1] = wy + (Math.random() - 0.5) * 3.8; fp[k * 3 + 2] = WALLZ + 0.05; }
+    fg.setAttribute('position', new THREE.BufferAttribute(fp, 3)); winFlakes = new THREE.Points(fg, new THREE.PointsMaterial({ color: '#ffffff', size: 0.06 })); winFlakes.userData = { wx, wy }; room.add(winFlakes);
+    // the fireplace on the left: stones, a mantel with stockings, and a fire
+    const fx = -side - 1.6, stone = M('#8a7a70'), dark = M('#1a0c0a');
+    room.add(part(boxG, stone, 4.4, 3.6, 1, fx, 1.8, WALLZ + 0.5)); room.add(part(boxG, dark, 2.6, 2, 1.02, fx, 1.25, WALLZ + 0.5));
+    room.add(part(boxG, M('#5a3420'), 5, 0.3, 1.4, fx, 3.75, WALLZ + 0.7));
+    ['#c4202f', '#2f7a5e', '#f6f0e4'].forEach((col, k) => { const st = new THREE.Group(); st.add(part(boxG, M(col), 0.45, 0.8, 0.2, 0, -0.4, 0)); st.add(part(boxG, M(col), 0.55, 0.3, 0.2, 0.12, -0.85, 0)); st.add(part(boxG, M('#ffffff'), 0.5, 0.18, 0.22, 0, 0, 0)); st.position.set(fx - 1.4 + k * 1.4, 3.55, WALLZ + 1.4); room.add(st); });
+    room.add(part(cylG, M('#6b4220'), 0.12, 1.6, 0.12, fx, 0.45, WALLZ + 0.9).rotateZ(Math.PI / 2)); room.add(part(cylG, M('#6b4220'), 0.12, 1.4, 0.12, fx, 0.6, WALLZ + 0.8).rotateZ(Math.PI / 2 - 0.3));
+    for (let k = 0; k < 5; k++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: k % 2 ? '#ffb020' : '#ff6a20', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); s.position.set(fx - 0.6 + k * 0.3, 0.9, WALLZ + 0.9); room.add(s); fireSprites.push(s); }
+    fireL.position.set(fx, 1.5, WALLZ + 2);
+    // the tree on the right, with blinking lights and a star
+    const tx = side + 2.6, tree = new THREE.Group(), firM = [M('#1f5a48'), M('#2a6e58'), M('#378468')];
+    tree.add(part(cylG, M('#6b4220'), 0.25, 0.8, 0.25, 0, 0.4, 0));
+    [[2.2, 2.2, 1.6], [1.75, 2, 2.9], [1.25, 1.8, 4.1]].forEach(([r, h, y], k) => tree.add(part(coneG, firM[k], r, h, r, 0, y, 0)));
+    tree.add(part(new THREE.OctahedronGeometry(1), new THREE.MeshBasicMaterial({ color: '#ffd23f' }), 0.32, 0.4, 0.14, 0, 5.2, 0, false));
+    for (let k = 0; k < 22; k++) { const a = k * 2.4, y = 0.9 + k * 0.17, r = 2 - k * 0.075; const m = new THREE.MeshBasicMaterial({ color: ['#ff4d5e', '#ffd23f', '#5db8ff', '#5df2a5'][k % 4] }); const b = part(sphG, m, 0.11, 0.11, 0.11, Math.cos(a) * r, y, Math.sin(a) * r, false); tree.add(b); treeBulbs.push(b); }
+    tree.position.set(tx, 0, WALLZ + 2.2); room.add(tree);
+    // a basket of yarn under the sweater
+    const bk = new THREE.Group(); bk.add(part(cylG, M('#a8783a'), 1.1, 0.8, 0.8, 0, 0.4, 0));
+    [['#d22b3a', -0.4, 0.95], ['#f6f0e4', 0.3, 1.0], ['#2f7a5e', 0, 1.15], ['#d22b3a', 0.65, 0.85]].forEach(([c, x, y]) => bk.add(part(sphG, M(c), 0.42, 0.42, 0.42, x, y, (x * 7) % 0.3)));
+    bk.add(part(cylG, M('#cfd6e0'), 0.04, 1.6, 0.04, 0.2, 1.5, 0).rotateZ(0.5)); bk.add(part(cylG, M('#cfd6e0'), 0.04, 1.6, 0.04, -0.1, 1.5, 0.1).rotateZ(-0.4));
+    bk.position.set(side - 0.4, 0, 1.4); room.add(bk);
+  }
+
+  // the sweater: green body and sleeves, a red hem, cuffs and collar, the pattern panel on the chest
+  const sweater = new THREE.Group(); scene.add(sweater);
+  let cells = [], sw = { x0: 0, x1: 0, y0: 0, y1: 0 };
+  const cX = (i) => i % N - N / 2 + 0.5, cY = (i) => PY + N / 2 - 0.5 - ((i / N) | 0);
+  function buildSweater() {
+    while (sweater.children.length) sweater.remove(sweater.children[0]);
+    cells = [];
+    PY = N / 2 + 2.6;
+    const P = 0.9, x0 = -N / 2 - P * 1.1, x1 = N / 2 + P * 1.1, y0 = PY + N / 2 + P * 1.1, y1 = PY - N / 2 - 1.45, bw = x1 - x0, bh = y0 - y1;
+    sw = { x0, x1, y0, y1 };
+    const gM = new THREE.MeshLambertMaterial({ map: greenTex }), rM = new THREE.MeshLambertMaterial({ map: redTex });
+    greenTex.repeat.set(bw / 1.2, bh / 1.2);
+    const body = part(boxG, gM, bw, bh, 0.4, 0, (y0 + y1) / 2, 0); sweater.add(body);
+    // the sleeves hang down from the shoulders, a little apart, with red cuffs
+    const sl = Math.min(1.6, 0.9 + N * 0.08), len = bh * 0.92;
+    for (const s of [-1, 1]) {
+      const g2 = new THREE.Group(); g2.position.set(s < 0 ? x0 + sl * 0.35 : x1 - sl * 0.35, y0 - P * 0.35, -0.05); g2.rotation.z = s * 0.3;
+      g2.add(part(boxG, gM, sl, len, 0.36, 0, -len / 2, 0)); g2.add(part(boxG, rM, sl * 1.04, sl * 0.45, 0.4, 0, -len + sl * 0.22, 0));
+      sweater.add(g2);
+    }
+    sweater.add(part(boxG, rM, bw * 1.01, P * 0.55, 0.44, 0, y1 + P * 0.27, 0));
+    const collar = part(new THREE.TorusGeometry(1, 0.28, 10, 24, Math.PI), rM, Math.min(1.8, N * 0.2), 0.9, 1, 0, y0 - 0.05, 0.05); collar.rotation.z = Math.PI; sweater.add(collar);
+    // the wooden hanger and its hook
+    const wood = M('#8a5a2b');
+    sweater.add(part(cylG, wood, 0.12, bw * 0.92, 0.12, 0, y0 + 0.1, -0.1).rotateZ(Math.PI / 2));
+    sweater.add(part(cylG, M('#bfc6d2'), 0.04, 0.9, 0.04, 0, y0 + 0.6, -0.1)); sweater.add(part(new THREE.TorusGeometry(0.25, 0.04, 6, 16, Math.PI * 1.3), M('#bfc6d2'), 1, 1, 1, 0.12, y0 + 1.1, -0.1, false));
+    sweater.add(part(cylG, M('#5a3420'), 0.1, 30, 0.1, 0, y0 + 1.38, -0.6).rotateZ(Math.PI / 2));
+    // the panel of stitches
+    sweater.add(part(boxG, M('#1b2436'), N + 0.24, N + 0.24, 0.1, 0, PY, 0.2));
+    const beadM = M('#ffd23f', { emissive: '#ffd23f', emissiveIntensity: 0.3 }), beadM2 = M('#a51a28');
+    for (let i = 0; i < N * N; i++) {
+      const g2 = new THREE.Group(); g2.position.set(cX(i), cY(i), 0.3);
+      const loops = [-1, 1].map((s) => { const m = part(sphG, yarnM[0], 0.17, 0.37, 0.12, s * 0.17, 0, 0); m.rotation.z = s * -0.42; g2.add(m); return m; });
+      const bead = part(sphG, beadM, 0.05, 0.05, 0.05, 0, -0.36, 0.1, false); bead.visible = false; g2.add(bead);
+      sweater.add(g2); cells.push({ g: g2, loops, bead, beadM, beadM2 });
+    }
+    fitCamera();
+  }
+  function layout() { buildSweater(); buildRoom(); }
+
+  const ndc = new THREE.Vector2(), ray = new THREE.Raycaster(), face = new THREE.Plane(new THREE.Vector3(0, 0, 1), -0.3), hitP = new THREE.Vector3(), v3 = new THREE.Vector3();
+  function cellAtPx(px, py) {
+    ndc.set(px / W * 2 - 1, -(py / H) * 2 + 1); ray.setFromCamera(ndc, camera);
+    if (!ray.ray.intersectPlane(face, hitP)) return -1;
+    const c = Math.floor(hitP.x + N / 2), r = Math.floor(PY + N / 2 - hitP.y);
+    return c >= 0 && r >= 0 && c < N && r < N ? r * N + c : -1;
+  }
+  function scr(x, y, z) { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; }
+  // the counters: right of each row and under each column
+  const rowLabel = (k) => scr(N / 2 + 0.62, PY + N / 2 - 0.5 - k, 0.3), colLabel = (k) => scr(k - N / 2 + 0.5, PY - N / 2 - 0.62, 0.3);
+  let camBase = new THREE.Vector3(); const camT = new THREE.Vector3();
+  function fitCamera() {
+    if (!W || !cells.length) return;
+    const top = (W < 560 ? 150 : 110) / H, bottom = 92 / H;
+    camera.aspect = W / H; camera.fov = 38; camera.updateProjectionMatrix();
+    camT.set(0, PY - 0.5, 0);
+    const pts = [[-N / 2 - 0.3, PY + N / 2 + 0.3, 0.3], [N / 2 + 1.2, PY + N / 2 + 0.3, 0.3], [-N / 2 - 0.3, PY - N / 2 - 1.1, 0.3], [N / 2 + 1.2, PY - N / 2 - 1.1, 0.3]];
+    for (let d = 4; d < 150; d += 0.2) {
+      camera.position.set(d * 0.16, PY + d * 0.1, d); camera.lookAt(camT); camera.updateMatrixWorld();
+      let ok = true; for (const [x, y, z] of pts) { v3.set(x, y, z).project(camera); if (Math.abs(v3.x) > (W < 560 ? 0.95 : 0.8) || v3.y > 1 - top * 2 || v3.y < -1 + bottom * 2) { ok = false; break; } }
+      if (ok) break;
+    }
+    camBase.copy(camera.position);
+    lamp.position.set(6, PY + 12, 12); lamp.target.position.set(0, PY, 0);
+    Object.assign(lamp.shadow.camera, { left: -N - 8, right: N + 8, top: N + 10, bottom: -N - 4, near: 1, far: 60 }); lamp.shadow.camera.updateProjectionMatrix();
+  }
+  const MAXP = 200, pPos = new Float32Array(MAXP * 3), pCol = new Float32Array(MAXP * 3), pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3)); pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+  const sparkles = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.09, vertexColors: true, transparent: true })); sparkles.frustumCulled = false; scene.add(sparkles);
+  const tmpC = new THREE.Color();
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function draw(dt = 0.016) {
+    camera.position.set(camBase.x + Math.sin(time * 0.25) * 0.3, camBase.y + Math.sin(time * 0.31) * 0.12, camBase.z); camera.lookAt(camT);
+    sweater.rotation.y = Math.sin(time * 0.6) * 0.012;
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i], m = mark[i];
+      const wave = state === 'won' ? Math.max(0, Math.sin(won * 6 - (i % N + ((i / N) | 0)) * 0.5)) * 0.15 : 0;
+      const k = (m ? 1 + pop[i] * 0.25 : 0.92) + wave;
+      c.g.scale.set(k, k, k + (m ? 0.6 : 0)); c.g.position.z = 0.3 + pop[i] * 0.2;
+      for (const l of c.loops) l.material = m ? (wave > 0.05 ? yarnHi[m] : yarnM[m]) : yarnM[0];
+      const isG = given.includes(i); c.bead.visible = isG; if (isG) c.bead.material = m === 1 ? c.beadM : c.beadM2;
+    }
+    // the fire flickers, the tree blinks, snow falls past the window
+    const fl = 0.85 + Math.sin(time * 9) * 0.08 + Math.sin(time * 23) * 0.06 + (state === 'won' ? 0.4 * Math.min(1, won) : 0);
+    fireL.intensity = 1.1 * fl; fireSprites.forEach((s, k) => { const h = 0.9 + 0.35 * Math.sin(time * (7 + k) + k * 2); s.scale.set(1.1 * h, 1.6 * h * fl, 1); s.position.y = 0.9 + h * 0.2; });
+    treeBulbs.forEach((b, k) => b.material.color.set(['#ff4d5e', '#ffd23f', '#5db8ff', '#5df2a5'][k % 4]).multiplyScalar(0.45 + 0.55 * Math.max(0, Math.sin(time * 3 + k * 1.3))));
+    if (winFlakes) { const a = winFlakes.geometry.attributes.position, { wx, wy } = winFlakes.userData; for (let k = 0; k < a.count; k++) { let y = a.getY(k) - dt * (0.4 + (k % 4) * 0.15); if (y < wy - 1.9) y += 3.8; a.setY(k, y); a.setX(k, wx + ((k * 0.37 + Math.sin(time + k) * 0.1) % 3) - 1.5); } a.needsUpdate = true; }
+    let pc = 0; for (const p of parts) { if (pc >= MAXP) break; pPos[pc * 3] = p.x; pPos[pc * 3 + 1] = p.y; pPos[pc * 3 + 2] = p.z; tmpC.set(p.c); pCol[pc * 3] = tmpC.r; pCol[pc * 3 + 1] = tmpC.g; pCol[pc * 3 + 2] = tmpC.b; pc++; }
+    pGeo.setDrawRange(0, pc); pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
+    renderer.render(scene, camera);
+    // the overlay: what each row and column still needs, mistakes, the title and messages
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (state === 'start') return;
+    const quad = (x, y, hw, hh) => [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([sx, sy]) => scr(x + sx * hw, y + sy * hh, 0.42));
+    const path = (q) => { g.beginPath(); q.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); };
+    for (const i of bad) { g.strokeStyle = '#ff4d5e'; g.lineWidth = 3; g.setLineDash([5, 4]); path(quad(cX(i), cY(i), 0.44, 0.44)); g.stroke(); g.setLineDash([]); }
+    for (const k of badLines) { const idx = k >> 1, row = k % 2 === 0; g.strokeStyle = '#ff4d5eaa'; g.lineWidth = 3; g.setLineDash([8, 5]); path(row ? quad(0, PY + N / 2 - 0.5 - idx, N / 2 - 0.03, 0.47) : quad(idx - N / 2 + 0.5, PY, 0.47, N / 2 - 0.03)); g.stroke(); g.setLineDash([]); }
+    for (const f of flashes) { g.strokeStyle = `rgba(255, 210, 63, ${1 - f.t})`; g.lineWidth = 4; path(quad(cX(f.i), cY(f.i), 0.48, 0.48)); g.stroke(); }
+    const [ax] = scr(-N / 2, PY, 0.3), [bx] = scr(N / 2, PY, 0.3), pcs = (bx - ax) / N;
+    const dot = Math.max(5, Math.min(9, pcs * 0.16)), fs = Math.round(Math.max(10, Math.min(14, pcs * 0.24)));
+    g.font = `800 ${fs}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const counter = ([x, y], L, k, vertical) => {
+      const n1 = N / 2 - lineCount(L, 1), n2 = N / 2 - lineCount(L, 2), done = !n1 && !n2 && !badLines.has(k);
+      if (done) { g.fillStyle = '#ffd23f'; g.fillText('✓', x, y); return; }
+      const off = vertical ? [0, dot * 1.25] : [dot * 1.25, 0];
+      [[n1, YARN[1][0], -1], [n2, YARN[2][0], 1]].forEach(([n, c, s]) => {
+        const cx = x + off[0] * s, cy = y + off[1] * s;
+        g.fillStyle = n < 0 ? '#ff4d5e' : c; g.beginPath(); g.arc(cx, cy, dot, 0, 7); g.fill();
+        g.fillStyle = n < 0 ? '#fff' : s < 0 ? '#ffffff' : '#3a2a20'; g.fillText(n, cx, cy + 0.5);
+      });
+    };
+    for (let k = 0; k < N; k++) { counter(rowLabel(k), LINES[k * 2], k * 2, true); counter(colLabel(k), LINES[k * 2 + 1], k * 2 + 1, false); }
+    g.textBaseline = 'alphabetic';
+    // after the win: snowflakes fall over the finished sweater
+    if (state === 'won') { g.fillStyle = '#ffffffd0'; g.font = '16px system-ui'; g.textAlign = 'center'; for (let i = 0; i < 24; i++) { const x = ((i * 97) % W), y = ((i * 53 + won * (60 + (i % 4) * 20)) % (H + 40)) - 20; g.globalAlpha = Math.min(1, won); g.fillText('❄', x + Math.sin(won + i) * 12, y); } g.globalAlpha = 1; }
+    g.textAlign = 'center'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '', knit = mark.filter(Boolean).length;
+    g.fillText(`🧶 ${knit} из ${N * N} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.4) {
+      const a = Math.min(1, (2.4 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = ty + 62;
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 20); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 20); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; fitCamera(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'sviter',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🧶 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  const cellAt = cellAtPx;
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0 || given.includes(i)) return;
+    // a tap cycles empty → red → white → empty; dragging knits the same colour along the way
+    paint = { id: e.pointerId, from: i, mode: (mark[i] + 1) % 3, moved: false, seen: new Set([i]) };
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!paint || e.pointerId !== paint.id) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0 || paint.seen.has(i)) return;
+    if (!paint.moved) { paint.moved = true; setMark(paint.from, paint.mode); }
+    paint.seen.add(i); if (state === 'play' && !given.includes(i)) setMark(i, paint.mode);
+  });
+  const up = (e) => {
+    if (!paint || e.pointerId !== paint.id) return;
+    const p = paint; paint = null;
+    if (p.moved || state !== 'play') return;
+    setMark(p.from, p.mode);
+  };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', () => { paint = null; });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play' && e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('sviter-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // #preview: an 8×8 pattern more than half knitted, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(4); msg = null;
+    for (let i = 0; i < N * N; i++) if (!mark[i] && (i * 7) % 9 < 6) mark[i] = sol[i];
+    check(); played = 52;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__sviter3d = { scr, rowLabel, colLabel, cX, cY, get state() { return state; }, get N() { return N; }, get sol() { return sol; }, get given() { return given; }, get mark() { return mark; }, get bad() { return bad; }, get badLines() { return badLines; }, setMark, hint, load, begin, generate: (seed, n, lv = 5) => { N = n; return generate(seed, lv); }, solve: (gr, lim) => { makeLines(); return solve(gr, lim); }, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
