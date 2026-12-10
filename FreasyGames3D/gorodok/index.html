@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-gorodok"></script>
+<script src="../../shared/fx.js" data-mute="gorodok-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Городок 3D — FreasyGames 3D</title>
+<meta name="description" content="Городок 3D на FreasyGames: объёмный снежный двор посреди ночного городка — построй башни из снежных блоков так, чтобы ребятам по краям было видно ровно столько башен, сколько они говорят. Общие уровни и рекорды с обычной игрой Городок.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .bar, .pad { position: fixed; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar { bottom: max(14px, env(safe-area-inset-bottom)); }
+  .pad { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 58px); gap: 6px; }
+  .bar[hidden], .pad[hidden] { display: none; }
+  .bar button, .pad button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .pad button { font-size: 19px; padding: 8px 0; min-width: 44px; background: #233a5ce6; border-color: #9fd0ff66; }
+  .pad button.on { background: #ffd23f; color: #1d1430; border-color: #ffd23f; }
+  .bar button:disabled, .pad button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 420px) { .bar { gap: 6px; } .bar button { padding: 11px 11px; font-size: 14px; } .pad button { min-width: 40px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="pad" id="pad" hidden></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button">⟲ Заново</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Городок <span>3D</span></h1>
+    <p>Объёмный снежный двор посреди ночного городка: вокруг дома с горящими окнами, ёлки и фонари, идёт снег. Ребята строят снежные башни из блоков — от одного до стольких, сколько клеток в ряду, и в каждом ряду и столбце все высоты разные.</p>
+    <p>По краям стоят ребята с табличками: сколько башен им видно. Высокая башня загораживает все низкие за собой. Уровни и рекорды общие с обычной игрой Городок.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Строить ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Выбери клетку и нажми высоту внизу · ещё одно нажатие на клетку — башня выше · цифры и стрелки на клавиатуре тоже работают · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  // the colour of the flag on top of a tower of each height
+  const FLAG = [null, '#5db8ff', '#5df2a5', '#ffd23f', '#ff8a2b', '#ff4d5e', '#b07bff'];
+  const sizeFor = (lv) => lv <= 2 ? 4 : lv <= 6 ? 5 : 6;
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('gorodok-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('gorodok-level', 1) || 1);
+  let muted = store.get('gorodok-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1, cs = 50, gx = 0, gy = 0;
+  // mark: 0 empty, else the tower's height; given: towers built from the start; sol: the answer
+  // clues: [top, bottom, left, right], each an array of N numbers (0 — that kid is away)
+  let state = 'start', N = 4, sol = [], given = [], mark = [], clues = [[], [], [], []], bad = new Set(), badClue = new Set(), sel = -1, time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, pop = [];
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  const SCALE = [0, 2, 4, 7, 9, 12, 14];
+  const sfx = {
+    build: (h) => { tone(392 * Math.pow(2, SCALE[h] / 12), 0.1, 'triangle', 0.05); tone(196 * Math.pow(2, SCALE[h] / 12), 0.06, 'sine', 0.03, 0.8); },
+    off: () => tone(330, 0.06, 'sine', 0.03, 0.7),
+    sel: () => tone(1200, 0.03, 'sine', 0.015),
+    bad: () => tone(180, 0.15, 'square', 0.03, 0.8),
+    line: () => [0, 7].forEach((s, i) => tone(988 * Math.pow(2, s / 12), 0.07, 'sine', 0.025, 1, i * 0.05)),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => [0, 4, 7, 12, 9, 12, 16, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.05, 1, 0.05 + i * 0.08)),
+  };
+
+  // ——— Levels: a random town, every kid in place, then kids sent home while the answer stays unique ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  // how many towers you see looking along a line: each one taller than all before it
+  const seen = (a) => { let m = 0, n = 0; for (const v of a) if (v > m) { m = v; n++; } return n; };
+  let PERMS = [], permsN = 0;
+  function makePerms() {
+    if (permsN === N) return; PERMS = []; permsN = N;
+    (function rec(p, used) { if (p.length === N) { PERMS.push(p.slice()); return; } for (let v = 1; v <= N; v++) if (!(used & (1 << v))) { p.push(v); rec(p, used | (1 << v)); p.pop(); } })([], 0);
+    for (const p of PERMS) { p.l = seen(p); p.r = seen(p.slice().reverse()); }
+  }
+  const rowOf = (gr, r) => gr.slice(r * N, r * N + N), colOf = (gr, c) => { const o = []; for (let r = 0; r < N; r++) o.push(gr[r * N + c]); return o; };
+  // counts answers up to limit (rows tried top to bottom, every row a permutation); 'lots' if the search runs too long
+  function solve(cl, giv, limit, r, out, cap = 120000) {
+    makePerms();
+    const [T, B, Lc, Rc] = cl, rows = [];
+    for (let k = 0; k < N; k++) {
+      let c = PERMS.filter((p) => (!Lc[k] || p.l === Lc[k]) && (!Rc[k] || p.r === Rc[k]) && p.every((v, j) => !giv[k * N + j] || giv[k * N + j] === v));
+      if (r) { c = c.slice(); for (let i = c.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [c[i], c[j]] = [c[j], c[i]]; } }
+      rows.push(c);
+    }
+    let count = 0, steps = 0;
+    const used = new Array(N).fill(0), mx = new Array(N).fill(0), vis = new Array(N).fill(0), pick = [];
+    (function rec(k) {
+      if (count >= limit || steps > cap) return;
+      if (k === N) {
+        for (let c = 0; c < N; c++) if (B[c] && seen(pick.map((p) => p[c]).reverse()) !== B[c]) return;
+        count++; if (out) out.push(pick.flat()); return;
+      }
+      for (const p of rows[k]) {
+        if (++steps > cap) return;
+        let ok = true;
+        for (let c = 0; c < N; c++) {
+          if (used[c] & (1 << p[c])) { ok = false; break; }
+          if (T[c]) { const v = vis[c] + (p[c] > mx[c] ? 1 : 0), m = Math.max(mx[c], p[c]); if (v > T[c] || (m === N && v !== T[c]) || v + (N - 1 - k) < T[c]) { ok = false; break; } }
+        }
+        if (!ok) continue;
+        const sv = vis.slice(), sm = mx.slice();
+        for (let c = 0; c < N; c++) { used[c] |= 1 << p[c]; if (p[c] > mx[c]) { mx[c] = p[c]; vis[c]++; } }
+        pick.push(p); rec(k + 1); pick.pop();
+        for (let c = 0; c < N; c++) { used[c] &= ~(1 << p[c]); mx[c] = sm[c]; vis[c] = sv[c]; }
+        if (count >= limit) return;
+      }
+    })(0);
+    return steps > cap ? 'lots' : count;
+  }
+  const allClues = (q) => [[...Array(N).keys()].map((c) => seen(colOf(q, c))), [...Array(N).keys()].map((c) => seen(colOf(q, c).reverse())), [...Array(N).keys()].map((r) => seen(rowOf(q, r))), [...Array(N).keys()].map((r) => seen(rowOf(q, r).reverse()))];
+  function generate(seed, level) {
+    const r = rng(seed), empty = new Array(N * N).fill(0), none = [0, 0, 0, 0].map(() => new Array(N).fill(0));
+    const full = []; solve(none, empty, 1, r, full, 1e7);
+    const q = full[0], cl = allClues(q), giv = empty.slice();
+    // a few towns are ambiguous even with every kid watching: build towers until they aren't
+    const cells = [...Array(N * N).keys()]; for (let k = cells.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [cells[k], cells[j]] = [cells[j], cells[k]]; }
+    for (let guard = 0; guard < N * N; guard++) {
+      const two = [], n = solve(cl, giv, 2, null, two); if (n === 1) break;
+      // build a tower where two answers disagree, so every given tower counts
+      const diff = n === 2 ? cells.filter((i) => !giv[i] && two[0][i] !== two[1][i]) : [];
+      const i = diff.length ? diff[0] : cells.find((j) => !giv[j]); giv[i] = q[i];
+    }
+    for (const i of cells) if (giv[i]) { giv[i] = 0; if (solve(cl, giv, 2) !== 1) giv[i] = q[i]; }
+    const slots = []; for (let s = 0; s < 4; s++) for (let k = 0; k < N; k++) slots.push([s, k]);
+    for (let k = slots.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [slots[k], slots[j]] = [slots[j], slots[k]]; }
+    const removed = [];
+    for (const [s, k] of slots) { const v = cl[s][k]; cl[s][k] = 0; if (solve(cl, giv, 2) !== 1) cl[s][k] = v; else removed.push([s, k, v]); }
+    // the first levels keep a few more kids to help
+    const extra = level <= 1 ? 0.5 : level <= 3 ? 0.3 : level <= 6 ? 0.15 : level <= 10 ? 0.06 : 0;
+    for (let k = 0; k < Math.round(removed.length * extra); k++) { const [s, i, v] = removed[k]; cl[s][i] = v; }
+    // and the very first one starts with a couple of towers
+    if (level <= 1) for (const i of cells.slice(-2)) giv[i] = q[i];
+    return { q, cl, giv };
+  }
+  function load(level) {
+    cur = level; store.set('gorodok-level', cur);
+    N = sizeFor(level);
+    const gen = generate(level * 7919 + N * 31 + 5, level);
+    sol = gen.q; clues = gen.cl; given = []; mark = new Array(N * N).fill(0);
+    for (let i = 0; i < N * N; i++) if (gen.giv[i]) { given.push(i); mark[i] = gen.giv[i]; }
+    bad = new Set(); badClue = new Set(); played = 0; hints = 0; parts = []; won = 0; pop = new Array(N * N).fill(0);
+    sel = mark.indexOf(0);
+    layout(); state = 'play'; $('win').hidden = true; check(); updateBar(); makePad();
+    say(level === 1 ? 'Построй городок' : `Уровень ${level}`, '#ffffff', level === 1 ? 'в ряду и столбце все высоты разные' : N > sizeFor(level - 1) ? `двор стал больше: ${N}×${N}` : '');
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+
+  // ——— Moves ———
+  // the kids' lines of sight: side 0 looks down from the top, 1 up from the bottom, 2 right from the left, 3 left from the right
+  const sight = (s, k) => s === 0 ? colOf(mark, k) : s === 1 ? colOf(mark, k).reverse() : s === 2 ? rowOf(mark, k) : rowOf(mark, k).reverse();
+  function clueState(s, k) {
+    const want = clues[s][k]; if (!want) return 0;
+    const a = sight(s, k); if (a.includes(0)) return 0;
+    return seen(a) === want ? 1 : -1;
+  }
+  function check() {
+    bad = new Set(); badClue = new Set();
+    for (let k = 0; k < N; k++) for (const idx of [[...Array(N).keys()].map((j) => k * N + j), [...Array(N).keys()].map((j) => j * N + k)]) {
+      for (let a = 0; a < N; a++) for (let b = a + 1; b < N; b++) { const i = idx[a], j = idx[b]; if (mark[i] && mark[i] === mark[j]) { bad.add(i); bad.add(j); } }
+    }
+    for (let s = 0; s < 4; s++) for (let k = 0; k < N; k++) if (clueState(s, k) < 0) badClue.add(s * N + k);
+    return !bad.size && !badClue.size && !mark.includes(0);
+  }
+  function setMark(i, h, quiet) {
+    if (i < 0 || given.includes(i) || mark[i] === h) return;
+    const lineDone = () => { let n = 0; for (let s = 0; s < 4; s++) for (let k = 0; k < N; k++) if (clueState(s, k) > 0) n++; return n; };
+    const before = lineDone();
+    mark[i] = h;
+    if (h) { pop[i] = 1; for (let k = 0; k < 8; k++) parts.push({ x: cX(i), y: BASE + h * STEP + 0.2, z: cZ(i), vx: (Math.random() - 0.5) * 2, vy: Math.random() * 2, vz: (Math.random() - 0.5) * 2, t: 0, life: 0.6, c: '#ffffff' }); }
+    const prevBad = bad.size + badClue.size, done = check();
+    if (!quiet) {
+      if (bad.size + badClue.size > prevBad) sfx.bad();
+      else if (h && lineDone() > before) sfx.line();
+      else if (h) sfx.build(h); else sfx.off();
+    }
+    makePad();
+    if (done) win();
+  }
+  // after a tower is built, the selection hops to the next empty cell in the row (then anywhere)
+  function advance() {
+    if (sel < 0) return;
+    for (let k = 1; k <= N * N; k++) { const j = (sel + k) % (N * N); if (!mark[j]) { sel = j; return; } }
+  }
+  function put(h) {
+    if (state !== 'play' || sel < 0 || given.includes(sel)) return;
+    setMark(sel, h); if (h && state === 'play' && !bad.has(sel)) advance(); makePad();
+  }
+  function hint() {
+    if (state !== 'play') return;
+    let wrong = -1; for (let i = 0; i < N * N; i++) if (mark[i] && mark[i] !== sol[i]) { wrong = i; break; }
+    const empty = [...Array(N * N).keys()].filter((i) => !mark[i]);
+    if (wrong < 0 && !empty.length) return;
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    // first fix a wrong tower, else build the one with the fewest heights left to choose from
+    let i = wrong;
+    if (i < 0) {
+      const opts = (j) => { const r = (j / N) | 0, c = j % N, u = new Set(); for (let k = 0; k < N; k++) { u.add(mark[r * N + k]); u.add(mark[k * N + c]); } return N - [...u].filter(Boolean).length; };
+      i = empty.reduce((b, j) => (opts(j) < opts(b) ? j : b), empty[0]);
+    }
+    setMark(i, sol[i], true); sel = i; flash(i); updateBar(); if (state === 'play') advance(); makePad();
+  }
+  const flashes = []; function flash(i) { flashes.push({ i, t: 0 }); }
+  const par = () => [Math.round(N * N * 3 + 15), Math.round(N * N * 7 + 40)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; sel = -1;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('gorodok-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — всем ребятам видно что надо!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); makePad(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 1600);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    if (state === 'play' && mark.some((m, i) => m && !given.includes(i))) played += dt;
+    if (state === 'won') won += dt;
+    for (let i = 0; i < pop.length; i++) pop[i] = Math.max(0, pop[i] - dt * 4);
+    for (const f of flashes) f.t += dt; while (flashes.length && flashes[0].t > 1) flashes.shift();
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vy -= 5 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— 3D ———
+  // the yard lies on the snow: column c along x, row r along z (row 0 at the back), towers rise in y
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Строй снежный городок в обычной игре Городок.</p><a class="play" style="text-decoration:none;display:block" href="../../gorodok/">Обычный Городок ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  scene.background = canvasTex(16, 256, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#101d48'); gr.addColorStop(0.55, '#2c4580'); gr.addColorStop(1, '#7f9bd0'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  scene.fog = new THREE.Fog('#3d5690', 26, 60);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.3, 200);
+  scene.add(new THREE.HemisphereLight('#c8dcff', '#4a5a88', 0.75));
+  const moon = new THREE.DirectionalLight('#e8f0ff', 0.55); moon.castShadow = true; moon.shadow.mapSize.set(2048, 2048); moon.shadow.bias = -0.0008; scene.add(moon); scene.add(moon.target);
+  const warm = new THREE.PointLight('#ffcf80', 0.6, 30, 2); scene.add(warm);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const sphG = new THREE.SphereGeometry(1, 14, 10), boxG = new THREE.BoxGeometry(1, 1, 1), cylG = new THREE.CylinderGeometry(1, 1, 1, 14), coneG = new THREE.ConeGeometry(1, 1, 12);
+  const part = (geo, mat, sx, sy, sz, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; return m; };
+  const STEP = 0.3, BASE = 0.1;
+  const cX = (i) => i % N - N / 2 + 0.5, cZ = (i) => ((i / N) | 0) - N / 2 + 0.5;
+  const snowM = M('#ffffff', { emissive: '#5a6aa0', emissiveIntensity: 0.12 }), snowTop = M('#f4f9ff', { emissive: '#7a8ac0', emissiveIntensity: 0.15 });
+  const badM = M('#ff9aa2', { emissive: '#ff2030', emissiveIntensity: 0.25 }), hiM = M('#fff6c8', { emissive: '#ffd23f', emissiveIntensity: 0.35 });
+  const flagM = [null, ...FLAG.slice(1).map((c) => M(c, { emissive: c, emissiveIntensity: 0.25 }))], poleM = M('#3a3a52');
+
+  // the town round the yard: houses with lit windows, firs, lamps and the snow
+  const world = new THREE.Group(); scene.add(world);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), M('#d3e0f3', { emissive: '#2a3a70', emissiveIntensity: 0.1 })); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  const winM = new THREE.MeshBasicMaterial({ color: '#ffd98a' }), darkWinM = M('#24325e');
+  function houseMesh(w, h, d, col, seed) {
+    const g2 = new THREE.Group();
+    g2.add(part(boxG, M(col), w, h, d, 0, h / 2, 0));
+    // a pitched roof under snow
+    // a gable roof under snow: a triangle pushed out front to back
+    const sh = new THREE.Shape(); sh.moveTo(-w / 2 - 0.15, 0); sh.lineTo(0, 0.85); sh.lineTo(w / 2 + 0.15, 0); sh.closePath();
+    const rg = new THREE.ExtrudeGeometry(sh, { depth: d + 0.2, bevelEnabled: false }); rg.translate(0, 0, -(d + 0.2) / 2);
+    const roof = new THREE.Mesh(rg, [M(col), snowTop]); roof.position.y = h; roof.castShadow = true; roof.receiveShadow = true; g2.add(roof);
+    for (let fl = 0; fl < Math.floor(h / 1.1); fl++) for (let k = 0; k < Math.floor(w / 0.9); k++) {
+      const lit = hash(seed * 31 + fl * 7 + k) < 0.6;
+      g2.add(part(boxG, lit ? winM : darkWinM, 0.38, 0.5, 0.04, -w / 2 + 0.55 + k * 0.9, 0.75 + fl * 1.1, d / 2 + 0.02, false));
+    }
+    g2.add(part(boxG, M('#8a8fa3'), 0.3, 0.8, 0.3, w * 0.25, h + 0.7, 0));
+    return g2;
+  }
+  function firMesh(s) {
+    const g2 = new THREE.Group(), fm = [M('#1f5a48'), M('#2a6e58')];
+    g2.add(part(cylG, M('#5a3a20'), 0.1 * s, 0.4 * s, 0.1 * s, 0, 0.2 * s, 0));
+    for (let k = 0; k < 3; k++) { g2.add(part(coneG, fm[k % 2], (0.75 - k * 0.18) * s, 0.9 * s, (0.75 - k * 0.18) * s, 0, (0.7 + k * 0.45) * s, 0)); g2.add(part(coneG, snowTop, (0.38 - k * 0.09) * s, 0.3 * s, (0.38 - k * 0.09) * s, 0, (0.98 + k * 0.45) * s, 0, false)); }
+    return g2;
+  }
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  // a kid in a winter coat and a bobble hat, arms up holding a sign
+  function kidMesh(k) {
+    const coat = M(['#e0303f', '#3a6bff', '#2fbf7f', '#ff8a2b', '#9a7bff', '#ff6fae'][k % 6]);
+    const p = new THREE.Group();
+    p.add(part(cylG, coat, 0.2, 0.5, 0.17, 0, 0.36, 0)); p.add(part(boxG, M('#2b2d3d'), 0.3, 0.14, 0.22, 0, 0.07, 0));
+    p.add(part(sphG, M('#f1c7a3'), 0.16, 0.16, 0.16, 0, 0.76, 0)); p.add(part(sphG, coat, 0.17, 0.11, 0.17, 0, 0.84, 0, false)); p.add(part(sphG, M('#ffffff'), 0.07, 0.07, 0.07, 0, 0.97, 0, false));
+    p.add(part(boxG, M('#ffffff'), 0.36, 0.06, 0.2, 0, 0.66, 0, false));
+    for (const s of [-1, 1]) { const a = part(cylG, coat, 0.05, 0.36, 0.05, s * 0.2, 0.78, 0.04); a.rotation.z = s * 0.35; p.add(a); }
+    p.add(part(cylG, M('#8a5a2b'), 0.02, 0.6, 0.02, 0, 1.05, 0.05));
+    const sign = part(boxG, M('#ffffff'), 0.44, 0.34, 0.04, 0, 1.4, 0.06); p.add(sign); p.userData.sign = sign;
+    return p;
+  }
+  let cells = [], kids = [], selM = null, rowM = null, colM = null, flakes = null;
+  function buildYard() {
+    while (world.children.length) world.remove(world.children[0]);
+    cells = []; kids = [];
+    const E = N / 2;
+    // the trampled yard, its cells and a low snow wall round it
+    world.add(part(boxG, M('#c9dcf2'), N + 0.5, BASE, N + 0.5, 0, BASE / 2, 0));
+    for (let i = 0; i < N * N; i++) {
+      const tile = part(boxG, M((((i / N) | 0) + i % N) % 2 ? '#f2f7fd' : '#e2ecf8'), 0.96, 0.02, 0.96, cX(i), BASE + 0.01, cZ(i), false);
+      const tower = new THREE.Group(); tower.position.set(cX(i), BASE, cZ(i));
+      world.add(tile); world.add(tower); cells.push({ tile, tower, h: -1, err: null, giv: null });
+    }
+    for (const s of [-1, 1]) { world.add(part(boxG, snowM, N + 1.3, 0.28, 0.25, 0, 0.14, s * (E + 0.55))); world.add(part(boxG, snowM, 0.25, 0.28, N + 1.3, s * (E + 0.55), 0.14, 0)); }
+    selM = part(boxG, hiM, 0.98, 0.03, 0.98, 0, BASE + 0.03, 0, false); world.add(selM);
+    rowM = part(boxG, new THREE.MeshBasicMaterial({ color: '#ffd23f', transparent: true, opacity: 0.18, depthWrite: false }), N, 0.025, 1, 0, BASE + 0.025, 0, false); world.add(rowM);
+    colM = part(boxG, rowM.material, 1, 0.026, N, 0, BASE + 0.025, 0, false); world.add(colM);
+    // kids along the four sides, all facing the yard
+    for (let s = 0; s < 4; s++) for (let k = 0; k < N; k++) {
+      const p = kidMesh(k + s);
+      const off = k - E + 0.5, far = E + 1.15;
+      if (s === 0) { p.position.set(off, 0, -far); p.rotation.y = 0; }
+      else if (s === 1) { p.position.set(off, 0, far); p.rotation.y = Math.PI; }
+      else if (s === 2) { p.position.set(-far, 0, off); p.rotation.y = Math.PI / 2; }
+      else { p.position.set(far, 0, off); p.rotation.y = -Math.PI / 2; }
+      world.add(p); kids.push({ g: p, s, k });
+    }
+    // houses at the back and the sides, firs and a lamp or two
+    const ring = E + 4.2;
+    for (let k = -3; k <= 3; k++) { const h = 1.8 + hash(k + N) * 1.8, w = 2.6; const hs = houseMesh(w, h, 2, ['#5a6fb0', '#b5423a', '#3f8a6a', '#8a5a9a', '#c07a2a'][(k + 9) % 5], k + 11); hs.position.set(k * 3, 0, -ring - 1); world.add(hs); }
+    for (const s of [-1, 1]) for (let k = 0; k < 3; k++) { const h = 1.6 + hash(k * 3 + s) * 1.5; const hs = houseMesh(2.6, h, 2, ['#3f8a6a', '#c07a2a', '#5a6fb0'][k], k * 5 + s); hs.position.set(s * (ring + 2.5), 0, -ring + 0.5 + k * 3.2); hs.rotation.y = -s * Math.PI / 2; world.add(hs); }
+    for (let k = 0; k < 14; k++) { const a = k / 14 * 6.283, r = ring - 1.3 + hash(k) * 0.8; const x = Math.cos(a) * r, z = Math.sin(a) * r; if (z > E * 0.3) continue; const f = firMesh(0.8 + hash(k * 5) * 0.6); f.position.set(x, 0, z); world.add(f); }
+    for (const s of [-1, 1]) { const lp = new THREE.Group(); lp.add(part(cylG, poleM, 0.05, 2.4, 0.05, 0, 1.2, 0)); lp.add(part(sphG, new THREE.MeshBasicMaterial({ color: '#fff0b8' }), 0.16, 0.16, 0.16, 0, 2.45, 0, false)); lp.position.set(s * (E + 1.9), 0, -E - 0.4); world.add(lp); }
+    warm.position.set(0, 3, -ring + 1);
+    // falling snow over the yard
+    const fg = new THREE.BufferGeometry(), fp = new Float32Array(500 * 3); for (let k = 0; k < 500; k++) { fp[k * 3] = (Math.random() - 0.5) * 30; fp[k * 3 + 1] = Math.random() * 12; fp[k * 3 + 2] = (Math.random() - 0.5) * 30; }
+    fg.setAttribute('position', new THREE.BufferAttribute(fp, 3)); flakes = new THREE.Points(fg, new THREE.PointsMaterial({ color: '#ffffff', size: 0.07, transparent: true, opacity: 0.9 })); world.add(flakes);
+    fitCamera();
+  }
+  // a snow tower: blocks stacked up, little battlements, a flag of its height's colour
+  function buildTower(c, h, err, giv) {
+    const t = c.tower; while (t.children.length) t.remove(t.children[0]);
+    c.h = h; c.err = err; c.giv = giv; if (!h) return;
+    const bm = err ? badM : snowM;
+    for (let b = 0; b < h; b++) { const w = 0.66 - b * 0.012; const blk = part(boxG, bm, w + (hash(b + h * 7) - 0.5) * 0.03, STEP - 0.02, w, (hash(b * 3) - 0.5) * 0.02, b * STEP + STEP / 2, 0); blk.rotation.y = (hash(b * 5 + h) - 0.5) * 0.08; t.add(blk); }
+    const top = h * STEP, w = 0.66 - h * 0.012;
+    for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) t.add(part(boxG, err ? badM : snowTop, 0.16, 0.12, 0.16, x * (w / 2 - 0.08), top + 0.06, z * (w / 2 - 0.08)));
+    t.add(part(cylG, poleM, 0.02, 0.55, 0.02, 0.12, top + 0.27, 0.12));
+    const fl = part(boxG, flagM[h], 0.26, 0.16, 0.02, 0.25, top + 0.46, 0.12); t.add(fl); t.userData.flag = fl;
+    if (giv) t.add(part(boxG, M('#3a6bff'), w + 0.04, 0.06, w + 0.04, 0, 0.05, 0));
+    t.traverse((o) => { o.userData.i = cells.indexOf(c); });
+  }
+  function layout() { buildYard(); }
+  function makePad() {
+    const pad = $('pad'); pad.hidden = state !== 'play';
+    if (pad.children.length !== N + 1) {
+      pad.innerHTML = '';
+      for (let h = 1; h <= N; h++) { const b = document.createElement('button'); b.type = 'button'; b.textContent = h; b.addEventListener('click', (e) => { unlockAudio(); put(h); e.currentTarget.blur(); }); pad.appendChild(b); }
+      const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Снести башню'); x.addEventListener('click', (e) => { put(0); e.currentTarget.blur(); }); pad.appendChild(x);
+    }
+    const can = sel >= 0 && !given.includes(sel);
+    [...pad.children].forEach((b, k) => { b.disabled = !can; b.classList.toggle('on', can && k < N && mark[sel] === k + 1); });
+  }
+
+  const ndc = new THREE.Vector2(), ray = new THREE.Raycaster(), floorP = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BASE), hitP = new THREE.Vector3(), v3 = new THREE.Vector3();
+  // a tap on a tower picks its cell; else the cell of the yard under the finger
+  function cellAtPx(px, py) {
+    ndc.set(px / W * 2 - 1, -(py / H) * 2 + 1); ray.setFromCamera(ndc, camera);
+    const hit = ray.intersectObjects(cells.map((c) => c.tower), true)[0];
+    if (hit && hit.object.userData.i >= 0) return hit.object.userData.i;
+    if (!ray.ray.intersectPlane(floorP, hitP)) return -1;
+    const c = Math.floor(hitP.x + N / 2), r = Math.floor(hitP.z + N / 2);
+    return c >= 0 && r >= 0 && c < N && r < N ? r * N + c : -1;
+  }
+  function scr(x, y, z) { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; }
+  let camBase = new THREE.Vector3(); const camT = new THREE.Vector3();
+  function fitCamera() {
+    if (!W || !cells.length) return;
+    const top = (W < 560 ? 140 : 96) / H, bottom = 128 / H, E = N / 2 + 1.4, tall = N * STEP + 1.6;
+    camera.aspect = W / H; camera.fov = H > W ? 50 : 40; camera.updateProjectionMatrix();
+    camT.set(0, 0.4, 0.3);
+    const pts = [[-E, 0, E], [E, 0, E], [-E, tall, -E], [E, tall, -E], [-E, 1.6, E], [E, 1.6, E]];
+    for (let d = 4; d < 150; d += 0.2) {
+      camera.position.set(0, d * 0.9, d * 0.58 + 0.3); camera.lookAt(camT); camera.updateMatrixWorld();
+      let ok = true; for (const [x, y, z] of pts) { v3.set(x, y, z).project(camera); if (Math.abs(v3.x) > 0.94 || v3.y > 1 - top * 2 || v3.y < -1 + bottom * 2) { ok = false; break; } }
+      if (ok) break;
+    }
+    camBase.copy(camera.position);
+    moon.position.set(-8, 16, 10); moon.target.position.set(0, 0, 0);
+    Object.assign(moon.shadow.camera, { left: -N - 4, right: N + 4, top: N + 4, bottom: -N - 4, near: 1, far: 50 }); moon.shadow.camera.updateProjectionMatrix();
+  }
+  const MAXP = 200, pPos = new Float32Array(MAXP * 3), pCol = new Float32Array(MAXP * 3), pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3)); pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+  const sparkles = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.09, vertexColors: true, transparent: true })); sparkles.frustumCulled = false; scene.add(sparkles);
+  const tmpC = new THREE.Color();
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function draw(dt = 0.016) {
+    camera.position.set(camBase.x + Math.sin(time * 0.25) * 0.35, camBase.y + Math.sin(time * 0.31) * 0.12, camBase.z); camera.lookAt(camT);
+    const playing = state !== 'start';
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i], h = playing ? mark[i] : 0, err = bad.has(i), giv = given.includes(i);
+      if (c.h !== h || c.err !== err || c.giv !== giv) buildTower(c, h, err, giv);
+      const wave = state === 'won' ? Math.max(0, Math.sin(won * 6 - (cX(i) + cZ(i) + N) * 0.6)) * 0.12 : 0;
+      const k = 1 + pop[i] * 0.15; c.tower.scale.set(k, k + wave, k);
+      if (c.tower.userData.flag) c.tower.userData.flag.rotation.y = Math.sin(time * 3 + i) * 0.35;
+    }
+    const on = playing && sel >= 0 && state === 'play';
+    selM.visible = rowM.visible = colM.visible = on;
+    if (on) { selM.position.x = colM.position.x = cX(sel); selM.position.z = rowM.position.z = cZ(sel); selM.material.emissiveIntensity = 0.3 + 0.15 * Math.sin(time * 5); }
+    for (const kd of kids) {
+      const v = playing && clues[kd.s] && clues[kd.s][kd.k] > 0; kd.g.visible = v;
+      if (!v) continue;
+      const stt = badClue.has(kd.s * N + kd.k) ? -1 : clueState(kd.s, kd.k);
+      kd.g.userData.sign.material.color.set(stt > 0 ? '#ffd23f' : stt < 0 ? '#ff4d5e' : '#ffffff');
+      kd.g.position.y = state === 'won' ? Math.abs(Math.sin(won * 7 + kd.k + kd.s)) * 0.25 : stt > 0 ? Math.abs(Math.sin(time * 4 + kd.k)) * 0.05 : 0;
+    }
+    if (flakes) { const a = flakes.geometry.attributes.position; for (let k = 0; k < a.count; k++) { let y = a.getY(k) - dt * (0.6 + (k % 4) * 0.2); if (y < 0) y += 12; a.setY(k, y); } a.needsUpdate = true; }
+    let pc = 0; for (const p of parts) { if (pc >= MAXP) break; pPos[pc * 3] = p.x; pPos[pc * 3 + 1] = p.y; pPos[pc * 3 + 2] = p.z; tmpC.set(p.c); pCol[pc * 3] = tmpC.r; pCol[pc * 3 + 1] = tmpC.g; pCol[pc * 3 + 2] = tmpC.b; pc++; }
+    pGeo.setDrawRange(0, pc); pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
+    renderer.render(scene, camera);
+    // the overlay: the kids' signs, the heights on the towers, the title and messages
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (state === 'start') return;
+    const [ax] = scr(-N / 2, 0, 0), [bx] = scr(N / 2, 0, 0), pcs = (bx - ax) / N;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const kd of kids) {
+      if (!kd.g.visible) continue;
+      const stt = badClue.has(kd.s * N + kd.k) ? -1 : clueState(kd.s, kd.k), [x, y] = scr(kd.g.position.x, kd.g.position.y + 1.4, kd.g.position.z);
+      const fs = Math.round(Math.max(12, Math.min(22, pcs * 0.34)));
+      g.font = `800 ${fs}px Manrope, system-ui`; g.fillStyle = stt < 0 ? '#ffffff' : '#1d2a55'; g.fillText(clues[kd.s][kd.k], x, y + 1);
+    }
+    for (let i = 0; i < N * N; i++) {
+      const h = mark[i]; if (!h) continue;
+      const [x, y] = scr(cX(i), BASE + h * STEP * cells[i].tower.scale.y + 0.2, cZ(i)), fs = Math.round(Math.max(10, Math.min(16, pcs * 0.24))), err = bad.has(i), giv = given.includes(i);
+      g.font = `800 ${fs}px Manrope, system-ui`; g.fillStyle = err ? '#ff4d5e' : giv ? '#1d2a55' : '#2f6fd0';
+      g.beginPath(); g.arc(x, y, fs * 0.7, 0, 7); g.fillStyle = err ? '#ff4d5e' : giv ? '#1d2a55' : '#ffffffd8'; g.fill();
+      g.fillStyle = err || giv ? '#ffffff' : '#2f6fd0'; g.fillText(h, x, y + 1);
+    }
+    for (const f of flashes) { const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => scr(cX(f.i) + sx * 0.48, BASE + 0.03, cZ(f.i) + sz * 0.48)); g.strokeStyle = `rgba(255, 210, 63, ${1 - f.t})`; g.lineWidth = 4; g.beginPath(); q.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.stroke(); }
+    g.textBaseline = 'alphabetic';
+    // after the win: sparkles of every flag's colour over the town
+    if (state === 'won') { g.font = '18px system-ui'; g.textAlign = 'center'; for (let i = 0; i < 24; i++) { const x = ((i * 97) % W), y = ((i * 53 + won * (60 + (i % 4) * 20)) % (H + 40)) - 20; g.globalAlpha = Math.min(1, won); g.fillStyle = FLAG[1 + (i % 6)]; g.fillText('✦', x + Math.sin(won + i) * 12, y); } g.globalAlpha = 1; }
+    g.textAlign = 'center'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '', built = mark.filter(Boolean).length;
+    g.fillText(`🏰 ${built} из ${N * N} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.4) {
+      const a = Math.min(1, (2.4 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = ty + 62;
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 20); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 20); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; fitCamera(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'gorodok',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🏰 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  const cellAt = cellAtPx;
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0) return;
+    // tapping the chosen cell again builds the tower one block higher (and back to nothing after the tallest)
+    if (i === sel && !given.includes(i)) { setMark(i, (mark[i] + 1) % (N + 1)); return; }
+    sel = i; sfx.sel(); makePad();
+  });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button, .pad button')) return;
+    if (state === 'play') {
+      if (e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+      const d = /^[1-9]$/.test(e.key) ? +e.key : -1;
+      if (d >= 1 && d <= N) { e.preventDefault(); put(d); return; }
+      if (e.key === '0' || e.code === 'Backspace' || e.code === 'Delete') { e.preventDefault(); put(0); return; }
+      const mv = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.code];
+      if (mv) { e.preventDefault(); if (sel < 0) sel = 0; else { const c = (sel % N + mv[0] + N) % N, r = (((sel / N) | 0) + mv[1] + N) % N; sel = r * N + c; } makePad(); return; }
+    }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('gorodok-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  layout(); resize(); showBests();
+  // #preview: a 5×5 town more than half built, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(5); msg = null;
+    for (let i = 0; i < N * N; i++) if (!mark[i] && (i * 7) % 9 < 6) mark[i] = sol[i];
+    sel = mark.indexOf(0); check(); played = 47; $('pad').hidden = true;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__gorodok3d = { scr, cX, cZ, get state() { return state; }, get N() { return N; }, get sol() { return sol; }, get given() { return given; }, get mark() { return mark; }, get clues() { return clues; }, get bad() { return bad; }, get badClue() { return badClue; }, get sel() { return sel; }, set sel(v) { sel = v; }, setMark, put, hint, load, begin, cellAt, generate: (seed, n, lv = 5) => { N = n; return generate(seed, lv); }, solve: (cl, giv, lim) => solve(cl, giv, lim), tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

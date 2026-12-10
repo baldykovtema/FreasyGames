@@ -1,0 +1,601 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-snegouborka"></script>
+<script src="../../shared/fx.js" data-mute="snegouborka-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Снегоуборка 3D — FreasyGames 3D</title>
+<meta name="description" content="Снегоуборка 3D на FreasyGames: объёмный ночной город в метель — дома с горящими окнами, сугробы на улицах и оранжевая снегоуборочная машина с мигалкой. Расчищай дороги и выручай застрявшие машины. Общие рекорды с обычной игрой Снегоуборка.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Снегоуборка <span>3D</span></h1>
+    <p>Объёмный ночной город в метель: дома с горящими окнами, ёлка на площади, фонари на перекрёстках, а сугробы на улицах растут прямо на глазах. Ты водишь оранжевую снегоуборочную машину с мигалкой: где она проехала, там снова чистый асфальт.</p>
+    <p>Машины горожан застревают в глубоком снегу — успей расчистить улицу под ними, пока не приехал эвакуатор, три эвакуатора, и смена окончена. Соль надолго защищает улицы, горячий чай ускоряет. Рекорды общие с обычной игрой Снегоуборка.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · машин за смену: <b id="carsStart">0</b></p>
+    <button class="play" id="go" type="button">На смену ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Смахни или нажми в сторону — машина повернёт на ближайшем перекрёстке · стрелки и WASD тоже работают</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Смена окончена</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Смена: <b id="timeOver">0:00</b> · машин проехало: <b id="carsOver">0</b> · выручено: <b id="freedOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · машин за смену: <b id="bestCarsOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё смена ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // The city is a grid of tiles: streets run along every third column and row, houses fill the blocks between.
+  // Directions: 0 right, 1 down, 2 left, 3 up.
+  const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  const DEEP = 2.2, STUCK_MAX = 12, PLOW_V = 4.6, CAR_V = 2.3;
+  const CAR_COLS = ['#e0303f', '#3a6bff', '#2fbf7f', '#ff8a2b', '#9a7bff', '#ff6fae', '#f4f4f4', '#27c3d6'];
+
+  let best = +store.get('snegouborka-best', 0) || 0, bestCars = +store.get('snegouborka-best-cars', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('snegouborka-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('snegouborka-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, ts = 30, mx = 0, my = 0, C = 13, R = 19;
+  // snow: depth on every tile (0…3); salt: seconds a tile stays salted; drift: how hard the wind piles snow on each tile
+  // plow / car: {x, y, d, t} — on tile (x, y), heading d, t of the way to the next tile
+  let state = 'start', snow = [], salt = [], drift = [], blocks = [], plow = null, cars = [], items = [], parts = [], pops = [], flakes = [], msg = null;
+  let score = 0, bonus = 0, hearts = 3, delivered = 0, freed = 0, cleared = 0, time = 0, shift = 0, endT = 0, carT = 0, itemT = 0, storm = null, stormT = 0, boost = 0, honkT = 0, scrapeT = 0;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const sfx = {
+    start: () => { tone(220, 0.3, 'sawtooth', 0.03, 1.5); tone(330, 0.3, 'sawtooth', 0.02, 1.5, 0.1); },
+    scrape: (s) => noise(0.12, 0.12 + s * 0.06, 500 + s * 300, 'bandpass'),
+    turn: () => tone(880, 0.03, 'sine', 0.012),
+    honk: () => { tone(415, 0.16, 'square', 0.025); tone(523, 0.16, 'square', 0.02); },
+    stuck: () => { tone(330, 0.12, 'square', 0.03); tone(262, 0.18, 'square', 0.03, 1, 0.13); },
+    free: (k) => [0, 4, 7, 12].forEach((s, i) => tone(523 * Math.pow(2, (s + Math.min(12, k)) / 12), 0.1, 'triangle', 0.045, 1, i * 0.05)),
+    out: () => tone(1046, 0.08, 'sine', 0.025),
+    salt: () => [0, 7, 12, 19].forEach((s, i) => tone(659 * Math.pow(2, s / 12), 0.12, 'sine', 0.045, 1, i * 0.06)),
+    tow: () => { noise(0.5, 0.5, 300); tone(196, 0.5, 'sawtooth', 0.05, 0.5); },
+    storm: () => noise(1.4, 0.35, 900, 'bandpass'),
+  };
+
+  // ——— The city ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const inside = (x, y) => x >= 0 && y >= 0 && x < C && y < R;
+  const road = (x, y) => inside(x, y) && (x % 3 === 0 || y % 3 === 0);
+  const id = (x, y) => y * C + x;
+  const cross = (x, y) => x % 3 === 0 && y % 3 === 0;
+  function build() {
+    // a wide screen gets a wide city, a tall one a tall city
+    const aw = W - 16, ah = H - (W < 560 ? 150 : 104) - 14, wide = aw / ah;
+    const [bx, by] = wide > 1.25 ? [6, 4] : wide < 0.8 ? [4, 6] : [5, 5];
+    C = bx * 3 + 1; R = by * 3 + 1;
+    snow = new Array(C * R).fill(0); salt = new Array(C * R).fill(0);
+    drift = []; for (let i = 0; i < C * R; i++) drift.push(rnd(0.55, 1.45));
+    // every block is a house, a little park or the square with the big tree
+    blocks = [];
+    for (let j = 0; j < by; j++) for (let i = 0; i < bx; i++) {
+      const h = Math.random(), mid = i === Math.floor(bx / 2) && j === Math.floor(by / 2);
+      blocks.push({ x: i * 3 + 1, y: j * 3 + 1, kind: mid ? 'tree' : h < 0.2 ? 'park' : 'house', roof: ['#b5423a', '#5a6fb0', '#3f8a6a', '#8a5a9a', '#c07a2a'][Math.floor(Math.random() * 5)], win: Math.random() * 100, smoke: Math.random() < 0.6 });
+    }
+    layout();
+  }
+  // the edge tiles where streets leave the city
+  function gates() {
+    const o = [];
+    for (let x = 0; x < C; x += 3) { o.push([x, 0, 1]); o.push([x, R - 1, 3]); }
+    for (let y = 3; y < R - 1; y += 3) { o.push([0, y, 0]); o.push([C - 1, y, 2]); }
+    return o;
+  }
+  // where an entity is in tile units (centre of the tile it is on, moved t towards the next)
+  const posOf = (e) => [e.x + 0.5 + DIRS[e.d][0] * e.t, e.y + 0.5 + DIRS[e.d][1] * e.t];
+  const snowAt = (x, y) => (inside(x, y) ? snow[id(x, y)] : 0);
+
+  // ——— Game ———
+  function reset() {
+    build();
+    const cx = Math.round((C - 1) / 6) * 3, cy = Math.round((R - 1) / 6) * 3;
+    plow = { x: cx, y: cy, d: 0, t: 0, want: 0, moving: false };
+    cars = []; items = []; parts = []; pops = []; msg = null;
+    score = 0; bonus = 0; hearts = 3; delivered = 0; freed = 0; cleared = 0; shift = 0; endT = 0; carT = 1.5; itemT = 18; storm = null; stormT = 35; boost = 0; honkT = 0; update.leg = 0;
+    // a light dusting to start with
+    for (let i = 0; i < C * R; i++) snow[i] = Math.random() * 0.5;
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function start() { unlockAudio(); reset(); state = 'play'; $('start').hidden = true; $('over').hidden = true; sfx.start(); say('Смена началась!', '#ffffff', 'не дай машинам застрять'); }
+  function over() {
+    state = 'over';
+    const run = { new_score: score, new_cars: delivered }, record = score > best;
+    if (record) { best = score; store.set('snegouborka-best', best); runs.score = run; if (score) setTimeout(() => FX.record(), 400); }
+    if (delivered > bestCars) { bestCars = delivered; store.set('snegouborka-best-cars', bestCars); runs.cars = run; }
+    store.set('snegouborka-runs', JSON.stringify(runs));
+    if (score) lb.submit(run);
+    FX.over();
+    $('final').textContent = score;
+    $('overText').innerHTML = (record && score ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('timeOver').textContent = clock(shift); $('carsOver').textContent = delivered; $('freedOver').textContent = freed;
+    showBests(); $('over').hidden = false;
+  }
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function burst(x, y, n, col, sp = 2) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, v = rnd(0.3, sp); parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.3, 0.7), c: col, s: rnd(0.05, 0.12) }); } }
+  // the blade pushes the snow off a tile: points for every bit of it
+  function clearTile(x, y) {
+    if (!inside(x, y)) return;
+    const i = id(x, y), s = snow[i];
+    if (s > 0.25) {
+      const pts = Math.round(s * 4); bonus += pts; cleared++;
+      const [dx, dy] = DIRS[plow.d], px = x + 0.5, py = y + 0.5;
+      for (const side of [-1, 1]) for (let k = 0; k < 3 + s * 3; k++) parts.push({ x: px + dy * side * 0.4, y: py + dx * side * 0.4, vx: dy * side * rnd(0.5, 2.2) + dx * rnd(0, 1), vy: dx * side * rnd(0.5, 2.2) + dy * rnd(0, 1), t: 0, life: rnd(0.3, 0.6), c: '#ffffff', s: rnd(0.05, 0.11) });
+      scrapeT -= 1; if (scrapeT <= 0) { scrapeT = 2; sfx.scrape(s); }
+    }
+    snow[i] = 0;
+    if (plow.salting > 0) salt[i] = 24;
+  }
+  function stepPlow(dt) {
+    const p = plow;
+    if (!p.moving) {
+      // standing still: set off as soon as there is a street in the chosen direction
+      const [dx, dy] = DIRS[p.want];
+      if (road(p.x + dx, p.y + dy)) { p.d = p.want; p.t = 0; p.moving = true; } else return;
+    }
+    if (p.want === (p.d + 2) % 4 && p.t > 0) {
+      // turning round in the middle of a street
+      const [dx, dy] = DIRS[p.d]; p.x += dx; p.y += dy; p.d = p.want; p.t = 1 - p.t;
+    }
+    const [dx, dy] = DIRS[p.d], nx = p.x + dx, ny = p.y + dy;
+    p.t += PLOW_V * (boost > 0 ? 1.25 : 1) * (1 - 0.08 * snowAt(nx, ny)) * dt;
+    if (p.t > 0.45) clearTile(nx, ny);
+    if (p.t >= 1) {
+      p.x = nx; p.y = ny; p.t -= 1; clearTile(p.x, p.y);
+      const [wx, wy] = DIRS[p.want], [fx, fy] = DIRS[p.d];
+      if (p.want !== p.d && road(p.x + wx, p.y + wy)) { p.d = p.want; sfx.turn(); }
+      else if (!road(p.x + fx, p.y + fy)) { p.moving = false; p.t = 0; }
+      if (p.t >= 1) p.t = 0.99;
+    }
+    // pick-ups on the street
+    const [px, py] = posOf(p);
+    for (const it of items) if (!it.gone && Math.hypot(it.x + 0.5 - px, it.y + 0.5 - py) < 0.6) {
+      it.gone = true;
+      if (it.kind === 'salt') { p.salting = 14; sfx.salt(); say('Соль!', '#bfe9ff', 'где проедешь, долго не заметёт'); pops.push({ x: it.x + 0.5, y: it.y, text: '🧂', color: '#fff', t: 0 }); }
+      else { if (hearts < 3) { hearts++; pops.push({ x: it.x + 0.5, y: it.y, text: '+❤', color: '#5df2a5', t: 0 }); } else { bonus += 50; pops.push({ x: it.x + 0.5, y: it.y, text: '+50', color: '#fff', t: 0 }); } boost = 8; sfx.salt(); say('Горячий чай', '#ffd23f', 'машина едет быстрее'); }
+    }
+    items = items.filter((it) => !it.gone);
+  }
+  function spawnCar() {
+    // a gate the plow isn't standing in
+    const gs = gates().filter(([x, y]) => Math.abs(x - plow.x) + Math.abs(y - plow.y) > 2 && !cars.some((c) => c.x === x && c.y === y));
+    if (!gs.length) return;
+    const [x, y, d] = gs[Math.floor(Math.random() * gs.length)];
+    cars.push({ x, y, d, t: 0, col: CAR_COLS[Math.floor(Math.random() * CAR_COLS.length)], stuck: 0, honk: rnd(1, 3), age: 0, trips: 0 });
+  }
+  // at a crossing a car picks a way on (never straight back): straight on more often than a turn
+  function nextDir(c) {
+    const opts = [];
+    for (let d = 0; d < 4; d++) {
+      if (d === (c.d + 2) % 4) continue;
+      const nx = c.x + DIRS[d][0], ny = c.y + DIRS[d][1];
+      const exit = !inside(nx, ny) && c.age > 3;
+      if (road(nx, ny) || exit) opts.push(...Array(d === c.d ? 3 : 2).fill(d));
+    }
+    return opts.length ? opts[Math.floor(Math.random() * opts.length)] : (c.d + 2) % 4;
+  }
+  function stepCars(dt) {
+    for (const c of cars) {
+      c.age += dt;
+      const here = snowAt(c.x, c.y);
+      if (c.stuck > 0) {
+        // stuck: the plow must clear the snow under it before the tow truck comes
+        if (here < 0.6) { c.stuck = 0; c.free = 1; freed++; const pts = 30; bonus += pts; sfx.free(freed % 8); const [x, y] = posOf(c); pops.push({ x, y, text: `Выручил! +${pts}`, color: '#5df2a5', t: 0 }); burst(x, y, 14, '#ffd23f'); continue; }
+        c.stuck += dt; c.honk -= dt; if (c.honk <= 0) { c.honk = rnd(1.5, 3); sfx.honk(); }
+        if (c.stuck > STUCK_MAX) { c.gone = true; hearts--; sfx.tow(); FX.shake(8, 260); const [x, y] = posOf(c); pops.push({ x, y, text: 'Эвакуатор!', color: '#ff9a9a', t: 0 }); say(hearts > 0 ? 'Машину увёз эвакуатор' : 'Город замело', '#ff9a9a', hearts > 0 ? '❤'.repeat(hearts) : ''); if (hearts <= 0) endT = 1.4; }
+        continue;
+      }
+      c.free = Math.max(0, (c.free || 0) - dt);
+      if (here >= DEEP && !c.free && c.t > 0.2 && c.t < 0.8) { c.stuck = 0.001; sfx.stuck(); continue; }
+      c.t += CAR_V * Math.max(0.25, 1 - here / 3) * dt;
+      if (c.t >= 1) {
+        c.x += DIRS[c.d][0]; c.y += DIRS[c.d][1]; c.t -= 1;
+        if (!inside(c.x, c.y)) { c.gone = true; delivered++; bonus += 20; sfx.out(); pops.push({ x: clamp(c.x + 0.5, 0.5, C - 0.5), y: clamp(c.y + 0.5, 0.5, R - 0.5), text: '+20', color: '#ffffff', t: 0 }); continue; }
+        if (cross(c.x, c.y) || !road(c.x + DIRS[c.d][0], c.y + DIRS[c.d][1])) c.d = nextDir(c);
+      }
+    }
+    cars = cars.filter((c) => !c.gone);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92; } parts = parts.filter((p) => p.t < p.life);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    if (state !== 'play') return;
+    if (endT > 0) { endT -= dt; if (endT <= 0) over(); return; }
+    shift += dt; boost = Math.max(0, boost - dt); if (plow.salting > 0) plow.salting -= dt;
+    // the snow: always falling, harder as the night goes on, and much harder in a blizzard over half the city
+    const rate = 0.016 + Math.min(0.034, shift * 0.00011);
+    for (let y = 0; y < R; y++) for (let x = 0; x < C; x++) {
+      if (!road(x, y)) continue;
+      const i = id(x, y);
+      if (salt[i] > 0) { salt[i] -= dt; snow[i] = Math.max(0, snow[i] - dt * 0.2); continue; }
+      let k = rate * drift[i];
+      if (storm && (storm.axis ? (y < R / 2) === storm.side : (x < C / 2) === storm.side)) k *= 2.6;
+      snow[i] = Math.min(3, snow[i] + k * dt * rnd(0.6, 1.4));
+    }
+    stormT -= dt;
+    if (!storm && stormT <= 0) { storm = { axis: Math.random() < 0.5, side: Math.random() < 0.5, t: 9 }; sfx.storm(); say('Метель!', '#bfe9ff', storm.axis ? (storm.side ? 'на севере города' : 'на юге города') : (storm.side ? 'на западе города' : 'на востоке города')); }
+    if (storm) { storm.t -= dt; if (storm.t <= 0) { storm = null; stormT = rnd(28, 40); } }
+    stepPlow(dt); stepCars(dt);
+    carT -= dt;
+    const maxCars = Math.min(10, 3 + Math.floor(shift / 35));
+    if (carT <= 0) { carT = Math.max(1.2, 3.6 - shift / 70) * rnd(0.7, 1.3); if (cars.length < maxCars) spawnCar(); }
+    itemT -= dt;
+    if (itemT <= 0 && items.length < 2) {
+      itemT = rnd(16, 24);
+      const spots = []; for (let y = 0; y < R; y++) for (let x = 0; x < C; x++) if (road(x, y) && !cross(x, y) && Math.abs(x - plow.x) + Math.abs(y - plow.y) > 4) spots.push([x, y]);
+      const [x, y] = spots[Math.floor(Math.random() * spots.length)];
+      items.push({ x, y, kind: hearts < 3 && Math.random() < 0.4 ? 'tea' : Math.random() < 0.2 ? 'tea' : 'salt', t: 0 });
+    }
+    for (const it of items) it.t += dt;
+    score = Math.floor(shift) + bonus;
+    const leg = Math.floor(shift / 60);
+    if (leg > (update.leg || 0)) { update.leg = leg; say(`${leg} мин на смене`, '#ffffff', 'снегопад усиливается'); }
+  }
+
+  // ——— 3D ———
+  // The city lies on the ground: tile x along world X, tile y along world Z (towards the camera); snow piles up in Y.
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Расчищай улицы в обычной игре Снегоуборка.</p><a class="play" style="text-decoration:none;display:block" href="../../snegouborka/">Обычная Снегоуборка ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  scene.background = canvasTex(16, 256, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#070b22'); gr.addColorStop(0.6, '#141a30'); gr.addColorStop(1, '#2a3558'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  scene.fog = new THREE.Fog('#1a2240', 30, 70);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.3, 200);
+  scene.add(new THREE.HemisphereLight('#9fb4e8', '#1a2240', 0.62));
+  const moonL = new THREE.DirectionalLight('#dfe9ff', 0.5); moonL.castShadow = true; moonL.shadow.mapSize.set(2048, 2048); moonL.shadow.bias = -0.0008; scene.add(moonL); scene.add(moonL.target);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const sphG = new THREE.SphereGeometry(1, 12, 8), boxG = new THREE.BoxGeometry(1, 1, 1), cylG = new THREE.CylinderGeometry(1, 1, 1, 12), coneG = new THREE.ConeGeometry(1, 1, 10), prismG = new THREE.CylinderGeometry(1, 1, 1, 3);
+  const part = (geo, mat, sx, sy, sz, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; return m; };
+  const glowTex = canvasTex(64, 64, (c) => { const gr = c.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, '#ffffffff'); gr.addColorStop(0.3, '#ffffff88'); gr.addColorStop(1, '#ffffff00'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); });
+  const glow = (color, s, opacity = 1) => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending })); sp.scale.set(s, s, 1); return sp; };
+  const WX = (x) => x - C / 2, WZ = (y) => y - R / 2;
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const SNOW_H = 0.13;
+  const asphaltM = M('#2e3546'), saltRoadM = M('#56617c'), laneM = M('#d7b44a'), snowM = M('#f4f8ff', { emissive: '#4a5a90', emissiveIntensity: 0.12 }), deepM = M('#dbe8ff', { emissive: '#6a8ad0', emissiveIntensity: 0.28 });
+  const asphaltC = new THREE.Color('#3a4258'), snowC = new THREE.Color('#f4f8ff');
+  const snowTop = M('#f4f8ff', { emissive: '#3a4a80', emissiveIntensity: 0.2 }), winM = new THREE.MeshBasicMaterial({ color: '#ffd98a' }), darkWinM = M('#2a3550');
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), M('#6a7aa0', { emissive: '#101a38', emissiveIntensity: 0.2 })); ground.rotation.x = -Math.PI / 2; ground.position.y = -0.12; ground.receiveShadow = true; scene.add(ground);
+
+  // ——— The city: roads with snow on every tile, houses, parks, the square with the big tree ———
+  const city = new THREE.Group(); scene.add(city);
+  // a gable roof: a triangle pushed out along z, ridge running front to back
+  const roofG = (() => { const sh = new THREE.Shape(), w = 1.5 / 2 + 0.1; sh.moveTo(-w, 0); sh.lineTo(0, 0.5); sh.lineTo(w, 0); sh.closePath(); const geo = new THREE.ExtrudeGeometry(sh, { depth: 1.62, bevelEnabled: false }); geo.translate(0, 0, -0.81); return geo; })();
+  let tiles = [], smokes = [], treeBulbs = [], lampGlows = [];
+  function fir(s) {
+    const g2 = new THREE.Group(), fm = [M('#1f5a48'), M('#2a6e58')];
+    g2.add(part(cylG, M('#5a3a20'), 0.06 * s, 0.25 * s, 0.06 * s, 0, 0.12 * s, 0));
+    for (let k = 0; k < 3; k++) { g2.add(part(coneG, fm[k % 2], (0.5 - k * 0.12) * s, 0.6 * s, (0.5 - k * 0.12) * s, 0, (0.45 + k * 0.3) * s, 0)); g2.add(part(coneG, snowTop, (0.25 - k * 0.06) * s, 0.2 * s, (0.25 - k * 0.06) * s, 0, (0.64 + k * 0.3) * s, 0, false)); }
+    return g2;
+  }
+  function buildCity() {
+    while (city.children.length) city.remove(city.children[0]);
+    tiles = []; smokes = []; treeBulbs = []; lampGlows = [];
+    city.add(part(boxG, M('#4a5a7e'), C + 0.4, 0.1, R + 0.4, 0, -0.05, 0));
+    for (let y = 0; y < R; y++) for (let x = 0; x < C; x++) {
+      if (!road(x, y)) { tiles.push(null); continue; }
+      const X = WX(x + 0.5), Z = WZ(y + 0.5);
+      const base = part(boxG, asphaltM, 1.001, 0.04, 1.001, X, 0.02, Z, false); city.add(base);
+      if (!cross(x, y)) city.add(part(boxG, laneM, y % 3 === 0 ? 0.55 : 0.05, 0.01, y % 3 === 0 ? 0.05 : 0.55, X, 0.045, Z, false));
+      const sn = part(boxG, snowM.clone(), 1.001, 1, 1.001, X, 0.04, Z, false); sn.castShadow = false; city.add(sn);
+      // a lump or two so deep snow looks piled up, not flat
+      const lumps = [0, 1].map((j) => { const l = part(sphG, snowM, 0.22, 0.12, 0.16, X + (hash(x * 7 + y * 3 + j) - 0.5) * 0.5, 0, Z + (hash(x * 3 + y * 11 + j) - 0.5) * 0.5, false); city.add(l); return l; });
+      tiles.push({ base, sn, lumps, X, Z });
+    }
+    for (const b of blocks) {
+      const X = WX(b.x + 1), Z = WZ(b.y + 1), g2 = new THREE.Group(); g2.position.set(X, 0, Z); city.add(g2);
+      g2.add(part(boxG, M('#9fb2d2'), 1.96, 0.06, 1.96, 0, 0.03, 0, false));
+      if (b.kind === 'house') {
+        const h = 0.7 + hash(b.win) * 0.9, w = 1.5;
+        g2.add(part(boxG, M(b.roof), w, h, w, 0, h / 2, 0));
+        const roof = new THREE.Mesh(roofG, [snowTop, M(b.roof)]); roof.position.y = h; roof.castShadow = true; roof.receiveShadow = true; g2.add(roof);
+        // lit windows on the street sides
+        for (let fl = 0; fl < Math.max(1, Math.floor(h / 0.5)); fl++) for (let k = 0; k < 3; k++) for (const [sx, sz, ry] of [[0, 1, 0], [1, 0, 1], [-1, 0, 1], [0, -1, 0]]) {
+          const lit = hash(b.win + fl * 13 + k * 5 + sx * 3 + sz * 7) < 0.55, o = (k - 1) * 0.45;
+          g2.add(part(boxG, lit ? winM : darkWinM, ry ? 0.02 : 0.2, 0.24, ry ? 0.2 : 0.02, sx * (w / 2 + 0.01) + (ry ? 0 : o), 0.3 + fl * 0.5, sz * (w / 2 + 0.01) + (ry ? o : 0), false));
+        }
+        g2.add(part(boxG, M('#8a8fa3'), 0.18, 0.5, 0.18, 0.35, h + 0.45, -0.2));
+        if (b.smoke) for (let k = 0; k < 4; k++) { const s = glow('#c8cfdd', 0.4, 0.3); s.blending = THREE.NormalBlending; s.material.blending = THREE.NormalBlending; s.position.set(X + 0.35, h + 0.8, Z - 0.2); city.add(s); smokes.push({ s, k, x: X + 0.35, y: h + 0.8, z: Z - 0.2 }); }
+      } else if (b.kind === 'park') {
+        for (let k = 0; k < 4; k++) { const f = fir(0.7 + hash(b.win + k) * 0.35); f.position.set((k % 2 - 0.5) * 0.95, 0.06, ((k >> 1) - 0.5) * 0.95); g2.add(f); }
+        const bench = new THREE.Group(); bench.add(part(boxG, M('#6b4220'), 0.5, 0.05, 0.16, 0, 0.18, 0)); bench.add(part(boxG, snowTop, 0.5, 0.04, 0.16, 0, 0.22, 0, false)); g2.add(bench);
+      } else {
+        // the square: a round plaza, the big tree with lights and a star
+        g2.add(part(cylG, M('#c9d8ec'), 0.85, 0.04, 0.85, 0, 0.08, 0, false));
+        const t = fir(1.6); t.position.y = 0.08; g2.add(t);
+        g2.add(part(new THREE.OctahedronGeometry(1), new THREE.MeshBasicMaterial({ color: '#ffd23f' }), 0.14, 0.18, 0.06, 0, 1.75, 0, false));
+        for (let k = 0; k < 18; k++) { const a = k * 2.3, yy = 0.45 + k * 0.065, r = 0.75 - k * 0.035; const bm = new THREE.MeshBasicMaterial({ color: ['#ff4d5e', '#ffd23f', '#5db8ff', '#5df2a5'][k % 4] }); const bl = part(sphG, bm, 0.05, 0.05, 0.05, Math.cos(a) * r, yy, Math.sin(a) * r, false); g2.add(bl); treeBulbs.push(bl); }
+      }
+    }
+    // street lamps at some crossings, glowing on the snow
+    for (let y = 0; y < R; y += 3) for (let x = 0; x < C; x += 3) if ((x + y) % 6 === 0) {
+      const X = WX(x) + 0.12, Z = WZ(y) + 0.12;
+      city.add(part(cylG, M('#2b2d3d'), 0.025, 0.9, 0.025, X, 0.45, Z, false));
+      city.add(part(sphG, new THREE.MeshBasicMaterial({ color: '#fff0b8' }), 0.07, 0.07, 0.07, X, 0.92, Z, false));
+      const gl = glow('#ffe7a8', 1.4, 0.35); gl.position.set(X, 0.9, Z); city.add(gl); lampGlows.push(gl);
+    }
+    fitCamera();
+  }
+  function layout() { buildCity(); }
+
+  // ——— The snowplow and the cars ———
+  const plowG = new THREE.Group(); scene.add(plowG);
+  let beacon, beaconL, saltSpray;
+  (function buildPlow() {
+    const body = new THREE.Group(); plowG.add(body);
+    body.add(part(boxG, M('#ffb020'), 0.62, 0.26, 0.42, -0.05, 0.2, 0));
+    body.add(part(boxG, M('#e0901a'), 0.3, 0.3, 0.44, -0.2, 0.32, 0));
+    body.add(part(boxG, M('#2a3550'), 0.22, 0.22, 0.36, 0.12, 0.43, 0));
+    body.add(part(boxG, M('#bfe0ff', { emissive: '#4a7ab0', emissiveIntensity: 0.4 }), 0.02, 0.14, 0.3, 0.235, 0.45, 0, false));
+    // the blade in front, angled to throw the snow aside
+    const blade = part(boxG, M('#9aa4b8'), 0.06, 0.2, 0.86, 0.36, 0.13, 0); blade.rotation.y = 0.25; body.add(blade);
+    const stripe = part(boxG, M('#ff8a2b'), 0.065, 0.05, 0.86, 0.365, 0.2, 0); stripe.rotation.y = 0.25; body.add(stripe);
+    for (const s of [-1, 1]) for (const x of [-0.22, 0.12]) { const wh = part(cylG, M('#1b1d2b'), 0.09, 0.06, 0.09, x, 0.09, s * 0.22); wh.rotation.x = Math.PI / 2; body.add(wh); }
+    beacon = part(sphG, new THREE.MeshBasicMaterial({ color: '#ffd23f' }), 0.06, 0.05, 0.06, 0.12, 0.58, 0, false); body.add(beacon);
+    for (const s of [-1, 1]) body.add(part(boxG, new THREE.MeshBasicMaterial({ color: '#fff6c8' }), 0.02, 0.05, 0.06, 0.24, 0.28, s * 0.15, false));
+    beaconL = new THREE.PointLight('#ffb020', 1.2, 3.5, 2); beaconL.position.set(0.1, 0.8, 0); plowG.add(beaconL);
+    const head = new THREE.SpotLight('#fff6c8', 0.9, 4, 0.6, 0.6, 1.2); head.position.set(0.3, 0.35, 0); plowG.add(head); const ht = new THREE.Object3D(); ht.position.set(2.4, 0, 0); plowG.add(ht); head.target = ht;
+  })();
+  const carMeshes = new Map();
+  function makeCar(c) {
+    const g2 = new THREE.Group(), body = M(c.col);
+    g2.add(part(boxG, body, 0.5, 0.14, 0.27, 0, 0.12, 0)); g2.add(part(boxG, body, 0.26, 0.12, 0.24, -0.03, 0.25, 0));
+    g2.add(part(boxG, M('#bfe0ff', { emissive: '#3a5a90', emissiveIntensity: 0.3 }), 0.27, 0.08, 0.25, -0.03, 0.25, 0, false));
+    g2.add(part(boxG, snowTop, 0.24, 0.03, 0.22, -0.03, 0.32, 0, false));
+    for (const s of [-1, 1]) { g2.add(part(boxG, new THREE.MeshBasicMaterial({ color: '#fff6c8' }), 0.02, 0.04, 0.05, 0.255, 0.13, s * 0.09, false)); g2.add(part(boxG, new THREE.MeshBasicMaterial({ color: '#ff4d5e' }), 0.02, 0.04, 0.05, -0.255, 0.13, s * 0.09, false)); }
+    const beam = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1.2, 10, 1, true), new THREE.MeshBasicMaterial({ color: '#fff6c8', transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+    beam.rotation.z = Math.PI / 2; beam.position.set(0.85, 0.1, 0); g2.add(beam);
+    const drift = new THREE.Group(); for (let k = 0; k < 5; k++) drift.add(part(sphG, snowM, 0.16, 0.12, 0.14, Math.cos(k * 1.26) * 0.28, 0.08, Math.sin(k * 1.26) * 0.2, false)); g2.add(drift); g2.userData.drift = drift;
+    return g2;
+  }
+  const itemMeshes = new Map();
+  function makeItem(it) {
+    const g2 = new THREE.Group();
+    if (it.kind === 'salt') { g2.add(part(cylG, M('#f4f4f4'), 0.16, 0.34, 0.12, 0, 0.2, 0)); g2.add(part(cylG, M('#3a6bff'), 0.165, 0.08, 0.125, 0, 0.2, 0)); g2.add(part(sphG, M('#f4f4f4'), 0.08, 0.06, 0.06, 0, 0.4, 0)); }
+    else { g2.add(part(cylG, M('#e0303f'), 0.12, 0.22, 0.12, 0, 0.16, 0)); const h = part(new THREE.TorusGeometry(0.07, 0.02, 6, 12), M('#e0303f'), 1, 1, 1, 0.14, 0.17, 0); g2.add(h); g2.add(part(cylG, M('#6b3a1a'), 0.1, 0.01, 0.1, 0, 0.27, 0, false)); const st = glow('#ffffff', 0.4, 0.4); st.position.y = 0.45; g2.add(st); }
+    const ring = glow('#ffd23f', 1.0, 0.45); ring.position.y = 0.2; g2.add(ring);
+    return g2;
+  }
+  // flakes in the air, and the blizzard's white wall over half the city
+  const SN = 900, sPos = new Float32Array(SN * 3), sGeo = new THREE.BufferGeometry(); for (let i = 0; i < SN; i++) { sPos[i * 3] = Math.random() * 30 - 15; sPos[i * 3 + 1] = Math.random() * 8; sPos[i * 3 + 2] = Math.random() * 30 - 15; }
+  sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+  const snowfall = new THREE.Points(sGeo, new THREE.PointsMaterial({ color: '#ffffff', size: 0.07, transparent: true, opacity: 0.85 })); snowfall.frustumCulled = false; scene.add(snowfall);
+  const stormBox = new THREE.Mesh(boxG, new THREE.MeshBasicMaterial({ color: '#dce8ff', transparent: true, opacity: 0.1, depthWrite: false })); scene.add(stormBox);
+  const MAXP = 500, pPos = new Float32Array(MAXP * 3), pCol = new Float32Array(MAXP * 3), pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3)); pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+  const crumbs = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.09, vertexColors: true, transparent: true })); crumbs.frustumCulled = false; scene.add(crumbs);
+  const tmpC = new THREE.Color();
+
+  // the camera looks down on the whole city from the south, a little above
+  const camT = new THREE.Vector3(), camBase = new THREE.Vector3(), v3 = new THREE.Vector3();
+  function fitCamera() {
+    if (!W) return;
+    const top = (W < 560 ? 150 : 104) / H, bottom = 14 / H, hx = C / 2 + 0.3, hz = R / 2 + 0.3;
+    camera.aspect = W / H; camera.fov = 40; camera.updateProjectionMatrix();
+    camT.set(0, 0, 0.6);
+    const pts = [[-hx, 0, -hz], [hx, 0, -hz], [-hx, 0, hz], [hx, 0, hz], [-hx, 1.6, -hz], [hx, 1.6, -hz]];
+    let best = null;
+    for (let d = 6; d < 200; d += 0.25) {
+      camera.position.set(0, d * 0.92, d * 0.5); camera.lookAt(camT); camera.updateMatrixWorld();
+      let ok = true, minY = 9, maxY = -9; for (const [x, y, z] of pts) { v3.set(x, y, z).project(camera); minY = Math.min(minY, v3.y); maxY = Math.max(maxY, v3.y); if (Math.abs(v3.x) > 0.97) ok = false; }
+      // centre the city in the space between the score and the bottom edge
+      const room = 2 - top * 2 - bottom * 2;
+      if (ok && maxY - minY <= room) { camT.y = 0; const shift = ((1 - top * 2) + (-1 + bottom * 2)) / 2 - (maxY + minY) / 2; best = { d, shift }; break; }
+    }
+    if (best) { camera.position.set(0, best.d * 0.92, best.d * 0.5); camera.lookAt(camT); camera.updateMatrixWorld(); const dz = best.shift * best.d * 0.46; camT.z += dz; camera.position.z += dz; camera.lookAt(camT); }
+    camBase.copy(camera.position);
+    moonL.position.set(-6, 14, 6); moonL.target.position.set(0, 0, 0);
+    Object.assign(moonL.shadow.camera, { left: -C, right: C, top: R, bottom: -R, near: 1, far: 50 }); moonL.shadow.camera.updateProjectionMatrix();
+  }
+  function scr(x, y, z) { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; }
+  const SX = (x) => scr(WX(x), 0.3, 0)[0], SY = (y) => scr(0, 0.3, WZ(y))[1];
+  const rotFor = (d) => -Math.atan2(DIRS[d][1], DIRS[d][0]);
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function syncCars() {
+    const live = new Set(cars);
+    for (const [c, m] of carMeshes) if (!live.has(c)) { scene.remove(m); carMeshes.delete(c); }
+    for (const c of cars) {
+      let m = carMeshes.get(c); if (!m) { m = makeCar(c); scene.add(m); carMeshes.set(c, m); }
+      const [x, y] = posOf(c), [dx, dy] = DIRS[c.d], lane = 0.2;
+      m.position.set(WX(x - dy * lane), 0.04 + (c.stuck > 0 ? 0.0 : snowAt(c.x, c.y) * SNOW_H * 0.6), WZ(y + dx * lane));
+      // turn smoothly towards the heading
+      const want = rotFor(c.d); let da = want - m.rotation.y; while (da > Math.PI) da -= 6.283; while (da < -Math.PI) da += 6.283; m.rotation.y += da * 0.25;
+      m.userData.drift.visible = c.stuck > 0;
+      if (c.stuck > 0) m.rotation.z = Math.sin(time * 18) * 0.03;
+    }
+  }
+  function syncItems() {
+    const live = new Set(items);
+    for (const [it, m] of itemMeshes) if (!live.has(it)) { scene.remove(m); itemMeshes.delete(it); }
+    for (const it of items) { let m = itemMeshes.get(it); if (!m) { m = makeItem(it); scene.add(m); itemMeshes.set(it, m); } m.position.set(WX(it.x + 0.5), 0.05 + Math.sin(it.t * 4) * 0.05 + 0.08, WZ(it.y + 0.5)); m.rotation.y = it.t * 1.5; }
+  }
+  function draw(dt = 0.016) {
+    if (!plow) return;
+    camera.position.set(camBase.x + Math.sin(time * 0.2) * 0.25, camBase.y, camBase.z + Math.sin(time * 0.27) * 0.15); camera.lookAt(camT);
+    // snow on every road tile: deeper piles stand taller and get a bluish shadow
+    for (let i = 0; i < tiles.length; i++) {
+      const t = tiles[i]; if (!t) continue;
+      const s = snow[i], h = Math.max(0.001, s * SNOW_H);
+      t.sn.visible = s > 0.05; t.sn.scale.y = h; t.sn.position.y = 0.04 + h / 2;
+      // a thin dusting lets the asphalt show through; deep drifts glow a little blue
+      const k = Math.min(1, s / 1.4); t.sn.material.color.copy(asphaltC).lerp(snowC, k); t.sn.material.emissiveIntensity = s >= DEEP ? 0.32 : 0.12 * k;
+      t.base.material = salt[i] > 0 ? saltRoadM : asphaltM;
+      for (const l of t.lumps) { l.visible = s > 1.7; l.position.y = 0.04 + h; const k = 0.6 + (s - 1.7); l.scale.set(0.22 * k, 0.12 * k, 0.16 * k); }
+    }
+    for (const sm of smokes) { const f = (time * 0.4 + sm.k / 4) % 1; sm.s.position.set(sm.x + f * 0.5, sm.y + f * 0.9, sm.z - f * 0.2); const k = 0.25 + f * 0.6; sm.s.scale.set(k, k, 1); sm.s.material.opacity = 0.35 * (1 - f); }
+    treeBulbs.forEach((b, k) => b.material.color.set(['#ff4d5e', '#ffd23f', '#5db8ff', '#5df2a5'][k % 4]).multiplyScalar(0.45 + 0.55 * Math.max(0, Math.sin(time * 4 + k * 1.3))));
+    // the plow
+    const [px, py] = posOf(plow);
+    plowG.visible = state !== 'start';
+    plowG.position.set(WX(px), 0.04, WZ(py));
+    { const want = rotFor(plow.d); let da = want - plowG.rotation.y; while (da > Math.PI) da -= 6.283; while (da < -Math.PI) da += 6.283; plowG.rotation.y += da * 0.3; }
+    const on = Math.sin(time * 12) > 0; beacon.material.color.set(on ? '#ffd23f' : '#ff8a2b'); beaconL.intensity = on ? 1.4 : 0.6; beaconL.color.set(on ? '#ffb020' : '#ff6a20');
+    syncCars(); syncItems();
+    // the blizzard: a white haze over its half of the city and the flakes racing sideways
+    stormBox.visible = !!storm;
+    if (storm) { const [x0, y0, w0, h0] = storm.axis ? [0, storm.side ? 0 : R / 2, C, R / 2] : [storm.side ? 0 : C / 2, 0, C / 2, R]; stormBox.scale.set(w0, 2.2, h0); stormBox.position.set(WX(x0 + w0 / 2), 1.1, WZ(y0 + h0 / 2)); stormBox.material.opacity = 0.09 + 0.04 * Math.sin(time * 3); }
+    for (let i = 0; i < SN; i++) {
+      let y = sPos[i * 3 + 1] - dt * (0.8 + (i % 5) * 0.25); if (y < 0) y += 8; sPos[i * 3 + 1] = y;
+      if (storm) { sPos[i * 3] += dt * 2.5; if (sPos[i * 3] > 15) sPos[i * 3] -= 30; }
+    }
+    sGeo.attributes.position.needsUpdate = true;
+    let pc = 0; for (const p of parts) { if (pc >= MAXP) break; pPos[pc * 3] = WX(p.x); pPos[pc * 3 + 1] = 0.15 + (1 - p.t / p.life) * 0.35; pPos[pc * 3 + 2] = WZ(p.y); tmpC.set(p.c); pCol[pc * 3] = tmpC.r; pCol[pc * 3 + 1] = tmpC.g; pCol[pc * 3 + 2] = tmpC.b; pc++; }
+    pGeo.setDrawRange(0, pc); pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
+    renderer.render(scene, camera);
+    // the overlay: tow-truck rings over stuck cars, where the plow turns next, points flying up, the score
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (state === 'start') return;
+    const ts = Math.abs(scr(WX(1), 0, 0)[0] - scr(WX(0), 0, 0)[0]);
+    for (const c of cars) {
+      if (!(c.stuck > 0)) continue;
+      const m = carMeshes.get(c); if (!m) continue;
+      const [cx, cy] = scr(m.position.x, 0.75, m.position.z), f = c.stuck / STUCK_MAX, r = Math.max(8, ts * 0.28);
+      g.fillStyle = '#1d1e31dd'; g.beginPath(); g.arc(cx, cy, r + 3, 0, 7); g.fill();
+      g.strokeStyle = f > 0.7 ? '#ff4d5e' : '#ffd23f'; g.lineWidth = 3; g.beginPath(); g.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + (1 - f) * 6.283); g.stroke();
+      g.fillStyle = '#ffffff'; g.font = `800 ${Math.round(r * 1.2)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('!', cx, cy + 1);
+    }
+    if (plow.want !== plow.d || !plow.moving) {
+      const [wx, wy] = DIRS[plow.want], [ax, ay] = scr(WX(px + wx * 0.8), 0.1, WZ(py + wy * 0.8)), [bx, by] = scr(WX(px + wx * 1.1), 0.1, WZ(py + wy * 1.1));
+      const a = Math.atan2(by - ay, bx - ax), s = Math.max(6, ts * 0.22);
+      g.save(); g.translate(ax, ay); g.rotate(a); g.fillStyle = '#ffd23fdd'; g.beginPath(); g.moveTo(s, 0); g.lineTo(-s * 0.5, -s * 0.75); g.lineTo(-s * 0.5, s * 0.75); g.fill(); g.restore();
+    }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    for (const p of pops) { const [sx, sy] = scr(WX(p.x), 0.6, WZ(p.y)); const x = clamp(sx, 80, W - 80), y = sy - p.t * 30; g.globalAlpha = Math.min(1, (1.2 - p.t) * 3); g.font = `800 ${p.text.length > 6 ? 14 : 18}px Manrope, system-ui`; g.lineWidth = 5; g.strokeStyle = '#0b1e3a'; g.strokeText(p.text, x, y); g.fillStyle = p.color; g.fillText(p.text, x, y); }
+    g.globalAlpha = 1;
+    hud();
+    if (msg && msg.t < 2 && state === 'play') {
+      const a = Math.min(1, (2 - msg.t) * 3), my2 = H * 0.42; g.globalAlpha = a; g.font = '800 28px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#0b1e3a'; g.strokeText(msg.text, W / 2, my2); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my2);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my2 + 24); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my2 + 24); }
+      g.globalAlpha = 1;
+    }
+  }
+  function hud() {
+    const phone = W < 560, ty0 = phone ? 92 : 40;
+    g.fillStyle = '#1d1e31d9'; rr(W / 2 - 140, ty0 - 28, 280, 58, 16); g.fill();
+    g.textAlign = 'center'; g.font = '800 26px Manrope, system-ui'; g.fillStyle = '#ffffff'; g.fillText(score, W / 2, ty0);
+    const stuck = cars.filter((c) => c.stuck > 0).length;
+    g.font = '800 12px Manrope, system-ui'; g.fillStyle = stuck ? '#ffd23f' : '#bfe9ff';
+    g.fillText(`${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · ⏱ ${clock(shift)} · 🚗 ${delivered}${stuck ? ` · застряло: ${stuck}` : ''}${plow.salting > 0 ? ' · 🧂' : ''}`, W / 2, ty0 + 20);
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; fitCamera(); }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('carsStart').textContent = $('bestCarsOver').textContent = bestCars; }
+
+  const lb = FreasyLeaderboard({
+    key: 'snegouborka',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну смену.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'cars', title: 'Машины', column: 'best_cars', order: 'desc', note: 'Больше всего машин, проехавших через город за одну смену.', format: (v) => `🚗 ${v}` },
+    ],
+    bests: () => [runs.score, runs.cars].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: swipe or tap towards where the plow should turn ———
+  function want(d) { if (state !== 'play' || !plow) return; plow.want = d; }
+  const dirTo = (dx, dy) => (Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3));
+  let swipe = null;
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false }; try { cv.setPointerCapture(e.pointerId); } catch {} });
+  cv.addEventListener('pointermove', (e) => {
+    if (!swipe || swipe.id !== e.pointerId) return;
+    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+    if (Math.hypot(dx, dy) > 22) { want(dirTo(dx, dy)); swipe.x = e.clientX; swipe.y = e.clientY; swipe.moved = true; }
+  });
+  const up = (e) => {
+    if (!swipe || swipe.id !== e.pointerId) return;
+    if (!swipe.moved && plow) { const [x, y] = posOf(plow), [sx, sy] = scr(WX(x), 0.3, WZ(y)); want(dirTo(e.clientX - sx, e.clientY - sy)); }
+    swipe = null;
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', () => { swipe = null; });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    const d = { ArrowRight: 0, KeyD: 0, ArrowDown: 1, KeyS: 1, ArrowLeft: 2, KeyA: 2, ArrowUp: 3, KeyW: 3 }[e.code];
+    if (d !== undefined && state === 'play') { e.preventDefault(); want(d); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('snegouborka-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', () => { resize(); });
+  resize(); showBests(); reset();
+  // #preview: the middle of a snowy night shift — cleared streets behind the plow, deep snow elsewhere, a stuck car and a blizzard, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); msg = null; cars = []; items = [];
+    for (let i = 0; i < C * R; i++) if (road(i % C, (i / C) | 0)) snow[i] = Math.min(3, 0.8 + drift[i] * 1.05 + Math.random() * 0.35);
+    // the way the plow came: freshly cleared right behind it, a little snow again further back
+    const way = []; const go = (x0, y0, x1, y1) => { const dx = Math.sign(x1 - x0), dy = Math.sign(y1 - y0); let x = x0, y = y0; while (x !== x1 || y !== y1) { way.push([x, y]); x += dx; y += dy; } };
+    go(0, 3, 9, 3); go(9, 3, 9, 9); go(9, 9, 3, 9);
+    way.forEach(([x, y], k) => { snow[id(x, y)] = (1 - k / way.length) * 0.9; });
+    plow.x = 4; plow.y = 9; plow.d = 2; plow.want = 1; plow.t = 0.3; plow.moving = true; plow.salting = 0;
+    const car = (x, y, d, col, extra) => cars.push(Object.assign({ x, y, d, t: 0.45, col, stuck: 0, honk: 9, age: 9, trips: 0 }, extra));
+    car(6, 3, 0, '#3a6bff'); car(9, 7, 3, '#e0303f'); car(12, 10, 1, '#2fbf7f', { stuck: 7.5 }); car(C - 1, 5, 1, '#ff8a2b'); car(7, 12, 0, '#f4f4f4'); car(3, R - 3, 3, '#9a7bff');
+    items.push({ x: 1, y: 12, kind: 'salt', t: 0 }, { x: 12, y: 2, kind: 'tea', t: 0 });
+    hearts = 2; shift = 263; bonus = 1688; delivered = 37; freed = 9; score = Math.floor(shift) + bonus; parts = []; pops = [{ x: 9.5, y: 7, text: '+20', color: '#ffffff', t: 0.3 }];
+    storm = { axis: true, side: false, t: 99 };
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__snegouborka3d = { scr, WX, WZ, get carMeshes() { return carMeshes.size; }, get state() { return state; }, get plow() { return plow; }, get cars() { return cars; }, get snow() { return snow; }, get items() { return items; }, get score() { return score; }, get hearts() { return hearts; }, get delivered() { return delivered; }, get freed() { return freed; }, get shift() { return shift; }, get size() { return [C, R]; }, road, posOf, want, start, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="fonariki"></script>
+<script src="../shared/fx.js" data-mute="fonariki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Фонарики — FreasyGames</title>
+<meta name="description" content="Фонарики на FreasyGames: расставь фонари в заснеженном парке так, чтобы светло стало на каждой дорожке. Фонарь светит вдоль ряда и столбца до дома или ёлки, два фонаря не должны светить друг на друга, а число на доме говорит, сколько фонарей стоит рядом. У каждого уровня одно решение.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 420px) { .bar { gap: 6px; } .bar button { padding: 11px 11px; font-size: 14px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button">⟲ Заново</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🏮 Новая игра</div>
+    <h1><span>Фонарики</span></h1>
+    <p>Под Новый год в парке погас свет. Расставь фонари так, чтобы светло стало на каждой дорожке: фонарь светит вдоль ряда и столбца, пока луч не упрётся в дом или ёлку.</p>
+    <p>Два фонаря не должны светить друг на друга. Число на доме — сколько фонарей стоит вплотную к нему сверху, снизу и по бокам. У каждого уровня одно решение.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Зажечь ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на дорожку — фонарь, ещё раз — точка «здесь фонаря нет», ещё раз — пусто · веди пальцем — ставит точки · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const sizeFor = (lv) => lv <= 2 ? 6 : lv <= 6 ? 7 : lv <= 12 ? 8 : 9;
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('fonariki-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('fonariki-level', 1) || 1);
+  let muted = store.get('fonariki-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1, cs = 50, gx = 0, gy = 0;
+  // wall: true for a house or a fir; num: the number on a house (-1 — a fir, no number)
+  // mark: 0 empty path, 1 lantern, 2 a dot (no lantern here); given: lanterns lit from the start; sol: the answer (1 where a lantern stands)
+  let state = 'start', N = 6, wall = [], num = [], sol = [], given = [], mark = [], lit = [], bad = new Set(), badNum = new Set(), time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, pop = [], drag = null;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  const sfx = {
+    on: (k) => { tone(660 * Math.pow(2, Math.min(12, k) / 24), 0.12, 'triangle', 0.05); tone(1320 * Math.pow(2, Math.min(12, k) / 24), 0.08, 'sine', 0.02, 1, 0.03); },
+    dot: () => tone(1200, 0.03, 'sine', 0.015),
+    off: () => tone(330, 0.06, 'sine', 0.03, 0.7),
+    bad: () => tone(180, 0.15, 'square', 0.03, 0.8),
+    house: () => [0, 7].forEach((s, i) => tone(988 * Math.pow(2, s / 12), 0.07, 'sine', 0.025, 1, i * 0.05)),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => [0, 4, 7, 12, 9, 12, 16, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.05, 1, 0.05 + i * 0.08)),
+  };
+
+  // ——— Levels: houses and firs, lanterns put down until the park is lit, numbers on houses, then numbers taken off while the answer stays unique ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  // RAYS[i]: the cells a lantern at i lights, in four directions up to a wall; ADJ[i]: the cells next to i
+  let RAYS = [], ADJ = [];
+  function makeRays(wl) {
+    RAYS = []; ADJ = [];
+    for (let i = 0; i < N * N; i++) {
+      const r = (i / N) | 0, c = i % N, rays = [], adj = [];
+      for (const [dr, dc] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+        const ray = []; let rr2 = r + dr, cc = c + dc;
+        if (rr2 >= 0 && cc >= 0 && rr2 < N && cc < N) adj.push(rr2 * N + cc);
+        while (rr2 >= 0 && cc >= 0 && rr2 < N && cc < N && !wl[rr2 * N + cc]) { ray.push(rr2 * N + cc); rr2 += dr; cc += dc; }
+        rays.push(ray);
+      }
+      RAYS.push(rays); ADJ.push(adj);
+    }
+  }
+  // the search: st 0 undecided, 1 lantern, 2 no lantern; lt how many lanterns light a cell
+  function place(st, lt, i) {
+    if (st[i] !== 0 || lt[i]) return false;
+    st[i] = 1; lt[i]++; for (const ray of RAYS[i]) for (const j of ray) lt[j]++;
+    return true;
+  }
+  const cands = (st, lt, i) => { const o = []; if (st[i] === 0 && !lt[i]) o.push(i); for (const ray of RAYS[i]) for (const j of ray) if (st[j] === 0 && !lt[j]) o.push(j); return o; };
+  // fill in what the numbers and the dark cells force; null on a contradiction, else the dark cell with fewest ways to light it (-1 when all is lit)
+  function propagate(wl, nm, st, lt) {
+    for (let changed = true; changed;) {
+      changed = false;
+      for (let w = 0; w < N * N; w++) {
+        if (!wl[w] || nm[w] < 0) continue;
+        let b = 0; const av = [];
+        for (const a of ADJ[w]) if (!wl[a]) { if (st[a] === 1) b++; else if (st[a] === 0 && !lt[a]) av.push(a); }
+        if (b > nm[w] || b + av.length < nm[w]) return null;
+        if (av.length && b === nm[w]) { for (const a of av) st[a] = 2; changed = true; }
+        else if (av.length && b + av.length === nm[w]) { for (const a of av) if (!place(st, lt, a)) return null; changed = true; }
+      }
+      let pick = -1, few = 99;
+      for (let i = 0; i < N * N; i++) {
+        if (wl[i] || lt[i]) continue;
+        const c = cands(st, lt, i);
+        if (!c.length) return null;
+        if (c.length === 1) { if (!place(st, lt, c[0])) return null; changed = true; break; }
+        if (c.length < few) { few = c.length; pick = i; }
+      }
+      if (!changed) return pick;
+    }
+    return -1;
+  }
+  // counts answers up to limit; 'lots' if the search runs too long
+  function solve(wl, nm, giv, limit, out, cap = 60000) {
+    let count = 0, steps = 0;
+    const st0 = new Int8Array(N * N), lt0 = new Int16Array(N * N);
+    for (const i of giv) if (!place(st0, lt0, i)) return 0;
+    (function rec(st, lt) {
+      if (count >= limit || ++steps > cap) return;
+      const pick = propagate(wl, nm, st, lt);
+      if (pick === null) return;
+      if (pick < 0) { count++; if (out) out.push(Array.from(st, (v) => (v === 1 ? 1 : 0))); return; }
+      // light the dark cell with each candidate in turn; the ones tried before stay dark
+      const c = cands(st, lt, pick);
+      for (let k = 0; k < c.length; k++) {
+        const s2 = st.slice(), l2 = lt.slice();
+        for (let j = 0; j < k; j++) s2[c[j]] = 2;
+        if (place(s2, l2, c[k])) rec(s2, l2);
+        if (count >= limit || steps > cap) return;
+      }
+    })(st0, lt0);
+    return steps > cap ? 'lots' : count;
+  }
+  function generate(seed, level) {
+    const r = rng(seed);
+    for (let attempt = 0; ; attempt++) {
+      // houses and firs, the park symmetric about its centre
+      const wl = new Array(N * N).fill(false), dens = 0.17 + r() * 0.07;
+      for (let i = 0; i <= (N * N - 1) / 2; i++) if (r() < dens) wl[i] = wl[N * N - 1 - i] = true;
+      makeRays(wl);
+      // lanterns put down one by one wherever it is still dark
+      const order = [...Array(N * N).keys()].filter((i) => !wl[i]);
+      for (let k = order.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [order[k], order[j]] = [order[j], order[k]]; }
+      const st = new Int8Array(N * N), lt = new Int16Array(N * N);
+      for (const i of order) if (!lt[i]) place(st, lt, i);
+      const q = Array.from(st, (v) => (v === 1 ? 1 : 0));
+      const nm = wl.map((w, i) => (w ? ADJ[i].reduce((n, a) => n + q[a], 0) : -1));
+      const giv = [];
+      const cells = order.slice();
+      if (solve(wl, nm, giv, 2) !== 1) {
+        if (attempt < 25) continue;
+        // a stubborn park: light lanterns where two answers disagree until it is unique
+        for (let guard = 0; guard < N * N; guard++) {
+          const two = [], n = solve(wl, nm, giv, 2, two); if (n === 1) break;
+          const diff = n === 2 ? cells.filter((i) => q[i] && !giv.includes(i) && two[0][i] !== two[1][i]) : [];
+          const i = diff.length ? diff[0] : cells.find((j) => q[j] && !giv.includes(j)); if (i === undefined) break; giv.push(i);
+        }
+      }
+      // take the numbers off the houses (they become firs) while the answer stays unique
+      const walls = [...Array(N * N).keys()].filter((i) => wl[i]);
+      for (let k = walls.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [walls[k], walls[j]] = [walls[j], walls[k]]; }
+      const removed = [];
+      for (const w of walls) { const v = nm[w]; nm[w] = -1; if (solve(wl, nm, giv, 2) !== 1) nm[w] = v; else removed.push([w, v]); }
+      // the first levels keep a few more numbers to help
+      const extra = level <= 1 ? 0.6 : level <= 3 ? 0.35 : level <= 6 ? 0.15 : 0;
+      for (let k = 0; k < Math.round(removed.length * extra); k++) { const [w, v] = removed[k]; nm[w] = v; }
+      return { wl, nm, q, giv };
+    }
+  }
+  function load(level) {
+    cur = level; store.set('fonariki-level', cur);
+    N = sizeFor(level);
+    const gen = generate(level * 7919 + N * 31 + 23, level);
+    wall = gen.wl; num = gen.nm; sol = gen.q; given = gen.giv.slice(); makeRays(wall);
+    mark = new Array(N * N).fill(0); for (const i of given) mark[i] = 1;
+    bad = new Set(); badNum = new Set(); played = 0; hints = 0; parts = []; won = 0; drag = null; pop = new Array(N * N).fill(0);
+    layout(); state = 'play'; $('win').hidden = true; check(); updateBar();
+    say(level === 1 ? 'Зажги парк' : `Уровень ${level}`, '#ffffff', level === 1 ? 'фонари не должны светить друг на друга' : N > sizeFor(level - 1) ? `парк стал больше: ${N}×${N}` : '');
+  }
+  function layout() {
+    const top = W < 560 ? 150 : 110, bottom = 86, aw = W - 24, ah = H - top - bottom;
+    cs = Math.max(26, Math.min(aw / N, ah / N, 78));
+    gx = (W - cs * N) / 2; gy = top + (ah - cs * N) / 2;
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+
+  // ——— Moves ———
+  const near = (w) => ADJ[w].reduce((n, a) => n + (!wall[a] && mark[a] === 1), 0);
+  function check() {
+    lit = new Array(N * N).fill(0); bad = new Set(); badNum = new Set();
+    for (let i = 0; i < N * N; i++) {
+      if (wall[i] || mark[i] !== 1) continue;
+      lit[i]++;
+      for (const ray of RAYS[i]) for (const j of ray) { lit[j]++; if (mark[j] === 1) { bad.add(i); bad.add(j); } }
+    }
+    let dark = 0;
+    for (let i = 0; i < N * N; i++) {
+      if (wall[i]) { if (num[i] >= 0) { const n = near(i); const free = ADJ[i].filter((a) => !wall[a] && mark[a] === 0 && !lit[a]).length; if (n > num[i] || n + free < num[i]) badNum.add(i); } }
+      else if (!lit[i]) dark++;
+    }
+    const exact = num.every((v, i) => v < 0 || near(i) === v);
+    return !bad.size && !badNum.size && !dark && exact;
+  }
+  function setMark(i, m, quiet) {
+    if (i < 0 || wall[i] || given.includes(i) || mark[i] === m) return;
+    const happy = () => num.reduce((n, v, w) => n + (v >= 0 && near(w) === v), 0);
+    const before = happy();
+    mark[i] = m;
+    if (m === 1) { pop[i] = 1; for (let k = 0; k < 10; k++) parts.push({ x: gx + (i % N + 0.5) * cs, y: gy + (((i / N) | 0) + 0.3) * cs, vx: (Math.random() - 0.5) * 120, vy: -Math.random() * 110, t: 0, life: 0.7, c: k % 2 ? '#ffd23f' : '#fff6c8' }); }
+    const prevBad = bad.size + badNum.size, done = check();
+    if (!quiet) {
+      if (bad.size + badNum.size > prevBad) sfx.bad();
+      else if (m === 1 && happy() > before) sfx.house();
+      else if (m === 1) sfx.on(lit.filter(Boolean).length / 4); else if (m === 2) sfx.dot(); else sfx.off();
+    }
+    if (done) win();
+  }
+  function hint() {
+    if (state !== 'play') return;
+    // first take away a wrong lantern, else put one where it must stand
+    let wrong = -1; for (let i = 0; i < N * N; i++) if (!wall[i] && mark[i] === 1 && !sol[i]) { wrong = i; break; }
+    const todo = [...Array(N * N).keys()].filter((i) => !wall[i] && sol[i] && mark[i] !== 1);
+    if (wrong < 0 && !todo.length) return;
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    let i = wrong;
+    if (i >= 0) { mark[i] = 2; check(); flash(i); updateBar(); return; }
+    // the lantern the numbers and dark corners give away most easily
+    const st = new Int8Array(N * N), lt = new Int16Array(N * N);
+    for (let j = 0; j < N * N; j++) if (!wall[j] && mark[j] === 1) place(st, lt, j);
+    const before = st.slice(); propagate(wall, num, st, lt);
+    i = todo.find((j) => before[j] !== 1 && st[j] === 1) ?? todo.reduce((b, j) => (cands(st, lt, j).length < cands(st, lt, b).length ? j : b), todo[0]);
+    setMark(i, 1, true); flash(i); updateBar();
+  }
+  const flashes = []; function flash(i) { flashes.push({ i, t: 0 }); }
+  const par = () => [Math.round(N * N * 1.2 + 15), Math.round(N * N * 3.2 + 40)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; drag = null;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('fonariki-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — в парке светло как днём!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 1600);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    if (state === 'play' && mark.some((m, i) => m && !given.includes(i))) played += dt;
+    if (state === 'won') won += dt;
+    for (let i = 0; i < pop.length; i++) pop[i] = Math.max(0, pop[i] - dt * 4);
+    for (const f of flashes) f.t += dt; while (flashes.length && flashes[0].t > 1) flashes.shift();
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 160 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— Drawing ———
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  function fir(x, y, s) {
+    g.fillStyle = '#00000040'; g.beginPath(); g.ellipse(x + 2, y + s * 0.4, s * 0.34, s * 0.09, 0, 0, 7); g.fill();
+    g.fillStyle = '#5a3a20'; g.fillRect(x - s * 0.04, y + s * 0.25, s * 0.08, s * 0.14);
+    for (let k = 0; k < 3; k++) {
+      const w = s * (0.36 - k * 0.08), yy = y + s * (0.3 - k * 0.2);
+      g.fillStyle = k % 2 ? '#2a6e58' : '#1f5a48'; g.beginPath(); g.moveTo(x, yy - s * 0.3); g.lineTo(x - w, yy); g.lineTo(x + w, yy); g.fill();
+      g.fillStyle = '#ffffffd0'; g.beginPath(); g.moveTo(x, yy - s * 0.3); g.lineTo(x - w * 0.4, yy - s * 0.17); g.lineTo(x + w * 0.4, yy - s * 0.17); g.fill();
+    }
+  }
+  // a little house with a snowy roof, the number on a round sign over its door
+  function house(x, y, s, n, stt, i) {
+    const w = s * 0.78, h = s * 0.44, bx = x - w / 2, by = y - s * 0.05;
+    g.fillStyle = '#00000040'; g.fillRect(bx + 3, by + 3, w, h);
+    g.fillStyle = ['#b5423a', '#5a6fb0', '#3f8a6a', '#8a5a9a', '#c07a2a'][i % 5]; g.fillRect(bx, by, w, h);
+    g.fillStyle = '#f4f8ff'; g.beginPath(); g.moveTo(bx - s * 0.08, by + 2); g.lineTo(x, by - s * 0.34); g.lineTo(bx + w + s * 0.08, by + 2); g.fill();
+    g.fillStyle = '#ffd98a'; g.fillRect(bx + w * 0.1, by + h * 0.25, w * 0.2, h * 0.32); g.fillRect(bx + w * 0.7, by + h * 0.25, w * 0.2, h * 0.32);
+    g.fillStyle = '#3a2418'; g.fillRect(x - w * 0.11, by + h * 0.42, w * 0.22, h * 0.58);
+    if (n >= 0) {
+      const r = s * 0.19, cy = by - s * 0.05;
+      g.fillStyle = stt > 0 ? '#ffd23f' : stt < 0 ? '#ff4d5e' : '#ffffff'; g.beginPath(); g.arc(x, cy, r, 0, 7); g.fill();
+      g.strokeStyle = '#1d2a5555'; g.lineWidth = 1.5; g.stroke();
+      g.font = `800 ${Math.round(r * 1.35)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = stt < 0 ? '#ffffff' : '#1d2a55'; g.fillText(n, x, cy + 1);
+    }
+  }
+  // a lantern on a post: warm glass, a little snow cap
+  function lantern(x, y, s, k, isGiven, err) {
+    const sc = s * k;
+    g.fillStyle = '#00000040'; g.beginPath(); g.ellipse(x + 2, y + sc * 0.38, sc * 0.16, sc * 0.05, 0, 0, 7); g.fill();
+    g.fillStyle = '#2b2d3d'; g.fillRect(x - sc * 0.03, y - sc * 0.05, sc * 0.06, sc * 0.43); g.fillRect(x - sc * 0.1, y + sc * 0.34, sc * 0.2, sc * 0.05);
+    const gl = g.createRadialGradient(x, y - sc * 0.17, 1, x, y - sc * 0.17, sc * 0.55); gl.addColorStop(0, err ? '#ff4d5e99' : '#ffd23f99'); gl.addColorStop(1, '#ffd23f00');
+    g.fillStyle = gl; g.beginPath(); g.arc(x, y - sc * 0.17, sc * 0.55, 0, 7); g.fill();
+    g.fillStyle = '#2b2d3d'; g.beginPath(); g.moveTo(x - sc * 0.16, y - sc * 0.28); g.lineTo(x, y - sc * 0.4); g.lineTo(x + sc * 0.16, y - sc * 0.28); g.fill();
+    g.fillStyle = err ? '#ff6b78' : '#fff0a8'; g.fillRect(x - sc * 0.11, y - sc * 0.28, sc * 0.22, sc * 0.22);
+    g.strokeStyle = '#2b2d3d'; g.lineWidth = Math.max(1, sc * 0.03); g.strokeRect(x - sc * 0.11, y - sc * 0.28, sc * 0.22, sc * 0.22); g.beginPath(); g.moveTo(x, y - sc * 0.28); g.lineTo(x, y - sc * 0.06); g.stroke();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(x, y - sc * 0.37, sc * 0.1, sc * 0.04, 0, 0, 7); g.fill();
+    if (isGiven) { g.fillStyle = '#ffd23f'; g.beginPath(); g.arc(x + sc * 0.2, y + sc * 0.3, sc * 0.05, 0, 7); g.fill(); }
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // a winter night over the park, the town's lights far away
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#0d1638'); bg.addColorStop(0.6, '#1d2c5a'); bg.addColorStop(1, '#3a4f86'); g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#ffffff'; for (let i = 0; i < 50; i++) { g.globalAlpha = 0.3 + 0.5 * hash(i * 7); g.fillRect(hash(i) * W, hash(i * 3) * H * 0.4, 1.5, 1.5); } g.globalAlpha = 1;
+    g.fillStyle = '#fff6d8'; g.beginPath(); g.arc(W * 0.86, H * 0.12, 22, 0, 7); g.fill();
+    g.fillStyle = '#ffffffb0'; for (let i = 0; i < 40; i++) { const x = ((i * 131) % W), y = ((i * 71 + time * (22 + (i % 5) * 7)) % H); g.beginPath(); g.arc(x + Math.sin(time + i) * 8, y, 1.2 + (i % 3) * 0.6, 0, 7); g.fill(); }
+    if (state === 'start') return;
+    // the park: snowy paths, dark where no lantern reaches, warm where one does
+    g.fillStyle = '#0a1230'; rr(gx - 8, gy - 8, cs * N + 16, cs * N + 16, 14); g.fill();
+    const glowAll = state === 'won' ? Math.min(1, won) : 0;
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const i = r * N + c, x = gx + c * cs, y = gy + r * cs;
+      if (wall[i]) { g.fillStyle = '#c9d6ea'; g.fillRect(x, y, cs, cs); continue; }
+      const L = lit[i] ? 1 : glowAll;
+      g.fillStyle = L ? `rgb(${255}, ${244 - 6 * ((r + c) % 2)}, ${206 - 10 * ((r + c) % 2)})` : (r + c) % 2 ? '#47577e' : '#3f4e74'; g.fillRect(x, y, cs, cs);
+      if (!L) { g.fillStyle = '#ffffff22'; g.beginPath(); g.ellipse(x + cs * (0.3 + hash(i) * 0.4), y + cs * (0.3 + hash(i * 3) * 0.4), cs * 0.16, cs * 0.06, 0, 0, 7); g.fill(); }
+    }
+    // the beams along the rows and columns of each lantern
+    for (let i = 0; i < N * N; i++) {
+      if (wall[i] || mark[i] !== 1) continue;
+      const x = gx + (i % N + 0.5) * cs, y = gy + (((i / N) | 0) + 0.5) * cs;
+      RAYS[i].forEach((ray, d) => {
+        if (!ray.length) return;
+        const j = ray[ray.length - 1], ex = gx + (j % N + 0.5) * cs, ey = gy + (((j / N) | 0) + 0.5) * cs;
+        const gr = g.createLinearGradient(x, y, ex, ey); gr.addColorStop(0, bad.has(i) ? '#ff4d5e66' : '#ffc84066'); gr.addColorStop(1, '#ffc84000');
+        g.strokeStyle = gr; g.lineWidth = cs * 0.22; g.lineCap = 'round'; g.beginPath(); g.moveTo(x, y); g.lineTo(ex, ey); g.stroke(); g.lineCap = 'butt';
+      });
+    }
+    g.strokeStyle = '#00000018'; g.lineWidth = 1; g.beginPath(); for (let k = 1; k < N; k++) { g.moveTo(gx + k * cs, gy); g.lineTo(gx + k * cs, gy + N * cs); g.moveTo(gx, gy + k * cs); g.lineTo(gx + N * cs, gy + k * cs); } g.stroke();
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const i = r * N + c, x = gx + (c + 0.5) * cs, y = gy + (r + 0.5) * cs;
+      if (wall[i]) {
+        if (num[i] >= 0) { const n = near(i); house(x, y, cs, num[i], badNum.has(i) || n > num[i] ? -1 : n === num[i] ? 1 : 0, i); }
+        else fir(x, y, cs);
+        continue;
+      }
+      const wave = state === 'won' ? Math.max(0, Math.sin(won * 6 - (r + c) * 0.6)) * 0.12 : 0;
+      if (mark[i] === 1) lantern(x, y, cs, 1 + pop[i] * 0.2 + wave, given.includes(i), bad.has(i));
+      else if (mark[i] === 2) { g.fillStyle = lit[i] ? '#b08a3a' : '#c9d6ea'; g.beginPath(); g.arc(x, y, Math.max(2.5, cs * 0.07), 0, 7); g.fill(); }
+    }
+    for (const f of flashes) { const x = gx + (f.i % N) * cs, y = gy + ((f.i / N) | 0) * cs; g.strokeStyle = `rgba(255, 210, 63, ${1 - f.t})`; g.lineWidth = 4; g.strokeRect(x + 2, y + 2, cs - 4, cs - 4); }
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, 2.4, 0, 7); g.fill(); } g.globalAlpha = 1;
+    // after the win: sparkles over the lit park
+    if (state === 'won') { g.font = '18px system-ui'; g.textAlign = 'center'; for (let i = 0; i < 24; i++) { const x = ((i * 97) % W), y = ((i * 53 + won * (60 + (i % 4) * 20)) % (H + 40)) - 20; g.globalAlpha = Math.min(1, won); g.fillStyle = ['#ffd23f', '#ff8a2b', '#fff6c8', '#5db8ff'][i % 4]; g.fillText('✦', x + Math.sin(won + i) * 12, y); } g.globalAlpha = 1; }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '', paths = wall.filter((w) => !w).length, lighted = lit.filter((v, i) => v && !wall[i]).length;
+    g.fillText(`💡 ${lighted} из ${paths} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.4) {
+      const a = Math.min(1, (2.4 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = ty + 62;
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 20); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 20); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; layout(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'fonariki',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🏮 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  function cellAt(x, y) { const c = Math.floor((x - gx) / cs), r = Math.floor((y - gy) / cs); return c >= 0 && r >= 0 && c < N && r < N ? r * N + c : -1; }
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0 || wall[i] || given.includes(i)) return;
+    // a tap cycles empty → lantern → dot → empty; dragging puts dots along the way
+    drag = { id: e.pointerId, from: i, moved: false, seen: new Set([i]) };
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0 || drag.seen.has(i)) return;
+    if (!drag.moved) { drag.moved = true; if (mark[drag.from] === 0) setMark(drag.from, 2); }
+    drag.seen.add(i); if (state === 'play' && !wall[i] && mark[i] === 0) setMark(i, 2);
+  });
+  const up = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag; drag = null;
+    if (d.moved || state !== 'play') return;
+    setMark(d.from, (mark[d.from] + 1) % 3);
+  };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', () => { drag = null; });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play' && e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('fonariki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // #preview: a 7×7 park with most of its lanterns lit, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(5); msg = null;
+    let k = 0; for (let i = 0; i < N * N; i++) if (sol[i] && !wall[i] && !mark[i] && k++ % 4 !== 3) mark[i] = 1;
+    check(); played = 41;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__fonariki = { get state() { return state; }, get N() { return N; }, get sol() { return sol; }, get wall() { return wall; }, get num() { return num; }, get given() { return given; }, get mark() { return mark; }, get lit() { return lit; }, get bad() { return bad; }, get badNum() { return badNum; }, get cell() { return [gx, gy, cs]; }, setMark, hint, load, begin, cellAt, generate: (seed, n, lv = 5) => { N = n; return generate(seed, lv); }, solve: (wl, nm, giv, lim) => { makeRays(wl); return solve(wl, nm, giv, lim); }, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

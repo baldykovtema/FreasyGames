@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="biatlon"></script>
+<script src="../shared/fx.js" data-mute="biatlon-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Биатлон — FreasyGames</title>
+<meta name="description" content="Биатлон на FreasyGames: спринт на три круга против Лисы, Волка и Мишки. Толкайся палками в ритм — левой, правой, — не загоняй пульс и попадай по мишеням на огневом рубеже лёжа и стоя. Каждый промах — штрафной круг.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🎿 Новая игра</div>
+    <h1><span>Биатлон</span></h1>
+    <p>Спринт на три круга против Лисы, Волка и Мишки. Толкайся палками по очереди — левой, правой, левой, — и лыжник разгонится. Слишком частые толчки загоняют пульс, а с высоким пульсом и бежится хуже, и стреляется.</p>
+    <p>После первого круга — стрельба лёжа, после второго — стоя. Прицел дрожит в такт дыханию: подожди, пока он успокоится, и жми. Каждый промах — штрафной круг.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · лучшее время: <b id="timeStart">—</b></p>
+    <button class="play" id="go" type="button">На старт ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажимай по очереди слева и справа (или ← →, A D) · на рубеже — нажми куда угодно или пробел, чтобы выстрелить</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Финиш</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Место: <b id="placeOver">1</b> · время: <b id="timeOver">0:00</b> · попаданий: <b id="hitsOver">0</b> из 10</p>
+    <p>Рекорд: <b id="bestOver">0</b> · лучшее время: <b id="bestTimeOver">—</b></p>
+    <button class="play" id="again" type="button">Ещё гонка ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // The race: lap 1, prone shooting, penalty loops, lap 2, standing shooting, penalty loops, lap 3.
+  const LAP = 300, PEN = 60, VMAX = 9;
+  const SEGS = ['ski', 'range', 'pen', 'ski', 'range', 'pen', 'ski'];
+  const RIVALS = [
+    { name: 'Лиса', face: '🦊', bib: '#ff8a2b', base: 7.1, aim: 0.8, rest: [14, 19] },
+    { name: 'Волк', face: '🐺', bib: '#8a9ab8', base: 7.5, aim: 0.72, rest: [13, 17] },
+    { name: 'Мишка', face: '🐻', bib: '#8a5a2b', base: 6.8, aim: 0.9, rest: [16, 21] },
+  ];
+
+  let best = +store.get('biatlon-best', 0) || 0, bestTime = +store.get('biatlon-best-time', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('biatlon-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('biatlon-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, S = 30;
+  // me / rivals: {seg, s (metres into the segment), v, pen (penalty loops to run), hits, done, time}
+  let state = 'start', me = null, rivals = [], raceT = 0, goT = 0, pulse = 0, lastPush = -9, lastSide = -1, legs = 0, stride = 0;
+  let range = null, parts = [], pops = [], msg = null, time = 0, score = 0, place = 1, endT = 0, flash = 0;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const sfx = {
+    push: (q) => noise(0.09, 0.08 + q * 0.08, 1400 + q * 900, 'bandpass'),
+    beep: (hi) => tone(hi ? 1046 : 523, hi ? 0.35 : 0.15, 'square', 0.04),
+    shot: () => { noise(0.18, 0.5, 2400, 'highpass'); noise(0.3, 0.3, 300); },
+    hit: () => tone(1318, 0.08, 'triangle', 0.05),
+    miss: () => tone(196, 0.18, 'square', 0.03, 0.8),
+    stumble: () => tone(150, 0.12, 'sawtooth', 0.03, 0.7),
+    lap: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    finish: (p) => (p === 1 ? [0, 4, 7, 12, 16, 19, 24] : [0, 4, 7, 12]).forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.18, 'triangle', 0.05, 1, i * 0.08)),
+  };
+
+  // ——— The course ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // the height of the track along a lap (metres); the penalty loop is nearly flat
+  const hAt = (x) => 3 * Math.sin(x / LAP * 6.283 * 2) + 1.4 * Math.sin(x / LAP * 6.283 * 5 + 1);
+  const slopeAt = (x) => 3 * 6.283 * 2 / LAP * Math.cos(x / LAP * 6.283 * 2) + 1.4 * 6.283 * 5 / LAP * Math.cos(x / LAP * 6.283 * 5 + 1);
+  const segLen = (r) => SEGS[r.seg] === 'ski' ? LAP : SEGS[r.seg] === 'pen' ? r.pen * PEN : 0;
+  const lapOf = (r) => Math.min(3, Math.floor(r.seg / 3) + 1);
+  // how far along the race a skier is, to rank them while running
+  const progress = (r) => r.done ? 1e7 - r.time : r.seg * 1000 + (SEGS[r.seg] === 'range' ? (r.shots || 0) * 150 : r.s / Math.max(1, segLen(r)) * 999);
+  function racer(extra) { return Object.assign({ seg: 0, s: 0, v: 0, pen: 0, hits: 0, done: false, time: 0, shots: 0, rangeT: 0 }, extra); }
+
+  function nextSeg(r) {
+    r.seg++; r.s = 0;
+    if (r.seg >= SEGS.length) { r.done = true; r.time = raceT; if (r === me) finish(); return; }
+    const kind = SEGS[r.seg];
+    if (kind === 'pen' && !r.pen) { nextSeg(r); return; }
+    if (kind === 'range') {
+      r.pen = 0; r.shots = 0;
+      if (r === me) enterRange(); else { r.rangeT = rnd(...r.rest); r.shots = 0; r.shotT = r.rangeT / 6; }
+    }
+    if (kind === 'ski' && r === me) { sfx.lap(); say(`Круг ${lapOf(me)}`, '#ffffff', lapOf(me) === 3 ? 'последний круг!' : ''); }
+    if (kind === 'pen' && r === me) say(me.pen === 1 ? 'Штрафной круг' : `Штрафных кругов: ${me.pen}`, '#ff9a9a', `${me.pen * PEN} м`);
+  }
+  function stepRival(r, dt) {
+    if (r.done) return;
+    if (SEGS[r.seg] === 'range') {
+      // the rival lies down, breathes and fires five shots in its own time
+      r.rangeT -= dt; r.shotT -= dt;
+      if (r.shotT <= 0 && r.shots < 5) { r.shots++; r.shotT = rnd(1.8, 3.4); if (Math.random() < r.aim) r.hits++; else r.pen++; }
+      if (r.rangeT <= 0 && r.shots >= 5) nextSeg(r);
+      return;
+    }
+    const sl = SEGS[r.seg] === 'ski' ? slopeAt(r.s) : 0;
+    r.v = r.base * clamp(1 - sl * 3.2, 0.55, 1.45) * (0.96 + 0.08 * Math.sin(raceT * 0.7 + r.base * 9));
+    r.s += r.v * dt;
+    if (r.s >= segLen(r)) nextSeg(r);
+  }
+
+  // ——— Game ———
+  function reset() {
+    me = racer({ name: 'Ты', bib: '#3a6bff' });
+    rivals = RIVALS.map((p) => racer(Object.assign({}, p)));
+    raceT = 0; goT = 2.4; pulse = 0.1; lastPush = -9; lastSide = -1; legs = 0; stride = 0; range = null; parts = []; pops = []; msg = null; score = 0; place = 1; endT = 0; flash = 0;
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function start() { unlockAudio(); reset(); state = 'ski'; $('start').hidden = true; $('over').hidden = true; say('На старт!', '#ffffff', 'толкайся слева и справа по очереди'); }
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}.${Math.floor(s * 10) % 10}`;
+  // a push with a pole: alternate sides in an easy rhythm for the best glide
+  function push(side) {
+    if (state !== 'ski' || goT > 0) return;
+    const gap = time - lastPush; let q;
+    if (side === lastSide) { q = 0.25; if (gap > 0.25) { sfx.stumble(); pops.push({ x: 0, y: -1.8, text: 'сбился', color: '#ff9a9a', t: 0 }); } }
+    else if (gap < 0.2) q = 0.45; else if (gap < 0.65) q = 1; else q = 0.85;
+    if (pulse > 0.85) q *= 0.6;
+    lastPush = time; lastSide = side; legs = side ? 1 : -1;
+    me.v = Math.min(13, me.v + 1.25 * q * Math.max(0, 1 - me.v / VMAX));
+    pulse = Math.min(1, pulse + 0.045 + (gap < 0.2 ? 0.04 : 0));
+    sfx.push(q);
+    for (let k = 0; k < 4; k++) parts.push({ x: me.s - 0.6 + rnd(-0.3, 0.3), y: 0, vx: -rnd(0.5, 2), vy: rnd(0.5, 2), t: 0, life: rnd(0.3, 0.6), c: '#ffffff' });
+  }
+  // ——— The range: five targets, the sight wobbles with every breath ———
+  function enterRange() {
+    const standing = me.seg === 4;
+    range = { standing, shots: [], t: 0, aim: 0, sx: -2, sy: 0.6, cool: 1.2, out: 0 };
+    me.v = 0; state = 'range';
+    say(standing ? 'Стрельба стоя' : 'Стрельба лёжа', '#ffd23f', 'жди, пока прицел успокоится');
+  }
+  const R_HIT = () => (range.standing ? 0.42 : 0.27);
+  const wobble = () => (0.1 + pulse * 0.75) * (range.standing ? 1.7 : 1);
+  function sight() {
+    const a = wobble(), t = range.t;
+    return [range.sx + a * (Math.sin(t * 1.7) * 0.8 + Math.sin(t * 3.1 + 1) * 0.35), range.sy + a * (Math.sin(t * 2.3 + 0.5) * 0.8 + Math.sin(t * 4.1) * 0.3)];
+  }
+  function fire() {
+    if (state !== 'range' || range.cool > 0 || range.shots.length >= 5) return;
+    const k = range.shots.length, [x, y] = sight(), hit = Math.hypot(x - (k - 2), y) < R_HIT();
+    range.shots.push({ hit, x, y }); range.cool = 0.45; me.shots = range.shots.length;
+    sfx.shot(); flash = 1; pulse = Math.max(0, pulse - 0.02);
+    if (hit) { me.hits++; setTimeout(() => sfx.hit(), 120); } else { me.pen++; setTimeout(() => sfx.miss(), 120); }
+    if (range.shots.length >= 5) { range.out = 1.1; const n = range.shots.filter((s) => s.hit).length; say(n === 5 ? 'Чисто!' : `${n} из 5`, n === 5 ? '#5df2a5' : '#ffd23f', n === 5 ? 'без штрафных кругов' : `штрафных кругов: ${5 - n}`); }
+  }
+  function finish() {
+    state = 'done'; endT = 1.6;
+    // let the rivals run out their race to know the places
+    for (let k = 0; k < 6000 && rivals.some((r) => !r.done); k++) { raceT += 0.05; for (const r of rivals) stepRival(r, 0.05); }
+    raceT = me.time;
+    place = 1 + rivals.filter((r) => r.time < me.time).length;
+    score = me.hits * 60 + [400, 250, 150, 50][place - 1] + Math.max(0, Math.round((300 - me.time) * 4));
+    sfx.finish(place); if (place === 1) FX.win();
+    say(place === 1 ? 'Победа!' : `Место ${place}`, place === 1 ? '#ffd23f' : '#ffffff', clock(me.time));
+  }
+  function over() {
+    state = 'over';
+    const t10 = Math.round(me.time * 10), run = { new_score: score, new_time: t10 }, record = score > best;
+    if (record) { best = score; store.set('biatlon-best', best); runs.score = run; setTimeout(() => FX.record(), 400); }
+    if (!bestTime || t10 < bestTime) { bestTime = t10; store.set('biatlon-best-time', bestTime); runs.time = run; }
+    store.set('biatlon-runs', JSON.stringify(runs));
+    lb.submit(run);
+    $('final').textContent = score;
+    $('overWhy').textContent = place === 1 ? 'Победа!' : 'Финиш';
+    $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('placeOver').textContent = place; $('timeOver').textContent = clock(me.time); $('hitsOver').textContent = me.hits;
+    showBests(); $('over').hidden = false;
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; flash = Math.max(0, flash - dt * 4);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy -= 6 * dt; } parts = parts.filter((p) => p.t < p.life);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    if (state === 'done') { endT -= dt; legs *= 0.9; if (me.v > 0) { me.v = Math.max(0, me.v - 3 * dt); me.s += me.v * dt; } if (endT <= 0) over(); return; }
+    if (state !== 'ski' && state !== 'range') return;
+    if (goT > 0) {
+      const was = goT; goT -= dt;
+      for (const k of [1.8, 1.2, 0.6]) if (was > k && goT <= k) sfx.beep(false);
+      if (goT <= 0) { sfx.beep(true); say('Марш!', '#5df2a5', ''); }
+      return;
+    }
+    raceT += dt;
+    for (const r of rivals) stepRival(r, dt);
+    if (state === 'range') {
+      range.t += dt; range.cool -= dt; pulse = Math.max(0, pulse - 0.16 * dt);
+      // the sight slides over to the next target
+      const k = Math.min(4, range.shots.length) - 2; range.sx += (k - range.sx) * Math.min(1, dt * 5); range.sy += (0 - range.sy) * Math.min(1, dt * 5);
+      if (range.out > 0) { range.out -= dt; if (range.out <= 0) { state = 'ski'; range = null; me.v = 2.5; nextSeg(me); } }
+    } else {
+      // gliding: the snow and the air slow the skier, hills pull back or roll forward
+      const sl = SEGS[me.seg] === 'ski' ? slopeAt(me.s) : 0;
+      me.v -= (0.35 + 0.012 * me.v * me.v) * dt + 9.8 * sl * 0.5 * dt;
+      me.v = clamp(me.v, 0, 13);
+      me.s += me.v * dt; stride += me.v * dt; legs *= Math.pow(0.04, dt);
+      pulse = Math.max(0.05, pulse - 0.12 * dt);
+      if (me.s >= segLen(me)) nextSeg(me);
+    }
+    if (!me.done) place = 1 + rivals.filter((r) => progress(r) > progress(me)).length;
+  }
+
+  // ——— Drawing ———
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  // where the snow is under the camera: the skier stands at a third of the screen
+  const baseY = () => H * 0.66;
+  const camS = () => (me ? me.s : 0);
+  const onPen = () => me && SEGS[me.seg] === 'pen';
+  const groundH = (s) => (onPen() ? 0.4 * Math.sin(s * 0.2) : hAt(((s % LAP) + LAP) % LAP));
+  const PX = (s) => W * 0.34 + (s - camS()) * S;
+  const PY = (s) => baseY() - (groundH(s) - groundH(camS())) * S * 1.8;
+  function skier(x, y, ang, phase, bib, face, scale = 1, push = 0) {
+    g.save(); g.translate(x, y); g.rotate(ang); g.scale(scale, scale);
+    const s = S * 0.9, sw = Math.sin(phase) * 0.35;
+    // skis
+    g.strokeStyle = '#1d2a55'; g.lineWidth = Math.max(2, s * 0.08); g.lineCap = 'round';
+    for (const k of [-1, 1]) { const off = k * sw * s * 0.9; g.beginPath(); g.moveTo(-s * 0.9 + off, 0); g.lineTo(s * 1.0 + off, 0); g.stroke(); g.beginPath(); g.moveTo(s * 1.0 + off, 0); g.quadraticCurveTo(s * 1.15 + off, -s * 0.02, s * 1.18 + off, -s * 0.12); g.stroke(); }
+    // legs, body leaning forward, arms with poles
+    g.strokeStyle = '#2b2d3d'; g.lineWidth = s * 0.16;
+    const hip = [-s * 0.05, -s * 0.85];
+    for (const k of [-1, 1]) { const fx = k * sw * s * 0.9; g.beginPath(); g.moveTo(hip[0], hip[1]); g.lineTo(fx * 0.6 + s * 0.08, -s * 0.42); g.lineTo(fx, -s * 0.04); g.stroke(); }
+    g.strokeStyle = bib; g.lineWidth = s * 0.3; g.beginPath(); g.moveTo(hip[0], hip[1]); g.lineTo(s * 0.28, -s * 1.5); g.stroke();
+    g.fillStyle = '#ffffff'; g.fillRect(s * 0.02, -s * 1.32, s * 0.2, s * 0.22);
+    // the rifle on the back
+    g.strokeStyle = '#4a3020'; g.lineWidth = s * 0.07; g.beginPath(); g.moveTo(-s * 0.15, -s * 1.05); g.lineTo(s * 0.45, -s * 1.75); g.stroke();
+    const arm = push ? -0.9 : Math.sin(phase) * 0.9;
+    for (const k of [-1, 1]) {
+      const a = k * arm, hx = s * 0.36 + Math.sin(a) * s * 0.5, hy = -s * 1.35 + Math.cos(a) * s * 0.35;
+      g.strokeStyle = bib; g.lineWidth = s * 0.12; g.beginPath(); g.moveTo(s * 0.3, -s * 1.42); g.lineTo(hx, hy); g.stroke();
+      g.strokeStyle = '#c8cfdd'; g.lineWidth = Math.max(1.5, s * 0.04); g.beginPath(); g.moveTo(hx, hy - s * 0.05); g.lineTo(hx - s * 0.45 - Math.sin(a) * s * 0.3, -s * 0.02); g.stroke();
+    }
+    g.lineCap = 'butt';
+    if (face) { g.font = `${Math.round(s * 0.62)}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(face, s * 0.36, -s * 1.78); }
+    else {
+      g.fillStyle = '#f1c7a3'; g.beginPath(); g.arc(s * 0.36, -s * 1.75, s * 0.22, 0, 7); g.fill();
+      g.fillStyle = '#e0303f'; g.beginPath(); g.arc(s * 0.36, -s * 1.8, s * 0.23, Math.PI, 0); g.fill(); g.fillStyle = '#ffffff'; g.beginPath(); g.arc(s * 0.36, -s * 2.05, s * 0.08, 0, 7); g.fill();
+      g.fillStyle = '#ffd23f'; g.fillRect(s * 0.42, -s * 1.8, s * 0.18, s * 0.07);
+    }
+    g.restore();
+  }
+  function drawSki() {
+    // a sunny frosty day: blue sky, white mountains, the forest and the track
+    const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#3f7fd6'); sky.addColorStop(0.55, '#9cc8f2'); sky.addColorStop(1, '#e8f3ff'); g.fillStyle = sky; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#fff6c8'; g.beginPath(); g.arc(W * 0.82, H * 0.14, 34, 0, 7); g.fill();
+    const cs = camS();
+    // mountains: sharp peaks with snowy caps, sliding slowly behind
+    const tri = (v) => Math.abs((((v % 2) + 2) % 2) - 1);
+    const peak = (wx, k) => 0.6 * tri(wx * 0.16 + k * 30) + 0.4 * tri(wx * 0.37 + k * 70 + 0.3);
+    const layer = (k, col, cap, amp, base) => {
+      const pts = []; for (let x = -20; x <= W + 20; x += 10) pts.push([x, base - amp * peak(x / S + cs * k, k)]);
+      g.fillStyle = col; g.beginPath(); g.moveTo(-20, H); for (const [x, y] of pts) g.lineTo(x, y); g.lineTo(W + 20, H); g.fill();
+      if (cap) { g.fillStyle = cap; g.beginPath(); g.moveTo(-20, base - amp * 0.6); for (const [x, y] of pts) g.lineTo(x, Math.min(y, base - amp * 0.6)); g.lineTo(W + 20, base - amp * 0.6); g.fill(); }
+    };
+    layer(0.05, '#8fa9d4', '#f4f8ff', H * 0.34, H * 0.56); layer(0.15, '#b7cbe8', '#ffffff', H * 0.2, H * 0.6);
+    // the forest behind the track
+    const P = 0.45, D = 1.7, k0 = Math.floor((cs * P - W * 0.34 / S) / D) - 1;
+    for (let k = k0; k < k0 + W / (S * D) + 3; k++) {
+      const x = W * 0.34 + (k * D - cs * P) * S, h = (0.8 + hash(k) * 0.7) * S * 1.6, y = H * 0.6 - hash(k * 3) * 10;
+      g.fillStyle = '#2a6150'; g.beginPath(); g.moveTo(x, y - h); g.lineTo(x - h * 0.32, y); g.lineTo(x + h * 0.32, y); g.fill();
+      g.fillStyle = '#ffffffcc'; g.beginPath(); g.moveTo(x, y - h); g.lineTo(x - h * 0.12, y - h * 0.6); g.lineTo(x + h * 0.12, y - h * 0.6); g.fill();
+    }
+    // the snow and the ski tracks
+    g.fillStyle = '#f2f7fd'; g.beginPath(); g.moveTo(0, H);
+    const s0 = cs - W * 0.34 / S - 1, s1 = cs + W * 0.66 / S + 1;
+    for (let s = s0; s <= s1; s += 0.5) g.lineTo(PX(s), PY(s));
+    g.lineTo(W, H); g.fill();
+    g.strokeStyle = '#c9d9ee'; g.lineWidth = 2; for (const dy of [3, 9]) { g.beginPath(); for (let s = s0; s <= s1; s += 0.5) { const x = PX(s), y = PY(s) + dy; s === s0 ? g.moveTo(x, y) : g.lineTo(x, y); } g.stroke(); }
+    g.fillStyle = '#dde8f5'; for (let s = Math.floor(s0); s < s1; s++) if (hash(s) < 0.15) { g.beginPath(); g.ellipse(PX(s), PY(s) + 24 + hash(s * 3) * 30, S * 0.6, 5, 0, 0, 7); g.fill(); }
+    // distance flags every 50 m, the range and the finish on the main loop
+    if (!onPen()) for (let m = Math.ceil(s0 / 50) * 50; m < s1; m += 50) {
+      const x = PX(m), y = PY(m), lapM = ((m % LAP) + LAP) % LAP;
+      if (lapM === 0) {
+        // the stadium gate: the shooting range or the finish
+        g.fillStyle = '#e0303f'; g.fillRect(x - 3, y - S * 3.4, 6, S * 3.4); g.fillRect(x + S * 4 - 3, y - S * 3.4, 6, S * 3.4);
+        g.fillStyle = '#ffffff'; rr(x - 6, y - S * 3.9, S * 4 + 12, S * 0.8, 6); g.fill();
+        g.fillStyle = '#1d2a55'; g.font = `800 ${Math.round(S * 0.45)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        const label = m >= LAP / 2 ? (me.seg === 6 ? 'ФИНИШ' : 'ОГНЕВОЙ РУБЕЖ') : me.seg === 0 ? 'СТАРТ' : `КРУГ ${lapOf(me)}`;
+        g.fillText(label, x + S * 2, y - S * 3.5);
+      } else { g.fillStyle = '#3a6bff'; g.fillRect(x - 1, y - S * 1.2, 2, S * 1.2); g.fillStyle = '#ffd23f'; g.beginPath(); g.moveTo(x + 1, y - S * 1.2); g.lineTo(x + S * 0.5, y - S * 1.05); g.lineTo(x + 1, y - S * 0.9); g.fill(); g.fillStyle = '#1d2a55'; g.font = `800 ${Math.round(S * 0.32)}px Manrope, system-ui`; g.textAlign = 'center'; g.fillText(`${lapM}`, x, y - S * 1.4); }
+    }
+    if (onPen()) { g.fillStyle = '#ff4d5e'; for (let m = Math.ceil(s0 / 10) * 10; m < s1; m += 10) { const x = PX(m), y = PY(m); g.fillRect(x - 2, y - S * 0.7, 4, S * 0.7); } }
+    // rivals on the same stretch
+    for (const r of rivals) {
+      if (r.done || r.seg !== me.seg || SEGS[r.seg] === 'range') continue;
+      const x = PX(r.s); if (x < -60 || x > W + 60) continue;
+      const ang = -Math.atan(slopeAt(r.s) * 1.8 * (onPen() ? 0 : 1));
+      skier(x, PY(r.s) + 6, ang, raceT * r.v * 1.4 + r.base * 3, r.bib, r.face, 0.92);
+    }
+    const ang = -Math.atan((onPen() ? 0 : slopeAt(me.s)) * 1.8);
+    skier(PX(me.s), PY(me.s), ang, stride * 1.4, me.bib, null, 1, legs !== 0 && Math.abs(legs) > 0.4);
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(PX(p.x), PY(p.x) - p.y * S, 2.2, 0, 7); g.fill(); } g.globalAlpha = 1;
+  }
+  function drawRange() {
+    // the view through the scope: the range in the snow, five targets, the sight trembling
+    const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#5a8fd8'); sky.addColorStop(1, '#dbeafb'); g.fillStyle = sky; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#2a6150'; for (let k = 0; k < 16; k++) { const x = (k + 0.5) * W / 16, h = H * (0.18 + hash(k) * 0.1); g.beginPath(); g.moveTo(x, H * 0.42 - h); g.lineTo(x - h * 0.3, H * 0.42); g.lineTo(x + h * 0.3, H * 0.42); g.fill(); }
+    g.fillStyle = '#f2f7fd'; g.fillRect(0, H * 0.42, W, H);
+    const u = Math.min(W / 6.5, H / 4.5), cx = W / 2, cy = H * 0.45;
+    // the target board
+    g.fillStyle = '#d9dee8'; rr(cx - u * 2.9, cy - u * 0.75, u * 5.8, u * 1.5, 10); g.fill();
+    g.fillStyle = '#ffffff'; rr(cx - u * 2.8, cy - u * 0.65, u * 5.6, u * 1.3, 8); g.fill();
+    for (let k = 0; k < 5; k++) {
+      const x = cx + (k - 2) * u, shot = range.shots[k];
+      g.fillStyle = '#1b1d2b'; g.beginPath(); g.arc(x, cy, u * 0.42, 0, 7); g.fill();
+      if (!range.standing) { g.strokeStyle = '#ffffff55'; g.lineWidth = 1.5; g.beginPath(); g.arc(x, cy, u * R_HIT(), 0, 7); g.stroke(); }
+      // a hit target flips white
+      if (shot && shot.hit) { g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x, cy, u * 0.4, 0, 7); g.fill(); g.strokeStyle = '#c9d2e0'; g.lineWidth = 2; g.stroke(); }
+      if (shot && !shot.hit) { g.fillStyle = '#ff4d5e'; g.beginPath(); g.arc(cx + shot.x * u, cy + shot.y * u, 4, 0, 7); g.fill(); }
+    }
+    // the lamps under the board
+    for (let k = 0; k < 5; k++) { const sh = range.shots[k]; g.fillStyle = !sh ? '#3a3f55' : sh.hit ? '#5df2a5' : '#ff4d5e'; g.beginPath(); g.arc(cx + (k - 2) * u * 0.5, cy + u * 1.05, u * 0.1, 0, 7); g.fill(); }
+    // the scope: dark around a round view, crosshairs
+    const [sx, sy] = sight(), px = cx + sx * u, py = cy + sy * u, rad = u * 1.25;
+    g.fillStyle = '#0b0c18e8'; g.beginPath(); g.rect(0, 0, W, H); g.moveTo(px + rad, py); g.arc(px, py, rad, 0, Math.PI * 2, true); g.fill('evenodd');
+    g.strokeStyle = '#0b0c18'; g.lineWidth = 6; g.beginPath(); g.arc(px, py, rad, 0, 7); g.stroke();
+    g.strokeStyle = '#1b1d2bcc'; g.lineWidth = 2; g.beginPath(); g.moveTo(px - rad, py); g.lineTo(px - 8, py); g.moveTo(px + 8, py); g.lineTo(px + rad, py); g.moveTo(px, py - rad); g.lineTo(px, py - 8); g.moveTo(px, py + 8); g.lineTo(px, py + rad); g.stroke();
+    g.strokeStyle = '#e0303f'; g.lineWidth = 2; g.beginPath(); g.arc(px, py, 4, 0, 7); g.stroke();
+    if (flash > 0) { g.fillStyle = `rgba(255, 246, 200, ${flash * 0.35})`; g.fillRect(0, 0, W, H); }
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (state === 'range' && range) drawRange(); else drawSki();
+    if (state === 'start') return;
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    if (state !== 'range') for (const p of pops) { const x = PX(me.s), y = PY(me.s) + p.y * S - p.t * 30; g.globalAlpha = Math.min(1, (1.2 - p.t) * 3); g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeStyle = '#0b1e3a'; g.strokeText(p.text, x, y); g.fillStyle = p.color; g.fillText(p.text, x, y); }
+    g.globalAlpha = 1;
+    hud();
+    if (msg && msg.t < 2) {
+      const a = Math.min(1, (2 - msg.t) * 3), my = H * 0.3; g.globalAlpha = a; g.font = '800 28px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#0b1e3a'; g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 24); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 24); }
+      g.globalAlpha = 1;
+    }
+    if (goT > 0 && state === 'ski') { const n = Math.ceil(goT / 0.6) - 1; if (n >= 1 && n <= 3) { g.font = '800 72px Manrope, system-ui'; g.lineWidth = 8; g.strokeStyle = '#0b1e3a'; g.strokeText(n, W / 2, H * 0.5); g.fillStyle = '#ffd23f'; g.fillText(n, W / 2, H * 0.5); } }
+  }
+  function hud() {
+    const phone = W < 560, ty0 = phone ? 92 : 40;
+    g.fillStyle = '#1d1e31d9'; rr(W / 2 - 150, ty0 - 28, 300, 58, 16); g.fill();
+    g.textAlign = 'center'; g.font = '800 24px Manrope, system-ui'; g.fillStyle = '#ffffff'; g.fillText(clock(state === 'done' || state === 'over' ? me.time : raceT), W / 2, ty0);
+    g.font = '800 12px Manrope, system-ui'; g.fillStyle = '#bfe9ff';
+    const where = SEGS[me.seg] === 'pen' ? `штраф ${Math.max(0, Math.ceil(me.pen * PEN - me.s))} м` : SEGS[me.seg] === 'range' ? (range && range.standing ? 'стоя' : 'лёжа') : `круг ${lapOf(me)}/3 · ${Math.floor(me.s)} м`;
+    g.fillText(`${where} · место ${place}/4 · 🎯 ${me.hits}`, W / 2, ty0 + 20);
+    // the pulse: green is calm, red is out of breath
+    const bw = phone ? 120 : 160, bx = 16, by = H - 34;
+    g.fillStyle = '#1d1e31d9'; rr(bx - 6, by - 24, bw + 12, 40, 10); g.fill();
+    g.fillStyle = '#ffffff'; g.font = '800 11px Manrope, system-ui'; g.textAlign = 'left'; g.fillText(`❤ пульс ${Math.round(70 + pulse * 120)}`, bx, by - 8);
+    g.fillStyle = '#2a2c44'; rr(bx, by, bw, 8, 4); g.fill();
+    g.fillStyle = pulse > 0.85 ? '#ff4d5e' : pulse > 0.6 ? '#ffd23f' : '#5df2a5'; rr(bx, by, Math.max(4, bw * pulse), 8, 4); g.fill();
+    // the speed
+    if (state === 'ski') { g.textAlign = 'right'; g.fillStyle = '#1d1e31d9'; rr(W - 106, by - 24, 96, 40, 10); g.fill(); g.fillStyle = '#ffffff'; g.font = '800 18px Manrope, system-ui'; g.fillText(`${Math.round(me.v * 3.6)}`, W - 50, by + 6); g.font = '800 11px Manrope, system-ui'; g.fillStyle = '#bfe9ff'; g.fillText('км/ч', W - 16, by + 6); }
+    // which pole is next: a hint at the sides of the screen
+    if (state === 'ski' && goT <= 0) {
+      g.textAlign = 'center'; g.font = '800 15px Manrope, system-ui';
+      for (const side of [0, 1]) {
+        const next = lastSide !== side, x = side ? W - 46 : 46, y = H * 0.55;
+        g.globalAlpha = next ? 0.85 : 0.3; g.fillStyle = '#1d1e31'; g.beginPath(); g.arc(x, y, 26, 0, 7); g.fill();
+        g.fillStyle = next ? '#ffd23f' : '#ffffff'; g.fillText(side ? '▶' : '◀', x, y + 5);
+      }
+      g.globalAlpha = 1;
+    }
+    // the standings at the range
+    if (state === 'range') {
+      g.textAlign = 'left'; g.font = '800 12px Manrope, system-ui';
+      const list = [me, ...rivals].slice().sort((a, b) => progress(b) - progress(a));
+      list.forEach((r, k) => { const y = ty0 + 52 + k * 18; g.fillStyle = r === me ? '#ffd23f' : '#ffffff'; g.fillText(`${k + 1}. ${r.face || '⛷'} ${r.name}`, 14, y); });
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; S = clamp(Math.min(W / 20, H / 14), 20, 44); }
+  function showBests() { const t = bestTime ? clock(bestTime / 10) : '—'; $('bestStart').textContent = $('bestOver').textContent = best; $('timeStart').textContent = $('bestTimeOver').textContent = t; }
+
+  const lb = FreasyLeaderboard({
+    key: 'biatlon',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну гонку: попадания, место и время.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'time', title: 'Время', column: 'best_time', order: 'asc', note: 'Самый быстрый спринт на три круга со стрельбой.', format: (v) => clock(v / 10) },
+    ],
+    bests: () => [runs.score, runs.time].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: left and right halves of the screen are the two poles; at the range, any tap fires ———
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (lb.isOpen()) return;
+    if (state === 'ski') push(e.clientX > W / 2 ? 1 : 0);
+    else if (state === 'range') fire();
+  });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (e.repeat) { if (state === 'ski' || state === 'range') e.preventDefault(); return; }
+    if (state === 'ski') {
+      const side = { ArrowLeft: 0, KeyA: 0, KeyZ: 0, ArrowRight: 1, KeyD: 1, KeyX: 1 }[e.code];
+      if (side !== undefined) { e.preventDefault(); push(side); return; }
+    }
+    if (state === 'range' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowUp')) { e.preventDefault(); fire(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('biatlon-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset();
+  // #preview: the second lap on a sunny day, the Fox just ahead and the Wolf behind, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); msg = null; goT = 0;
+    me.seg = 3; me.s = 112; me.v = 7.4; me.hits = 4; raceT = 83.6; pulse = 0.48; lastSide = 0; stride = 3;
+    rivals[0].seg = 3; rivals[0].s = 117.5; rivals[1].seg = 3; rivals[1].s = 107.5; rivals[2].seg = 2; rivals[2].pen = 1; rivals[2].s = 30;
+    place = 2;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__biatlon = { get state() { return state; }, get me() { return me; }, get rivals() { return rivals; }, get range() { return range; }, get pulse() { return pulse; }, set pulse(v) { pulse = v; }, get place() { return place; }, get score() { return score; }, get raceT() { return raceT; }, sight: () => range && sight(), push, fire, start, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

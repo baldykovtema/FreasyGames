@@ -953,5 +953,21 @@ FreasyI18n.add({
 "Играть: Ледокол 3D": "Play: Icebreaker 3D",
 "Свитер 3D": "Sweater 3D",
 "Объёмный вязаный свитер висит на вешалке в уютной комнате: трещит камин, мигает ёлка, за окном идёт снег, а каждая петля узора — настоящая. Те же уровни и звёзды, что в 2D.": "A 3D knitted sweater hangs on a hanger in a cosy room: the fire crackles, the tree twinkles, snow falls outside the window, and every stitch of the pattern is real. The same levels and stars as in 2D.",
-"Играть: Свитер 3D": "Play: Sweater 3D"
+"Играть: Свитер 3D": "Play: Sweater 3D",
+"80 бесплатных игр": "80 free games",
+"Биатлон": "Biathlon",
+"Скриншот Биатлона: солнечная лыжная трасса среди заснеженных гор и ёлок, лыжник в синем комбинезоне идёт за Лисой, позади Волк": "Biathlon screenshot: a sunny ski track among snowy mountains and fir trees, a skier in a blue suit following the Fox, with the Wolf behind",
+"Спринт на три круга против Лисы, Волка и Мишки. Толкайся палками в ритм, не загоняй пульс и попадай по мишеням лёжа и стоя — каждый промах стоит штрафного круга.": "A three-lap sprint against the Fox, the Wolf and the Bear. Push with your poles in rhythm, keep your pulse down and hit the targets lying and standing — every miss costs a penalty loop.",
+"Открыть Биатлон в новой вкладке": "Open Biathlon in a new tab",
+"Фонарики": "Lanterns",
+"Скриншот Фонариков: ночной заснеженный парк сверху, домики с числами и ёлки, фонари освещают дорожки тёплым светом": "Lanterns screenshot: a snowy park at night from above, little houses with numbers and fir trees, lanterns lighting the paths with a warm glow",
+"Расставь фонари в ночном парке так, чтобы светло стало на каждой дорожке. Фонари не должны светить друг на друга, а число на доме — сколько фонарей стоит рядом.": "Place lanterns in the park at night so that every path is lit. Lanterns mustn't shine on each other, and the number on a house says how many lanterns stand next to it.",
+"Открыть Фонарики в новой вкладке": "Open Lanterns in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже шестьдесят шесть игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Sixty-six games already, with more to come.",
+"Снегоуборка 3D": "Snowplow 3D",
+"Объёмный ночной город в метель: дома с горящими окнами, ёлка на площади, фонари на перекрёстках, а оранжевая снегоуборочная машина с мигалкой расчищает сугробы на улицах. Те же правила и рекорды, что в 2D.": "A 3D city at night in a blizzard: houses with lit windows, a tree on the square, street lamps at the crossings, and an orange snowplow with a flashing beacon clearing the drifts on the streets. The same rules and records as in 2D.",
+"Играть: Снегоуборка 3D": "Play: Snowplow 3D",
+"Городок 3D": "Snow Town 3D",
+"Объёмный снежный двор посреди ночного городка: башни складываются из настоящих снежных блоков с флажками, а вокруг стоят ребята с табличками. Те же уровни и звёзды, что в 2D.": "A 3D snowy yard in the middle of a little town at night: towers stack up from real snow blocks with flags on top, and kids with signs stand all around. The same levels and stars as in 2D.",
+"Играть: Городок 3D": "Play: Snow Town 3D"
 });
