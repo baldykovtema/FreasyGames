@@ -969,5 +969,14 @@ FreasyI18n.add({
 "Играть: Снегоуборка 3D": "Play: Snowplow 3D",
 "Городок 3D": "Snow Town 3D",
 "Объёмный снежный двор посреди ночного городка: башни складываются из настоящих снежных блоков с флажками, а вокруг стоят ребята с табличками. Те же уровни и звёзды, что в 2D.": "A 3D snowy yard in the middle of a little town at night: towers stack up from real snow blocks with flags on top, and kids with signs stand all around. The same levels and stars as in 2D.",
-"Играть: Городок 3D": "Play: Snow Town 3D"
+"Играть: Городок 3D": "Play: Snow Town 3D",
+"81 бесплатная игра": "81 free games",
+"Узоры": "Frost Patterns",
+"Скриншот Узоров: зимнее окно в деревянной раме, на стекле проступает симметричный морозный узор, а по краям записки с числами": "Frost Patterns screenshot: a winter window in a wooden frame, a symmetric frost pattern showing on the glass, with paper notes of numbers along the edges",
+"Японский кроссворд на зимнем окне: числа у рядов и столбцов говорят, сколько клеток инея идёт подряд. Закрась их — и проступит морозный узор, симметричный, как снежинка.": "A nonogram on a winter window: the numbers by the rows and columns say how many cells of frost run in a row. Fill them in — and a frost pattern shows up, symmetric like a snowflake.",
+"Открыть Узоры в новой вкладке": "Open Frost Patterns in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже шестьдесят семь игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Sixty-seven games already, with more to come.",
+"Фонарики 3D": "Lanterns 3D",
+"Объёмный ночной парк посреди заснеженного городка: домики с числами, ёлки в снегу, большая ёлка со звездой, а настоящие фонари на столбах заливают дорожки тёплым светом. Те же уровни и звёзды, что в 2D.": "A 3D park at night in the middle of a snowy town: little houses with numbers, snowy fir trees, a big tree with a star, and real lanterns on posts flooding the paths with warm light. The same levels and stars as in 2D.",
+"Играть: Фонарики 3D": "Play: Lanterns 3D"
 });

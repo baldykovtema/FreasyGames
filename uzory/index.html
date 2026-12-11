@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="uzory"></script>
+<script src="../shared/fx.js" data-mute="uzory-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Узоры — FreasyGames</title>
+<meta name="description" content="Узоры на FreasyGames: японский кроссворд на зимнем окне. Числа у рядов и столбцов говорят, сколько клеток инея идёт подряд — закрась их, и на стекле проступит морозный узор, симметричный, как снежинка. У каждого уровня одно решение, и до него всегда можно дойти логикой.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  .bar button.on { background: #dceeff; color: #1d2a55; border-color: #dceeff; }
+  @media (max-width: 460px) { .bar { gap: 5px; } .bar button { padding: 11px 9px; font-size: 13px; min-width: 40px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button" aria-label="Заново">⟲</button>
+  <button id="mode" type="button">❄ Иней</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">❄ Новая игра</div>
+    <h1><span>Узоры</span></h1>
+    <p>Мороз рисует на окне узоры, и каждый — как снежинка: левая половина точь-в-точь отражает правую. Числа у ряда говорят, сколько клеток инея идёт в нём подряд, по порядку и с просветами между кусками.</p>
+    <p>Закрась иней, отметь крестиками чистое стекло — и узор проступит целиком. У каждого уровня одно решение, и до него всегда можно дойти логикой, без угадывания.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Рисовать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на клетку — иней, ещё раз — стереть · веди пальцем вдоль ряда — красит весь отрезок · кнопка внизу (или X) переключает иней и крестики · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const sizeFor = (lv) => lv <= 1 ? 5 : lv <= 3 ? 6 : lv <= 6 ? 7 : lv <= 10 ? 8 : lv <= 15 ? 9 : 10;
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('uzory-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('uzory-level', 1) || 1);
+  let muted = store.get('uzory-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1, cs = 40, cw = 24, gx = 0, gy = 0;
+  // sol: the pattern (1 — frost); mark: 0 empty, 1 frost, 2 a cross (clean glass); rows/cols: the clues
+  let state = 'start', N = 5, sol = [], mark = [], rows = [], cols = [], rowK = 1, colK = 1, doneR = [], doneC = [], badR = [], badC = [];
+  let mode = 1, time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, pop = [], drag = null;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  const sfx = {
+    frost: (k) => { tone(1046 * Math.pow(2, (k % 8) / 12), 0.07, 'sine', 0.035); tone(2093 * Math.pow(2, (k % 8) / 12), 0.05, 'sine', 0.012, 1, 0.02); },
+    cross: () => tone(700, 0.03, 'triangle', 0.02),
+    off: () => tone(330, 0.06, 'sine', 0.03, 0.7),
+    bad: () => tone(180, 0.15, 'square', 0.03, 0.8),
+    line: () => [0, 4, 7].forEach((s, i) => tone(1318 * Math.pow(2, s / 12), 0.08, 'sine', 0.025, 1, i * 0.05)),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => [0, 4, 7, 12, 9, 12, 16, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.05, 1, 0.05 + i * 0.08)),
+  };
+
+  // ——— Levels: a symmetric frost pattern, nudged until line-by-line logic alone solves it ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  // the runs of frost along a line, e.g. [1,1,0,1,1,1] → [2, 3]
+  const runs = (a) => { const o = []; let n = 0; for (const v of a) { if (v === 1) n++; else if (n) { o.push(n); n = 0; } } if (n) o.push(n); return o; };
+  const rowOf = (gr, r) => gr.slice(r * N, r * N + N), colOf = (gr, c) => { const o = []; for (let r = 0; r < N; r++) o.push(gr[r * N + c]); return o; };
+  // every way to lay the runs along a line that agrees with what is known (-1 unknown, 0 glass, 1 frost);
+  // returns what all of them agree on, or null when there is no way at all
+  function lineSolve(cl, kn) {
+    const n = kn.length, can1 = new Uint8Array(n), can0 = new Uint8Array(n), cur2 = new Int8Array(n), suf = [];
+    for (let j = cl.length - 1, s = -1; j >= 0; j--) { s += cl[j] + 1; suf[j] = s; }
+    let any = false;
+    (function rec(j, pos) {
+      if (j === cl.length) {
+        for (let i = pos; i < n; i++) if (kn[i] === 1) return;
+        for (let i = pos; i < n; i++) cur2[i] = 0;
+        any = true; for (let i = 0; i < n; i++) { if (cur2[i]) can1[i] = 1; else can0[i] = 1; }
+        return;
+      }
+      const L = cl[j];
+      for (let s = pos; s + suf[j] <= n; s++) {
+        if (s > pos && kn[s - 1] === 1) break;
+        let ok = true; for (let i = s; i < s + L; i++) if (kn[i] === 0) { ok = false; break; }
+        if (!ok || (s + L < n && kn[s + L] === 1)) continue;
+        for (let i = pos; i < s; i++) cur2[i] = 0; for (let i = s; i < s + L; i++) cur2[i] = 1; if (s + L < n) cur2[s + L] = 0;
+        rec(j + 1, Math.min(n, s + L + 1));
+      }
+    })(0, 0);
+    if (!any) return null;
+    return Array.from(kn, (v, i) => (can1[i] && !can0[i] ? 1 : can0[i] && !can1[i] ? 0 : -1));
+  }
+  // solves the whole picture a line at a time; returns the grid (-1 where logic gets stuck) or null
+  function logicSolve(rc, cc, start) {
+    const kn = start ? start.slice() : new Array(N * N).fill(-1);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (let r = 0; r < N; r++) { const res = lineSolve(rc[r], rowOf(kn, r)); if (!res) return null; for (let c = 0; c < N; c++) if (res[c] >= 0 && kn[r * N + c] < 0) { kn[r * N + c] = res[c]; changed = true; } }
+      for (let c = 0; c < N; c++) { const res = lineSolve(cc[c], colOf(kn, c)); if (!res) return null; for (let r = 0; r < N; r++) if (res[r] >= 0 && kn[r * N + c] < 0) { kn[r * N + c] = res[r]; changed = true; } }
+    }
+    return kn;
+  }
+  const cluesOf = (q) => [[...Array(N).keys()].map((r) => runs(rowOf(q, r))), [...Array(N).keys()].map((c) => runs(colOf(q, c)))];
+  function generate(seed) {
+    const r = rng(seed);
+    for (let attempt = 0; ; attempt++) {
+      // a mirror image left to right, and on some levels top to bottom as well — like a snowflake
+      const four = attempt % 3 !== 2 && r() < 0.5;
+      const orbit = (i) => { const y = (i / N) | 0, x = i % N, o = new Set([i, y * N + (N - 1 - x)]); if (four) for (const k of [...o]) o.add((N - 1 - ((k / N) | 0)) * N + k % N); return [...o]; };
+      let q = new Array(N * N).fill(0); const dens = 0.42 + r() * 0.14;
+      for (let i = 0; i < N * N; i++) if (r() < dens) for (const k of orbit(i)) q[k] = 1;
+      // one pass of smoothing turns the noise into crystals and ferns (the rule is symmetric, so the mirror stays)
+      q = q.map((v, i) => { const y = (i / N) | 0, x = i % N; let s = 0, n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy < 0 || xx < 0 || yy >= N || xx >= N) continue; n++; s += q[yy * N + xx]; } return s * 2 > n ? 1 : s * 2 < n ? 0 : v; });
+      for (let guard = 0; guard < N * 4; guard++) {
+        const [rc, cc] = cluesOf(q), kn = logicSolve(rc, cc);
+        const fill = q.reduce((a, b) => a + b, 0) / (N * N);
+        if (fill < 0.3 || fill > 0.66) break;
+        const stuck = kn.map((v, i) => (v < 0 ? i : -1)).filter((i) => i >= 0);
+        if (!stuck.length) return { q, rc, cc };
+        // where logic gets stuck, frost a cell (or clear it) and try again
+        const i = stuck[Math.floor(r() * stuck.length)], v = 1 - q[i];
+        for (const k of orbit(i)) q[k] = v;
+      }
+    }
+  }
+  function load(level) {
+    cur = level; store.set('uzory-level', cur);
+    N = sizeFor(level);
+    const gen = generate(level * 7919 + N * 31 + 41);
+    sol = gen.q; rows = gen.rc; cols = gen.cc;
+    rowK = Math.max(1, ...rows.map((a) => a.length)); colK = Math.max(1, ...cols.map((a) => a.length));
+    mark = new Array(N * N).fill(0);
+    played = 0; hints = 0; parts = []; won = 0; drag = null; pop = new Array(N * N).fill(0);
+    layout(); state = 'play'; $('win').hidden = true; check(); updateBar();
+    say(level === 1 ? 'Нарисуй узор' : `Уровень ${level}`, '#ffffff', level === 1 ? 'числа — сколько клеток инея подряд' : N > sizeFor(level - 1) ? `окно стало больше: ${N}×${N}` : '');
+  }
+  function layout() {
+    const top = W < 560 ? 136 : 100, bottom = 84;
+    const aw = W - 28, ah = H - top - bottom;
+    cs = Math.max(20, Math.min(aw / (N + rowK * 0.62), ah / (N + colK * 0.62), 60)); cw = cs * 0.62;
+    const tw = N * cs + rowK * cw, th = N * cs + colK * cw;
+    gx = (W - tw) / 2 + rowK * cw; gy = top + (ah - th) / 2 + colK * cw;
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+
+  // ——— Moves ———
+  const known = (i) => (mark[i] === 1 ? 1 : mark[i] === 2 ? 0 : -1);
+  const lineOk = (cl, a) => runs(a.map((v) => (v === 1 ? 1 : 0))).join() === cl.join();
+  function check() {
+    const kn = mark.map((m, i) => known(i));
+    doneR = rows.map((cl, r) => lineOk(cl, rowOf(mark, r))); doneC = cols.map((cl, c) => lineOk(cl, colOf(mark, c)));
+    badR = rows.map((cl, r) => !lineSolve(cl, rowOf(kn, r))); badC = cols.map((cl, c) => !lineSolve(cl, colOf(kn, c)));
+    return doneR.every(Boolean) && doneC.every(Boolean);
+  }
+  function setMark(i, m, quiet) {
+    if (i < 0 || state !== 'play' || mark[i] === m) return;
+    const r = (i / N) | 0, c = i % N, before = (doneR[r] ? 1 : 0) + (doneC[c] ? 1 : 0), prevBad = badR[r] || badC[c];
+    mark[i] = m;
+    if (m === 1) { pop[i] = 1; for (let k = 0; k < 6; k++) parts.push({ x: gx + (c + 0.5) * cs, y: gy + (r + 0.5) * cs, vx: (Math.random() - 0.5) * 120, vy: (Math.random() - 0.7) * 100, t: 0, life: 0.6, c: k % 2 ? '#ffffff' : '#a8d8ff' }); }
+    const done = check();
+    if (!quiet) {
+      if ((badR[r] || badC[c]) && !prevBad) sfx.bad();
+      else if ((doneR[r] ? 1 : 0) + (doneC[c] ? 1 : 0) > before && m === 1) sfx.line();
+      else if (m === 1) sfx.frost(r + c); else if (m === 2) sfx.cross(); else sfx.off();
+    }
+    if (done) win();
+  }
+  function hint() {
+    if (state !== 'play') return;
+    // first fix a wrong cell, else the one line logic gives away from what is already right
+    let i = mark.findIndex((m, k) => (m === 1 && !sol[k]) || (m === 2 && sol[k]));
+    let fix = i >= 0;
+    if (!fix) {
+      const kn = mark.map((m, k) => known(k)), next = logicSolve(rows, cols, kn) || sol;
+      i = next.findIndex((v, k) => v === 1 && mark[k] !== 1);
+      if (i < 0) i = sol.findIndex((v, k) => v === 1 && mark[k] !== 1);
+      if (i < 0) return;
+    }
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    setMark(i, fix ? (sol[i] ? 1 : 2) : 1, true); flash(i); updateBar();
+  }
+  const flashes = []; function flash(i) { flashes.push({ i, t: 0 }); }
+  const par = () => [Math.round(N * N * 1.6 + 20), Math.round(N * N * 4 + 60)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; drag = null;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('uzory-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — мороз бы позавидовал!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 1800);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    if (state === 'play' && mark.some(Boolean)) played += dt;
+    if (state === 'won') won += dt;
+    for (let i = 0; i < pop.length; i++) pop[i] = Math.max(0, pop[i] - dt * 4);
+    for (const f of flashes) f.t += dt; while (flashes.length && flashes[0].t > 1) flashes.shift();
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 120 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— Drawing ———
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  // a feathery frost fern: a stem and little side twigs, growing from one corner of the cell
+  function fern(x, y, s, i, a, cx, cy) {
+    const ang = Math.atan2(cy - y, cx - x) + (hash(i * 3.1) - 0.5) * 0.9, len = s * (0.4 + hash(i * 5.7) * 0.3);
+    const ex = x + Math.cos(ang) * len, ey = y + Math.sin(ang) * len;
+    g.globalAlpha = a; g.beginPath(); g.moveTo(x, y); g.lineTo(ex, ey);
+    for (let k = 1; k <= 3; k++) {
+      const t = k / 4, px = x + (ex - x) * t, py = y + (ey - y) * t, tw = len * 0.25 * (1 - t * 0.5);
+      for (const sg of [-1, 1]) { g.moveTo(px, py); g.lineTo(px + Math.cos(ang + sg * 0.7) * tw, py + Math.sin(ang + sg * 0.7) * tw); }
+    }
+    g.stroke(); g.globalAlpha = 1;
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // a cosy room: warm wooden wall, a little garland along the top
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#3a2418'); bg.addColorStop(1, '#22150e'); g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#ffffff08'; for (let x = 0; x < W; x += 46) g.fillRect(x, 0, 2, H);
+    const glow = g.createRadialGradient(W / 2, H * 0.55, 10, W / 2, H * 0.55, Math.max(W, H) * 0.7); glow.addColorStop(0, '#ffb86020'); glow.addColorStop(1, '#00000060'); g.fillStyle = glow; g.fillRect(0, 0, W, H);
+    for (let k = 0; k < Math.ceil(W / 36) + 1; k++) { const x = k * 36 + 10, y = 10 + Math.sin(k * 0.9) * 4; g.fillStyle = ['#ff4d5e', '#ffd23f', '#5df2a5', '#5db8ff'][k % 4]; g.globalAlpha = 0.55 + 0.45 * Math.max(0, Math.sin(time * 2.5 + k * 1.3)); g.beginPath(); g.arc(x, y, 4, 0, 7); g.fill(); } g.globalAlpha = 1;
+    if (state === 'start') return;
+    const gw = N * cs, x0 = gx - rowK * cw, y0 = gy - colK * cw;
+    // the clue strips: paper notes along the top and the left of the window
+    g.fillStyle = '#00000050'; rr(x0 - 6, y0 - 6 + 4, gw + rowK * cw + 12, gw + colK * cw + 12, 14); g.fill();
+    g.fillStyle = '#f3e6cc'; rr(gx - 4, y0 - 6, gw + 10, colK * cw + 4, 10); g.fill(); rr(x0 - 6, gy - 4, rowK * cw + 4, gw + 10, 10); g.fill();
+    g.fillStyle = '#e6d4b0'; rr(x0 - 6, y0 - 6, rowK * cw + 4, colK * cw + 4, 10); g.fill();
+    g.font = `${Math.round(Math.min(rowK, colK) * cw * 0.5)}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#7fb0e8'; g.fillText('❄', x0 - 4 + rowK * cw / 2, y0 - 4 + colK * cw / 2);
+    // the window frame and the night outside the glass
+    g.fillStyle = '#7a4a2a'; rr(gx - 8, gy - 8, gw + 16, gw + 16, 8); g.fill();
+    const sky = g.createLinearGradient(0, gy, 0, gy + gw); sky.addColorStop(0, '#0d1638'); sky.addColorStop(1, '#2c4580'); g.fillStyle = sky; g.fillRect(gx, gy, gw, gw);
+    g.save(); g.beginPath(); g.rect(gx, gy, gw, gw); g.clip();
+    g.fillStyle = '#fff6d8'; g.beginPath(); g.arc(gx + gw * 0.78, gy + gw * 0.2, gw * 0.07, 0, 7); g.fill();
+    g.fillStyle = '#1a2650'; for (let k = 0; k < 5; k++) { const hx = gx + k * gw / 4.2, hh = gw * (0.12 + hash(k + 3) * 0.1); g.fillRect(hx, gy + gw - hh, gw / 5, hh); }
+    g.fillStyle = '#ffd98a'; for (let k = 0; k < 8; k++) g.fillRect(gx + hash(k * 7) * gw * 0.95, gy + gw - gw * 0.12 * hash(k * 11) - 6, 3, 4);
+    g.fillStyle = '#ffffffc0'; for (let i = 0; i < 30; i++) { const x = gx + hash(i) * gw, y = gy + ((hash(i * 3) * gw + time * (14 + (i % 4) * 6)) % gw); g.beginPath(); g.arc(x + Math.sin(time + i) * 5, y, 1 + (i % 3) * 0.5, 0, 7); g.fill(); }
+    // the frost: soft white cells, joined to their neighbours, with ferns etched in
+    const wonA = state === 'won' ? Math.min(1, won * 1.5) : 0;
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const i = r * N + c, x = gx + c * cs, y = gy + r * cs;
+      if (mark[i] === 1) {
+        const k = 1 + pop[i] * 0.1, wave = state === 'won' ? Math.max(0, Math.sin(won * 5 - (r + c) * 0.5)) : 0;
+        const fr = g.createLinearGradient(x, y, x + cs, y + cs); fr.addColorStop(0, '#ffffff'); fr.addColorStop(1, wave ? '#fff6c8' : '#cfe6ff');
+        g.fillStyle = fr; g.fillRect(x + cs * (1 - k) / 2, y + cs * (1 - k) / 2, cs * k, cs * k);
+        g.strokeStyle = '#7fb0e8'; g.lineWidth = Math.max(1, cs * 0.03); fern(x + cs * (hash(i) < 0.5 ? 0.15 : 0.85), y + cs * (hash(i * 9) < 0.5 ? 0.15 : 0.85), cs, i, 0.7, x + cs / 2, y + cs / 2);
+      } else if (mark[i] === 2) {
+        g.strokeStyle = '#ffffff55'; g.lineWidth = Math.max(1.5, cs * 0.05); const m = cs * 0.34; g.beginPath(); g.moveTo(x + m, y + m); g.lineTo(x + cs - m, y + cs - m); g.moveTo(x + cs - m, y + m); g.lineTo(x + m, y + cs - m); g.stroke();
+      }
+    }
+    // the grid on the glass (gone once the pattern is done), thicker every five cells
+    g.globalAlpha = 1 - wonA;
+    g.strokeStyle = '#ffffff22'; g.lineWidth = 1; g.beginPath(); for (let k = 1; k < N; k++) { g.moveTo(gx + k * cs, gy); g.lineTo(gx + k * cs, gy + gw); g.moveTo(gx, gy + k * cs); g.lineTo(gx + gw, gy + k * cs); } g.stroke();
+    if (N > 5) { g.strokeStyle = '#ffffff44'; g.lineWidth = 2; g.beginPath(); for (let k = 5; k < N; k += 5) { g.moveTo(gx + k * cs, gy); g.lineTo(gx + k * cs, gy + gw); g.moveTo(gx, gy + k * cs); g.lineTo(gx + gw, gy + k * cs); } g.stroke(); }
+    g.globalAlpha = 1;
+    // after the win a shine runs across the glass
+    if (state === 'won') { const sx = gx - gw + ((won * 0.8) % 2) * gw * 1.5; const sh = g.createLinearGradient(sx, gy, sx + gw * 0.5, gy + gw); sh.addColorStop(0, '#ffffff00'); sh.addColorStop(0.5, '#ffffff40'); sh.addColorStop(1, '#ffffff00'); g.fillStyle = sh; g.fillRect(gx, gy, gw, gw); }
+    g.restore();
+    // the crossbars of the window frame
+    g.fillStyle = '#7a4a2a'; g.fillRect(gx - 8, gy - 8, gw + 16, 8); g.fillRect(gx - 8, gy + gw, gw + 16, 8); g.fillRect(gx - 8, gy, 8, gw); g.fillRect(gx + gw, gy, 8, gw);
+    g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(gx + gw / 2, gy + gw + 6, gw / 2 + 10, 6, 0, Math.PI, 0); g.fill();
+    // the clues: faded once a line is right, red when a line can no longer work
+    const sel = drag ? drag.from : -1, selR = sel >= 0 ? (sel / N) | 0 : -1, selC = sel >= 0 ? sel % N : -1;
+    const fs = Math.round(Math.max(11, Math.min(24, cw * 0.66)));
+    g.font = `800 ${fs}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let r = 0; r < N; r++) {
+      const cl = rows[r].length ? rows[r] : [0], y = gy + (r + 0.5) * cs;
+      if (r === selR) { g.fillStyle = '#ffd23f40'; g.fillRect(x0 - 2, gy + r * cs, rowK * cw, cs); }
+      cl.forEach((v, k) => { g.fillStyle = badR[r] ? '#e0303f' : doneR[r] ? '#3a241855' : '#3a2418'; g.fillText(v, gx - (cl.length - k - 0.5) * cw - 4, y + 1); });
+    }
+    for (let c = 0; c < N; c++) {
+      const cl = cols[c].length ? cols[c] : [0], x = gx + (c + 0.5) * cs;
+      if (c === selC) { g.fillStyle = '#ffd23f40'; g.fillRect(gx + c * cs, y0 - 2, cs, colK * cw); }
+      cl.forEach((v, k) => { g.fillStyle = badC[c] ? '#e0303f' : doneC[c] ? '#3a241855' : '#3a2418'; g.fillText(v, x, gy - (cl.length - k - 0.5) * cw - 4); });
+    }
+    for (const f of flashes) { const x = gx + (f.i % N) * cs, y = gy + ((f.i / N) | 0) * cs; g.strokeStyle = `rgba(255, 210, 63, ${1 - f.t})`; g.lineWidth = 4; g.strokeRect(x + 2, y + 2, cs - 4, cs - 4); }
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, 2.2, 0, 7); g.fill(); } g.globalAlpha = 1;
+    if (state === 'won') { g.font = '18px system-ui'; g.textAlign = 'center'; for (let i = 0; i < 24; i++) { const x = ((i * 97) % W), y = ((i * 53 + won * (60 + (i % 4) * 20)) % (H + 40)) - 20; g.globalAlpha = Math.min(1, won); g.fillStyle = ['#ffffff', '#a8d8ff', '#ffd23f', '#dceeff'][i % 4]; g.fillText('❄', x + Math.sin(won + i) * 12, y); } g.globalAlpha = 1; }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '', lines = doneR.filter(Boolean).length + doneC.filter(Boolean).length;
+    g.fillText(`❄ ${lines} из ${N * 2} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.4) {
+      const a = Math.min(1, (2.4 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = H / 2;
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 22); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 22); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; layout(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; $('mode').textContent = mode === 1 ? '❄ Иней' : '✕ Крестик'; $('mode').classList.toggle('on', mode === 1); }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'uzory',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `❄ ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  function cellAt(x, y) { const c = Math.floor((x - gx) / cs), r = Math.floor((y - gy) / cs); return c >= 0 && r >= 0 && c < N && r < N ? r * N + c : -1; }
+  // a tap puts the chosen mark (frost or a cross), a tap on the same mark clears it; dragging along a row or a column
+  // does the same to every cell that started out like the first one
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0) return;
+    const was = mark[i], to = was === mode ? 0 : mode;
+    drag = { id: e.pointerId, from: i, was, to, axis: null };
+    setMark(i, to);
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id || state !== 'play') return;
+    const c = Math.max(0, Math.min(N - 1, Math.floor((e.clientX - gx) / cs))), r = Math.max(0, Math.min(N - 1, Math.floor((e.clientY - gy) / cs)));
+    const fr = (drag.from / N) | 0, fc = drag.from % N;
+    if (!drag.axis) { if (r !== fr) drag.axis = 'c'; else if (c !== fc) drag.axis = 'r'; else return; }
+    const [a, b] = drag.axis === 'r' ? [fc, c] : [fr, r];
+    for (let k = Math.min(a, b); k <= Math.max(a, b); k++) {
+      const j = drag.axis === 'r' ? fr * N + k : k * N + fc;
+      if (j !== drag.from && mark[j] === drag.was) setMark(j, drag.to);
+    }
+  });
+  const up = (e) => { if (drag && e.pointerId === drag.id) drag = null; };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', () => { drag = null; });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play' && e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    if (state === 'play' && (e.code === 'KeyX' || e.code === 'Tab')) { e.preventDefault(); mode = mode === 1 ? 2 : 1; updateBar(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('mode').addEventListener('click', (e) => { mode = mode === 1 ? 2 : 1; updateBar(); sfx.cross(); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('uzory-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // #preview: a 9×9 window with most of its frost drawn, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(14); msg = null;
+    for (let i = 0; i < N * N; i++) { if (sol[i] && i % 7 !== 3 && i < N * (N - 2)) mark[i] = 1; else if (!sol[i] && i % 3 === 0 && i < N * (N - 3)) mark[i] = 2; }
+    check(); played = 64;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__uzory = { get state() { return state; }, get N() { return N; }, get sol() { return sol; }, get mark() { return mark; }, get rows() { return rows; }, get cols() { return cols; }, get badR() { return badR; }, get badC() { return badC; }, get cell() { return [gx, gy, cs]; }, get mode() { return mode; }, setMark, hint, load, begin, cellAt, lineSolve, logicSolve, generate: (seed, n) => { N = n; return generate(seed); }, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
