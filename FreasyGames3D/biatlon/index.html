@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-biatlon"></script>
+<script src="../../shared/fx.js" data-mute="biatlon-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Биатлон 3D — FreasyGames 3D</title>
+<meta name="description" content="Биатлон 3D на FreasyGames: объёмная лыжная трасса среди заснеженного леса и гор — спринт на три круга против Лисы, Волка и Мишки со стрельбой лёжа и стоя на настоящем огневом рубеже и штрафными кругами. Общие рекорды с обычной игрой Биатлон.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Биатлон <span>3D</span></h1>
+    <p>Объёмная лыжная трасса среди заснеженного леса и белых гор: спринт на три круга против Лисы, Волка и Мишки. Толкайся палками по очереди — левой, правой, левой, — и лыжник разгонится. Слишком частые толчки загоняют пульс.</p>
+    <p>На стадионе — настоящий огневой рубеж: после первого круга стрельба лёжа, после второго — стоя, через прицел видно щит с пятью мишенями. Каждый промах — штрафной круг рядом со стадионом. Рекорды общие с обычной игрой Биатлон.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · лучшее время: <b id="timeStart">—</b></p>
+    <button class="play" id="go" type="button">На старт ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажимай по очереди слева и справа (или ← →, A D) · на рубеже — нажми куда угодно или пробел, чтобы выстрелить</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Финиш</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Место: <b id="placeOver">1</b> · время: <b id="timeOver">0:00</b> · попаданий: <b id="hitsOver">0</b> из 10</p>
+    <p>Рекорд: <b id="bestOver">0</b> · лучшее время: <b id="bestTimeOver">—</b></p>
+    <button class="play" id="again" type="button">Ещё гонка ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // The race: lap 1, prone shooting, penalty loops, lap 2, standing shooting, penalty loops, lap 3.
+  const LAP = 300, PEN = 60, VMAX = 9;
+  const SEGS = ['ski', 'range', 'pen', 'ski', 'range', 'pen', 'ski'];
+  const RIVALS = [
+    { name: 'Лиса', face: '🦊', bib: '#ff8a2b', base: 7.1, aim: 0.8, rest: [14, 19] },
+    { name: 'Волк', face: '🐺', bib: '#8a9ab8', base: 7.5, aim: 0.72, rest: [13, 17] },
+    { name: 'Мишка', face: '🐻', bib: '#8a5a2b', base: 6.8, aim: 0.9, rest: [16, 21] },
+  ];
+
+  let best = +store.get('biatlon-best', 0) || 0, bestTime = +store.get('biatlon-best-time', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('biatlon-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('biatlon-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, S = 30;
+  // me / rivals: {seg, s (metres into the segment), v, pen (penalty loops to run), hits, done, time}
+  let state = 'start', me = null, rivals = [], raceT = 0, goT = 0, pulse = 0, lastPush = -9, lastSide = -1, legs = 0, stride = 0;
+  let range = null, parts = [], pops = [], msg = null, time = 0, score = 0, place = 1, endT = 0, flash = 0;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const sfx = {
+    push: (q) => noise(0.09, 0.08 + q * 0.08, 1400 + q * 900, 'bandpass'),
+    beep: (hi) => tone(hi ? 1046 : 523, hi ? 0.35 : 0.15, 'square', 0.04),
+    shot: () => { noise(0.18, 0.5, 2400, 'highpass'); noise(0.3, 0.3, 300); },
+    hit: () => tone(1318, 0.08, 'triangle', 0.05),
+    miss: () => tone(196, 0.18, 'square', 0.03, 0.8),
+    stumble: () => tone(150, 0.12, 'sawtooth', 0.03, 0.7),
+    lap: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    finish: (p) => (p === 1 ? [0, 4, 7, 12, 16, 19, 24] : [0, 4, 7, 12]).forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.18, 'triangle', 0.05, 1, i * 0.08)),
+  };
+
+  // ——— The course ———
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // the height of the track along a lap (metres); the penalty loop is nearly flat
+  const hAt = (x) => 3 * Math.sin(x / LAP * 6.283 * 2) + 1.4 * Math.sin(x / LAP * 6.283 * 5 + 1);
+  const slopeAt = (x) => 3 * 6.283 * 2 / LAP * Math.cos(x / LAP * 6.283 * 2) + 1.4 * 6.283 * 5 / LAP * Math.cos(x / LAP * 6.283 * 5 + 1);
+  const segLen = (r) => SEGS[r.seg] === 'ski' ? LAP : SEGS[r.seg] === 'pen' ? r.pen * PEN : 0;
+  const lapOf = (r) => Math.min(3, Math.floor(r.seg / 3) + 1);
+  // how far along the race a skier is, to rank them while running
+  const progress = (r) => r.done ? 1e7 - r.time : r.seg * 1000 + (SEGS[r.seg] === 'range' ? (r.shots || 0) * 150 : r.s / Math.max(1, segLen(r)) * 999);
+  function racer(extra) { return Object.assign({ seg: 0, s: 0, v: 0, pen: 0, hits: 0, done: false, time: 0, shots: 0, rangeT: 0 }, extra); }
+
+  function nextSeg(r) {
+    r.seg++; r.s = 0;
+    if (r.seg >= SEGS.length) { r.done = true; r.time = raceT; if (r === me) finish(); return; }
+    const kind = SEGS[r.seg];
+    if (kind === 'pen' && !r.pen) { nextSeg(r); return; }
+    if (kind === 'range') {
+      r.pen = 0; r.shots = 0;
+      if (r === me) enterRange(); else { r.rangeT = rnd(...r.rest); r.shots = 0; r.shotT = r.rangeT / 6; }
+    }
+    if (kind === 'ski' && r === me) { sfx.lap(); say(`Круг ${lapOf(me)}`, '#ffffff', lapOf(me) === 3 ? 'последний круг!' : ''); }
+    if (kind === 'pen' && r === me) say(me.pen === 1 ? 'Штрафной круг' : `Штрафных кругов: ${me.pen}`, '#ff9a9a', `${me.pen * PEN} м`);
+  }
+  function stepRival(r, dt) {
+    if (r.done) return;
+    if (SEGS[r.seg] === 'range') {
+      // the rival lies down, breathes and fires five shots in its own time
+      r.rangeT -= dt; r.shotT -= dt;
+      if (r.shotT <= 0 && r.shots < 5) { r.shots++; r.shotT = rnd(1.8, 3.4); if (Math.random() < r.aim) r.hits++; else r.pen++; }
+      if (r.rangeT <= 0 && r.shots >= 5) nextSeg(r);
+      return;
+    }
+    const sl = SEGS[r.seg] === 'ski' ? slopeAt(r.s) : 0;
+    r.v = r.base * clamp(1 - sl * 3.2, 0.55, 1.45) * (0.96 + 0.08 * Math.sin(raceT * 0.7 + r.base * 9));
+    r.s += r.v * dt;
+    if (r.s >= segLen(r)) nextSeg(r);
+  }
+
+  // ——— Game ———
+  function reset() {
+    me = racer({ name: 'Ты', bib: '#3a6bff' });
+    rivals = RIVALS.map((p) => racer(Object.assign({}, p)));
+    raceT = 0; goT = 2.4; pulse = 0.1; lastPush = -9; lastSide = -1; legs = 0; stride = 0; range = null; parts = []; pops = []; msg = null; score = 0; place = 1; endT = 0; flash = 0;
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function start() { unlockAudio(); reset(); state = 'ski'; $('start').hidden = true; $('over').hidden = true; say('На старт!', '#ffffff', 'толкайся слева и справа по очереди'); }
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}.${Math.floor(s * 10) % 10}`;
+  // a push with a pole: alternate sides in an easy rhythm for the best glide
+  function push(side) {
+    if (state !== 'ski' || goT > 0) return;
+    const gap = time - lastPush; let q;
+    if (side === lastSide) { q = 0.25; if (gap > 0.25) { sfx.stumble(); pops.push({ x: 0, y: -1.8, text: 'сбился', color: '#ff9a9a', t: 0 }); } }
+    else if (gap < 0.2) q = 0.45; else if (gap < 0.65) q = 1; else q = 0.85;
+    if (pulse > 0.85) q *= 0.6;
+    lastPush = time; lastSide = side; legs = side ? 1 : -1;
+    me.v = Math.min(13, me.v + 1.25 * q * Math.max(0, 1 - me.v / VMAX));
+    pulse = Math.min(1, pulse + 0.045 + (gap < 0.2 ? 0.04 : 0));
+    sfx.push(q);
+    for (let k = 0; k < 4; k++) parts.push({ x: me.s - 0.6 + rnd(-0.3, 0.3), y: 0, vx: -rnd(0.5, 2), vy: rnd(0.5, 2), t: 0, life: rnd(0.3, 0.6), c: '#ffffff' });
+  }
+  // ——— The range: five targets, the sight wobbles with every breath ———
+  function enterRange() {
+    const standing = me.seg === 4;
+    range = { standing, shots: [], t: 0, aim: 0, sx: -2, sy: 0.6, cool: 1.2, out: 0 };
+    me.v = 0; state = 'range';
+    say(standing ? 'Стрельба стоя' : 'Стрельба лёжа', '#ffd23f', 'жди, пока прицел успокоится');
+  }
+  const R_HIT = () => (range.standing ? 0.42 : 0.27);
+  const wobble = () => (0.1 + pulse * 0.75) * (range.standing ? 1.7 : 1);
+  function sight() {
+    const a = wobble(), t = range.t;
+    return [range.sx + a * (Math.sin(t * 1.7) * 0.8 + Math.sin(t * 3.1 + 1) * 0.35), range.sy + a * (Math.sin(t * 2.3 + 0.5) * 0.8 + Math.sin(t * 4.1) * 0.3)];
+  }
+  function fire() {
+    if (state !== 'range' || range.cool > 0 || range.shots.length >= 5) return;
+    const k = range.shots.length, [x, y] = sight(), hit = Math.hypot(x - (k - 2), y) < R_HIT();
+    range.shots.push({ hit, x, y }); range.cool = 0.45; me.shots = range.shots.length;
+    sfx.shot(); flash = 1; pulse = Math.max(0, pulse - 0.02);
+    if (hit) { me.hits++; setTimeout(() => sfx.hit(), 120); } else { me.pen++; setTimeout(() => sfx.miss(), 120); }
+    if (range.shots.length >= 5) { range.out = 1.1; const n = range.shots.filter((s) => s.hit).length; say(n === 5 ? 'Чисто!' : `${n} из 5`, n === 5 ? '#5df2a5' : '#ffd23f', n === 5 ? 'без штрафных кругов' : `штрафных кругов: ${5 - n}`); }
+  }
+  function finish() {
+    state = 'done'; endT = 1.6;
+    // let the rivals run out their race to know the places
+    for (let k = 0; k < 6000 && rivals.some((r) => !r.done); k++) { raceT += 0.05; for (const r of rivals) stepRival(r, 0.05); }
+    raceT = me.time;
+    place = 1 + rivals.filter((r) => r.time < me.time).length;
+    score = me.hits * 60 + [400, 250, 150, 50][place - 1] + Math.max(0, Math.round((300 - me.time) * 4));
+    sfx.finish(place); if (place === 1) FX.win();
+    say(place === 1 ? 'Победа!' : `Место ${place}`, place === 1 ? '#ffd23f' : '#ffffff', clock(me.time));
+  }
+  function over() {
+    state = 'over';
+    const t10 = Math.round(me.time * 10), run = { new_score: score, new_time: t10 }, record = score > best;
+    if (record) { best = score; store.set('biatlon-best', best); runs.score = run; setTimeout(() => FX.record(), 400); }
+    if (!bestTime || t10 < bestTime) { bestTime = t10; store.set('biatlon-best-time', bestTime); runs.time = run; }
+    store.set('biatlon-runs', JSON.stringify(runs));
+    lb.submit(run);
+    $('final').textContent = score;
+    $('overWhy').textContent = place === 1 ? 'Победа!' : 'Финиш';
+    $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('placeOver').textContent = place; $('timeOver').textContent = clock(me.time); $('hitsOver').textContent = me.hits;
+    showBests(); $('over').hidden = false;
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; flash = Math.max(0, flash - dt * 4);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy -= 6 * dt; } parts = parts.filter((p) => p.t < p.life);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    if (state === 'done') { endT -= dt; legs *= 0.9; if (me.v > 0) { me.v = Math.max(0, me.v - 3 * dt); me.s += me.v * dt; } if (endT <= 0) over(); return; }
+    if (state !== 'ski' && state !== 'range') return;
+    if (goT > 0) {
+      const was = goT; goT -= dt;
+      for (const k of [1.8, 1.2, 0.6]) if (was > k && goT <= k) sfx.beep(false);
+      if (goT <= 0) { sfx.beep(true); say('Марш!', '#5df2a5', ''); }
+      return;
+    }
+    raceT += dt;
+    for (const r of rivals) stepRival(r, dt);
+    if (state === 'range') {
+      range.t += dt; range.cool -= dt; pulse = Math.max(0, pulse - 0.16 * dt);
+      // the sight slides over to the next target
+      const k = Math.min(4, range.shots.length) - 2; range.sx += (k - range.sx) * Math.min(1, dt * 5); range.sy += (0 - range.sy) * Math.min(1, dt * 5);
+      if (range.out > 0) { range.out -= dt; if (range.out <= 0) { state = 'ski'; range = null; me.v = 2.5; nextSeg(me); } }
+    } else {
+      // gliding: the snow and the air slow the skier, hills pull back or roll forward
+      const sl = SEGS[me.seg] === 'ski' ? slopeAt(me.s) : 0;
+      me.v -= (0.35 + 0.012 * me.v * me.v) * dt + 9.8 * sl * 0.5 * dt;
+      me.v = clamp(me.v, 0, 13);
+      me.s += me.v * dt; stride += me.v * dt; legs *= Math.pow(0.04, dt);
+      pulse = Math.max(0.05, pulse - 0.12 * dt);
+      if (me.s >= segLen(me)) nextSeg(me);
+    }
+    if (!me.done) place = 1 + rivals.filter((r) => progress(r) > progress(me)).length;
+  }
+
+
+  // ——— 3D ———
+  // the course runs along x (x = metres along the lap), winding a little in z; hills are lifted from the 2D profile
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Беги гонку в обычном Биатлоне.</p><a class="play" style="text-decoration:none;display:block" href="../../biatlon/">Обычный Биатлон ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  scene.background = canvasTex(16, 256, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#3f7fd6'); gr.addColorStop(0.6, '#9cc8f2'); gr.addColorStop(1, '#e8f3ff'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  scene.fog = new THREE.Fog('#d6e8fb', 70, 260);
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.2, 600);
+  const hemi = new THREE.HemisphereLight('#cfe0ff', '#7d8db8', 0.55); scene.add(hemi);
+  const sun = new THREE.DirectionalLight('#fff1d6', 0.85); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006;
+  Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 140 }); scene.add(sun); scene.add(sun.target);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const sphG = new THREE.SphereGeometry(1, 14, 10), boxG = new THREE.BoxGeometry(1, 1, 1), cylG = new THREE.CylinderGeometry(1, 1, 1, 12), coneG = new THREE.ConeGeometry(1, 1, 10);
+  const part = (geo, mat, sx, sy, sz, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; return m; };
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const TAU = Math.PI * 2, wrap = (s) => ((s % LAP) + LAP) % LAP;
+  const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  // the stadium around s = 0 is flat; the hills grow away from it
+  const flat = (s) => { const d = Math.min(wrap(s), LAP - wrap(s)); return smooth(16, 40, d); };
+  const trackY = (s) => (hAt(wrap(s)) - hAt(0)) * 1.7 * flat(s);
+  const trackZ = (s) => (4.5 * Math.sin(wrap(s) / LAP * TAU * 3) + 2 * Math.sin(wrap(s) / LAP * TAU * 7 + 2)) * flat(s);
+  // the snow: the height of the track across, rising into hills on both sides
+  const groundY = (x, z) => { const d = Math.abs(z - trackZ(x)); return trackY(x) + Math.pow(Math.max(0, d - 6), 1.25) * 0.16 * (0.6 + 0.4 * Math.sin(x * 0.045 + z * 0.08)) * flat(x); };
+  const P = (s) => new THREE.Vector3(s, trackY(s), trackZ(s));
+  const yawAt = (s) => -Math.atan2(trackZ(s + 0.5) - trackZ(s - 0.5), 1);
+  const pitchAt = (s) => Math.atan2(trackY(s + 0.5) - trackY(s - 0.5), 1);
+  // the penalty loop beside the stadium: 60 m round
+  const PR = PEN / TAU, PC = new THREE.Vector3(0, 0, 20);
+  const penP = (s) => { const a = s / PR; return new THREE.Vector3(PC.x + Math.sin(a) * PR, 0, PC.z - Math.cos(a) * PR); };
+  // the range: the mats in a row, the board with five targets far ahead
+  const LANE_OFF = [0, 1.1, -1.1, 2.1];
+  const MAT_Z = -8, BOARD_Z = -38, TGT = 0.9, BOARD_Y = 1.3, LANES = [0, -3.2, 3.2, 6.4];
+
+  const world = new THREE.Group(); scene.add(world);
+  const snowM = new THREE.MeshLambertMaterial({ color: '#ffffff', vertexColors: true }), capM = M('#f4f8ff'), trackM = M('#e2ecf8'), darkM = M('#1d2a55'), redM = M('#e0303f'), whiteM = M('#ffffff'), woodM = M('#5a3a20');
+  // the ground: one big sheet shaped by groundY
+  { const geo = new THREE.PlaneGeometry(LAP + 260, 240, 300, 96); geo.rotateX(-Math.PI / 2); geo.translate(LAP / 2 + 20, 0, 0);
+    const a = geo.attributes.position, col = []; for (let k = 0; k < a.count; k++) { const x = a.getX(k), z = a.getZ(k); a.setY(k, groundY(x, z) - 0.12); const n = 0.9 + 0.06 * hash(Math.floor(x * 0.7) * 31 + Math.floor(z * 0.7)) + 0.04 * Math.sin(x * 0.3 + z * 0.2); col.push(n * 0.9, n * 0.94, n); }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, snowM); m.receiveShadow = true; world.add(m); }
+  // the ski track: a ribbon with two grooves
+  const trackTex = canvasTex(64, 64, (c, w, h) => { c.fillStyle = '#dfe9f7'; c.fillRect(0, 0, w, h); c.fillStyle = '#8fa9d0'; for (const x of [13, 21, 41, 49]) c.fillRect(x, 0, 3, h); c.fillStyle = '#b4c6e2'; c.fillRect(0, 0, 4, h); c.fillRect(w - 4, 0, 4, h); });
+  trackTex.wrapS = trackTex.wrapT = THREE.RepeatWrapping;
+  function ribbon(pts, width, mat, lift = 0.06) {
+    const pos = [], uv = [], idx = [];
+    pts.forEach(([p, n, v], i) => { for (const k of [-1, 1]) { pos.push(p.x + n.x * width / 2 * k, p.y + lift, p.z + n.z * width / 2 * k); uv.push(k < 0 ? 0 : 1, v); } if (i) { const b = i * 2; idx.push(b - 2, b, b - 1, b - 1, b, b + 1); } });
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; return m;
+  }
+  const trackMat = new THREE.MeshLambertMaterial({ map: trackTex, side: THREE.DoubleSide });
+  { const pts = []; for (let s = -100; s <= LAP + 140; s += 1) { const p = P(s), d = P(s + 0.5).sub(P(s - 0.5)); d.y = 0; d.normalize(); pts.push([p, new THREE.Vector3(-d.z, 0, d.x), s / 3]); } world.add(ribbon(pts, 3.4, trackMat)); }
+  { const pts = []; for (let k = 0; k <= 96; k++) { const s = k / 96 * PEN, p = penP(s), a = s / PR; p.y = groundY(p.x, p.z); pts.push([p, new THREE.Vector3(Math.sin(a), 0, -Math.cos(a)), s / 3]); } world.add(ribbon(pts, 2.6, trackMat)); }
+  // red posts round the penalty loop
+  for (let s = 0; s < PEN; s += 5) { const p = penP(s), q = penP(s).sub(PC).normalize().multiplyScalar(1.7); world.add(part(cylG, redM, 0.06, 0.9, 0.06, p.x + q.x, groundY(p.x, p.z) + 0.45, p.z + q.z)); }
+  // the forest: firs everywhere off the track, kept out of the stadium
+  { const N = 900, trunkI = new THREE.InstancedMesh(cylG, woodM, N), lowI = new THREE.InstancedMesh(coneG, M('#2a6150'), N), highI = new THREE.InstancedMesh(coneG, M('#327060'), N), capI = new THREE.InstancedMesh(coneG, capM, N);
+    const o = new THREE.Object3D(); let n = 0;
+    for (let k = 0; n < N && k < 6000; k++) {
+      const x = -90 + hash(k * 1.7) * (LAP + 220), side = hash(k * 3.1) < 0.5 ? -1 : 1, z = trackZ(x) + side * ((side > 0 ? 10 : 5.5) + Math.pow(hash(k * 5.3), 0.8) * 95);
+      if (Math.abs(z - trackZ(x)) < 5) continue;
+      if (Math.abs(wrap(x) < 50 ? wrap(x) : wrap(x) - LAP) < 34 && z > -50 && z < 40) continue;
+      const y = groundY(x, z), h = 3 + hash(k * 7.7) * 4.5, r = h * 0.3;
+      const put = (I, sx, sy, sz, yy) => { o.position.set(x, yy, z); o.scale.set(sx, sy, sz); o.rotation.set(0, hash(k) * 6, 0); o.updateMatrix(); I.setMatrixAt(n, o.matrix); };
+      put(trunkI, 0.18, h * 0.25, 0.18, y + h * 0.12); put(lowI, r, h * 0.6, r, y + h * 0.45); put(highI, r * 0.72, h * 0.45, r * 0.72, y + h * 0.78); put(capI, r * 0.36, h * 0.2, r * 0.36, y + h * 0.96);
+      n++;
+    }
+    for (const I of [trunkI, lowI, highI, capI]) { I.count = n; I.castShadow = true; I.receiveShadow = true; world.add(I); } }
+  // the mountains: far white peaks all round
+  for (let k = 0; k < 26; k++) {
+    const x = -200 + k * 36 + hash(k) * 20, z = (k % 2 ? 1 : -1) * (170 + hash(k * 3) * 50), h = 45 + hash(k * 5) * 55, r = h * (0.8 + hash(k * 7) * 0.4);
+    world.add(part(coneG, M('#8fa9d4'), r, h, r, x, h / 2 - 8, z, false)); world.add(part(coneG, capM, r * 0.42, h * 0.42, r * 0.42, x, h * 0.79 - 8, z, false));
+  }
+  // banners with words: drawn once on a canvas, redrawn when the text changes
+  function banner(w, h) {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 96; const tex = new THREE.CanvasTexture(c);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })); m.userData.text = null;
+    m.userData.set = (text) => { if (m.userData.text === text) return; m.userData.text = text; const x = c.getContext('2d'); x.fillStyle = '#ffffff'; x.fillRect(0, 0, 512, 96); x.fillStyle = '#e0303f'; x.fillRect(0, 0, 512, 10); x.fillRect(0, 86, 512, 10); x.fillStyle = '#1d2a55'; x.font = '800 54px Manrope, system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, 256, 50); tex.needsUpdate = true; };
+    return m;
+  }
+  // the stadium gates at the start of the lap and at its end
+  const gates = [0, LAP].map((s) => {
+    const p = P(s), grp = new THREE.Group(); grp.position.copy(p); grp.rotation.y = yawAt(s);
+    for (const k of [-1, 1]) grp.add(part(boxG, redM, 0.35, 4.2, 0.35, 0, 2.1, k * 2.6));
+    const b = banner(5.6, 1.05); b.position.set(0, 4.3, 0); b.rotation.y = Math.PI / 2; grp.add(b); grp.userData.banner = b; world.add(grp); return grp;
+  });
+  // distance flags every 50 m with the number
+  const numTex = {};
+  for (let lap = 0; lap < 2; lap++) for (let m = 50; m < LAP; m += 50) {
+    const s = m + lap * LAP; if (s > LAP + 130) continue; const p = P(s), z = p.z - 2.3;
+    world.add(part(cylG, M('#3a6bff'), 0.05, 1.6, 0.05, s, groundY(s, z) + 0.8, z));
+    const f = part(boxG, M('#ffd23f'), 0.5, 0.35, 0.02, s + 0.27, groundY(s, z) + 1.4, z); world.add(f);
+    const tex = numTex[m] || (numTex[m] = canvasTex(128, 64, (c) => { c.fillStyle = '#ffffff'; c.fillRect(0, 0, 128, 64); c.fillStyle = '#1d2a55'; c.font = '800 44px Manrope, system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(`${m}`, 64, 34); }));
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex })); sp.scale.set(0.9, 0.45, 1); sp.position.set(s, groundY(s, z) + 2.1, z); world.add(sp);
+  }
+  // the range: mats, numbered lane boards, the target board with five black discs and lamps
+  const range3d = new THREE.Group(); world.add(range3d);
+  for (const lx of LANES) { range3d.add(part(boxG, M('#3a6bff'), 1.4, 0.06, 2.4, lx, 0.03, MAT_Z)); range3d.add(part(boxG, M('#d9dee8'), 0.08, 0.9, 1.4, lx - 0.85, 0.45, MAT_Z)); }
+  const board = new THREE.Group(); board.position.set(0, 0, BOARD_Z); range3d.add(board);
+  board.add(part(boxG, M('#d9dee8'), TGT * 5.8, TGT * 1.5, 0.3, 0, BOARD_Y, 0)); board.add(part(boxG, whiteM, TGT * 5.6, TGT * 1.3, 0.32, 0, BOARD_Y, 0));
+  for (const k of [-1, 1]) board.add(part(boxG, M('#8a9ab8'), 0.25, BOARD_Y, 0.25, k * TGT * 2.6, BOARD_Y / 2, 0));
+  board.add(part(boxG, M('#e8eef8'), TGT * 7, 0.5, 0.6, 0, 0.25, 0.5));
+  const discG = new THREE.CylinderGeometry(1, 1, 0.05, 28); discG.rotateX(Math.PI / 2);
+  const targets = [], lamps = [];
+  const lampM = [M('#3a3f55'), M('#5df2a5', { emissive: '#2bb070', emissiveIntensity: 0.8 }), M('#ff4d5e', { emissive: '#c02030', emissiveIntensity: 0.8 })];
+  for (let k = 0; k < 5; k++) {
+    const x = (k - 2) * TGT, black = part(discG, darkM, TGT * 0.42, TGT * 0.42, 1, x, BOARD_Y, 0.2, false), white = part(discG, M('#ffffff', { emissive: '#ffffff', emissiveIntensity: 0.3 }), TGT * 0.4, TGT * 0.4, 1, x, BOARD_Y, 0.24, false);
+    white.visible = false; board.add(black); board.add(white); targets.push(white);
+    const l = part(sphG, lampM[0], 0.09, 0.09, 0.09, (k - 2) * TGT * 0.5, BOARD_Y - TGT * 0.55, 0.2, false); board.add(l); lamps.push(l);
+  }
+  // a few spectators and flags round the stadium
+  const flagM = ['#e0303f', '#3a6bff', '#ffd23f', '#5df2a5', '#ff8a2b'].map((c) => M(c));
+  for (let k = 0; k < 34; k++) { const x = -22 + k * 1.3 + hash(k) * 0.6, z = 34 + hash(k * 3) * 3; const y = groundY(x, z); world.add(part(boxG, flagM[k % 5], 0.45, 0.8, 0.35, x, y + 0.4, z)); world.add(part(sphG, M('#f1c7a3'), 0.2, 0.2, 0.2, x, y + 1.0, z)); world.add(part(sphG, flagM[(k + 2) % 5], 0.21, 0.12, 0.21, x, y + 1.13, z)); }
+  for (const z of [30, -46]) world.add(part(boxG, M('#3a6bff'), 46, 0.9, 0.1, 0, 0.45, z));
+
+  // ——— the skiers: legs, the suit with a bib, arms with poles, a rifle on the back; animals get ears and a snout ———
+  function makeSkier(bib, kind) {
+    const root = new THREE.Group(), body = new THREE.Group(); root.add(body); root.rotation.order = 'YXZ';
+    const suit = M(bib), dark = M('#2b2d3d'), skiM = M('#1d2a55'), poleM = M('#c8cfdd');
+    const legs = [], arms = [], skis = [];
+    for (const k of [-1, 1]) {
+      const ski = part(boxG, skiM, 1.9, 0.04, 0.09, 0.15, 0.02, k * 0.16); root.add(ski); skis.push(ski);
+      const leg = new THREE.Group(); leg.position.set(0, 0.92, k * 0.16); leg.add(part(boxG, dark, 0.17, 0.9, 0.17, 0, -0.45, 0)); body.add(leg); legs.push(leg);
+      const arm = new THREE.Group(); arm.position.set(0.15, 1.5, k * 0.28); arm.add(part(boxG, suit, 0.12, 0.6, 0.12, 0, -0.3, 0)); arm.add(part(cylG, poleM, 0.02, 1.4, 0.02, -0.05, -0.85, 0)); body.add(arm); arms.push(arm);
+    }
+    const torso = part(boxG, suit, 0.34, 0.7, 0.46, 0, 1.25, 0); torso.rotation.z = -0.25; body.add(torso);
+    const num = part(boxG, whiteM, 0.36, 0.3, 0.32, 0.05, 1.25, 0, false); num.rotation.z = -0.25; body.add(num);
+    const rifle = part(boxG, woodM, 0.06, 0.9, 0.06, -0.25, 1.35, 0); rifle.rotation.z = 0.8; body.add(rifle);
+    const head = new THREE.Group(); head.position.set(0.28, 1.82, 0); body.add(head);
+    if (kind === 'me') {
+      head.add(part(sphG, M('#f1c7a3'), 0.2, 0.2, 0.2, 0, 0, 0)); head.add(part(sphG, M('#e0303f'), 0.215, 0.13, 0.215, -0.01, 0.07, 0)); head.add(part(sphG, whiteM, 0.07, 0.07, 0.07, -0.02, 0.24, 0));
+      head.add(part(boxG, M('#ffd23f'), 0.06, 0.07, 0.3, 0.17, 0.02, 0, false));
+    } else {
+      const fur = M(kind === 'fox' ? '#ff8a2b' : kind === 'wolf' ? '#8a9ab8' : '#8a5a2b'), light = M(kind === 'bear' ? '#c89a6a' : '#f4f1ea');
+      head.add(part(sphG, fur, 0.22, 0.2, 0.2, 0, 0, 0)); head.add(part(sphG, light, 0.13, 0.09, 0.1, 0.2, -0.05, 0));
+      head.add(part(sphG, darkM, 0.035, 0.035, 0.035, 0.32, -0.03, 0));
+      for (const k of [-1, 1]) { head.add(part(sphG, darkM, 0.03, 0.03, 0.03, 0.17, 0.07, k * 0.09)); if (kind === 'bear') head.add(part(sphG, fur, 0.07, 0.07, 0.05, -0.02, 0.18, k * 0.13)); else { const e = part(coneG, fur, 0.07, 0.17, 0.05, -0.03, 0.22, k * 0.11); e.rotation.x = k * -0.2; head.add(e); } }
+    }
+    root.userData = { body, legs, arms, skis, head };
+    world.add(root); return root;
+  }
+  const meM = makeSkier('#3a6bff', 'me'), rivM = RIVALS.map((r, k) => makeSkier(r.bib, ['fox', 'wolf', 'bear'][k]));
+  function pose(m, phase, push, lying) {
+    const u = m.userData, sw = Math.sin(phase) * 0.45;
+    u.body.rotation.z = lying ? -1.45 : 0; u.body.position.y = lying ? 0.25 : 0; u.body.position.x = lying ? -0.6 : 0;
+    u.legs.forEach((l, k) => { l.rotation.z = lying ? 0.1 : (k ? sw : -sw) - 0.1; });
+    u.skis.forEach((s, k) => { s.visible = !lying; s.position.x = 0.15 + (lying ? 0 : (k ? -sw : sw) * 0.6); });
+    const arm = push ? 1.0 : Math.sin(phase) * 0.9;
+    u.arms.forEach((a, k) => { a.rotation.z = lying ? 1.3 : (k ? arm : -arm) + 0.2; });
+  }
+  function placeOnTrack(m, r, phase, push) {
+    const kind = SEGS[r.seg];
+    if (kind === 'range') { const lane = m === meM ? LANES[0] : LANES[1 + rivM.indexOf(m)]; m.position.set(lane, 0.02, MAT_Z + 0.4); m.rotation.set(0, Math.PI / 2, 0); pose(m, 0, false, true); return; }
+    if (kind === 'pen') { const p = penP(r.s), a = r.s / PR; m.position.set(p.x, groundY(p.x, p.z) + 0.09, p.z); m.rotation.set(0, -a, 0); pose(m, phase, push, false); return; }
+    const s = r.done ? LAP + (r === me ? r.s : 0) : r.s, lane = LANE_OFF[m === meM ? 0 : 1 + rivM.indexOf(m)];
+    const d = P(s + 0.5).sub(P(s - 0.5)).setY(0).normalize();
+    m.position.copy(P(s)).add(new THREE.Vector3(-d.z * lane, 0, d.x * lane)); m.position.y = Math.max(groundY(m.position.x, m.position.z), P(s).y) + 0.09;
+    m.rotation.set(0, yawAt(s), pitchAt(s)); pose(m, phase, push, false);
+  }
+  // snow dust from the skis
+  const MAXP = 300, pGeo = new THREE.BufferGeometry(), pPos = new Float32Array(MAXP * 3);
+  pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+  const pts = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: '#ffffff', size: 0.16 })); world.add(pts);
+
+  // ——— the camera: behind and to the side on the course, at the mat on the range ———
+  const camPos = new THREE.Vector3(-14, 6, 10), camLook = new THREE.Vector3(0, 1, 0), v3 = new THREE.Vector3();
+  function scr(x, y, z) { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; }
+  function meWorld() { if (!me) return P(0); const k = SEGS[me.seg]; if (k === 'pen') { const p = penP(me.s); p.y = groundY(p.x, p.z); return p; } return P(me.done ? LAP + me.s : me.s); }
+  function aimCamera(dt, snap) {
+    let pos, look, fov = 50;
+    if (state === 'range' && range) {
+      // through the scope: a long lens at the mat, the five targets across the screen
+      const eye = range.standing ? 1.62 : 0.55; pos = new THREE.Vector3(LANES[0], eye, MAT_Z); look = new THREE.Vector3(0, BOARD_Y, BOARD_Z);
+      const dist = Math.hypot(BOARD_Z - MAT_Z, BOARD_Y - eye), asp = W / H;
+      fov = 2 * Math.atan(Math.max(2.25 * TGT / dist, 3.25 * TGT / dist / asp)) * 180 / Math.PI; snap = true;
+    } else if (me && SEGS[me.seg] === 'pen') {
+      const p = meWorld(), out = p.clone().sub(PC).setY(0).normalize();
+      pos = p.clone().add(out.multiplyScalar(9.5)).add(new THREE.Vector3(0, 4.6, 0)); look = p.clone().add(new THREE.Vector3(0, 1, 0));
+    } else {
+      const s = me ? (me.done ? LAP + me.s : me.s) : 0, p = P(s);
+      pos = P(s - 7).add(new THREE.Vector3(0, 3.6, 6.5)); look = P(s + 6).add(new THREE.Vector3(0, 0.9, 0)); look.y = (look.y + p.y + 1) / 2 + 0.4;
+      if (state === 'start') { const a = time * 0.08; pos = new THREE.Vector3(-14 + Math.sin(a) * 4, 5, 11); look = new THREE.Vector3(4, 1.6, 0); }
+    }
+    const k = snap ? 1 : Math.min(1, dt * 4);
+    camPos.lerp(pos, k); camLook.lerp(look, k);
+    if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = snap ? fov : camera.fov + (fov - camera.fov) * k; camera.updateProjectionMatrix(); }
+    camera.position.copy(camPos); camera.lookAt(camLook);
+    sun.position.copy(camLook).add(new THREE.Vector3(-25, 45, 30)); sun.target.position.copy(camLook);
+  }
+  let wasRange = null;
+  function draw(dt) {
+    const inRange = state === 'range' && !!range;
+    aimCamera(dt, inRange !== wasRange); wasRange = inRange;
+    if (me) {
+      placeOnTrack(meM, me, stride * 1.4, legs !== 0 && Math.abs(legs) > 0.4);
+      meM.visible = !inRange;
+      rivals.forEach((r, k) => { const m = rivM[k]; m.visible = !r.done && !(inRange && SEGS[r.seg] !== 'range'); if (m.visible) placeOnTrack(m, r, raceT * r.v * 1.4 + r.base * 3, false); });
+    } else { meM.position.copy(P(0)); rivM.forEach((m, k) => { m.position.copy(P(-2 - k * 1.5)).add(new THREE.Vector3(0, 0, (k - 1) * 1.1)); m.rotation.set(0, 0, 0); pose(m, 0, false, false); }); }
+    // the gate words follow the race
+    const lap = me ? lapOf(me) : 1;
+    gates[0].userData.banner.userData.set(!me || me.seg === 0 ? 'СТАРТ' : `КРУГ ${lap}`);
+    gates[1].userData.banner.userData.set(me && me.seg >= 6 ? 'ФИНИШ' : 'ОГНЕВОЙ РУБЕЖ');
+    // the board: hit targets flip white, lamps show hits and misses
+    for (let k = 0; k < 5; k++) { const sh = range && range.shots[k]; targets[k].visible = !!(sh && sh.hit); lamps[k].material = !sh ? lampM[0] : sh.hit ? lampM[1] : lampM[2]; }
+    // the dust: 2D particles are metres along the track and up
+    let pc = 0; const onPenNow = me && SEGS[me.seg] === 'pen';
+    for (const p of parts) { if (pc >= MAXP) break; let q; if (onPenNow) { q = penP(p.x); q.y = groundY(q.x, q.z); } else q = P(p.x); pPos[pc * 3] = q.x; pPos[pc * 3 + 1] = q.y + p.y * 0.6 + 0.05; pPos[pc * 3 + 2] = q.z + Math.sin(p.t * 9 + pc) * 0.25; pc++; }
+    pGeo.setDrawRange(0, pc); pGeo.attributes.position.needsUpdate = true;
+    renderer.render(scene, camera);
+    // the overlay: the scope on the range, words and the HUD
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (inRange) drawScope();
+    if (state === 'start') return;
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    if (!inRange) { const hp = meWorld(); const [hx, hy] = scr(hp.x, hp.y + 2.3, hp.z); for (const p of pops) { const y = hy - p.t * 30; g.globalAlpha = Math.min(1, (1.2 - p.t) * 3); g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeStyle = '#0b1e3a'; g.strokeText(p.text, hx, y); g.fillStyle = p.color; g.fillText(p.text, hx, y); } }
+    g.globalAlpha = 1;
+    hud();
+    if (msg && msg.t < 2) {
+      const a = Math.min(1, (2 - msg.t) * 3), my = H * 0.3; g.globalAlpha = a; g.font = '800 28px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#0b1e3a'; g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 24); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 24); }
+      g.globalAlpha = 1;
+    }
+    if (goT > 0 && state === 'ski') { const n = Math.ceil(goT / 0.6) - 1; if (n >= 1 && n <= 3) { g.font = '800 72px Manrope, system-ui'; g.lineWidth = 8; g.strokeStyle = '#0b1e3a'; g.strokeText(n, W / 2, H * 0.5); g.fillStyle = '#ffd23f'; g.fillText(n, W / 2, H * 0.5); } }
+  }
+  function drawScope() {
+    // the sight in target units, laid over the real board seen through the long lens
+    const [c0x, c0y] = scr(0, BOARD_Y, BOARD_Z + 0.25), [c1x] = scr(TGT, BOARD_Y, BOARD_Z + 0.25), u = Math.abs(c1x - c0x);
+    for (let k = 0; k < 5; k++) {
+      const x = c0x + (k - 2) * u, shot = range.shots[k];
+      if (!range.standing && !shot) { g.strokeStyle = '#ffffff66'; g.lineWidth = 1.5; g.beginPath(); g.arc(x, c0y, u * R_HIT(), 0, 7); g.stroke(); }
+      if (shot && !shot.hit) { g.fillStyle = '#ff4d5e'; g.beginPath(); g.arc(c0x + shot.x * u, c0y + shot.y * u, 4, 0, 7); g.fill(); }
+    }
+    const [sx, sy] = sight(), px = c0x + sx * u, py = c0y + sy * u, rad = u * 1.25;
+    g.fillStyle = '#0b0c18e8'; g.beginPath(); g.rect(0, 0, W, H); g.moveTo(px + rad, py); g.arc(px, py, rad, 0, Math.PI * 2, true); g.fill('evenodd');
+    g.strokeStyle = '#0b0c18'; g.lineWidth = 6; g.beginPath(); g.arc(px, py, rad, 0, 7); g.stroke();
+    g.strokeStyle = '#1b1d2bcc'; g.lineWidth = 2; g.beginPath(); g.moveTo(px - rad, py); g.lineTo(px - 8, py); g.moveTo(px + 8, py); g.lineTo(px + rad, py); g.moveTo(px, py - rad); g.lineTo(px, py - 8); g.moveTo(px, py + 8); g.lineTo(px, py + rad); g.stroke();
+    g.strokeStyle = '#e0303f'; g.lineWidth = 2; g.beginPath(); g.arc(px, py, 4, 0, 7); g.stroke();
+    if (flash > 0) { g.fillStyle = `rgba(255, 246, 200, ${flash * 0.35})`; g.fillRect(0, 0, W, H); }
+  }
+
+  // ——— HUD (as in 2D) ———
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function hud() {
+    const phone = W < 560, ty0 = phone ? 92 : 40;
+    g.fillStyle = '#1d1e31d9'; rr(W / 2 - 150, ty0 - 28, 300, 58, 16); g.fill();
+    g.textAlign = 'center'; g.font = '800 24px Manrope, system-ui'; g.fillStyle = '#ffffff'; g.fillText(clock(state === 'done' || state === 'over' ? me.time : raceT), W / 2, ty0);
+    g.font = '800 12px Manrope, system-ui'; g.fillStyle = '#bfe9ff';
+    const where = SEGS[me.seg] === 'pen' ? `штраф ${Math.max(0, Math.ceil(me.pen * PEN - me.s))} м` : SEGS[me.seg] === 'range' ? (range && range.standing ? 'стоя' : 'лёжа') : `круг ${lapOf(me)}/3 · ${Math.floor(me.s)} м`;
+    g.fillText(`${where} · место ${place}/4 · 🎯 ${me.hits}`, W / 2, ty0 + 20);
+    // the pulse: green is calm, red is out of breath
+    const bw = phone ? 120 : 160, bx = 16, by = H - 34;
+    g.fillStyle = '#1d1e31d9'; rr(bx - 6, by - 24, bw + 12, 40, 10); g.fill();
+    g.fillStyle = '#ffffff'; g.font = '800 11px Manrope, system-ui'; g.textAlign = 'left'; g.fillText(`❤ пульс ${Math.round(70 + pulse * 120)}`, bx, by - 8);
+    g.fillStyle = '#2a2c44'; rr(bx, by, bw, 8, 4); g.fill();
+    g.fillStyle = pulse > 0.85 ? '#ff4d5e' : pulse > 0.6 ? '#ffd23f' : '#5df2a5'; rr(bx, by, Math.max(4, bw * pulse), 8, 4); g.fill();
+    // the speed
+    if (state === 'ski') { g.textAlign = 'right'; g.fillStyle = '#1d1e31d9'; rr(W - 106, by - 24, 96, 40, 10); g.fill(); g.fillStyle = '#ffffff'; g.font = '800 18px Manrope, system-ui'; g.fillText(`${Math.round(me.v * 3.6)}`, W - 50, by + 6); g.font = '800 11px Manrope, system-ui'; g.fillStyle = '#bfe9ff'; g.fillText('км/ч', W - 16, by + 6); }
+    // which pole is next: a hint at the sides of the screen
+    if (state === 'ski' && goT <= 0) {
+      g.textAlign = 'center'; g.font = '800 15px Manrope, system-ui';
+      for (const side of [0, 1]) {
+        const next = lastSide !== side, x = side ? W - 46 : 46, y = H * 0.55;
+        g.globalAlpha = next ? 0.85 : 0.3; g.fillStyle = '#1d1e31'; g.beginPath(); g.arc(x, y, 26, 0, 7); g.fill();
+        g.fillStyle = next ? '#ffd23f' : '#ffffff'; g.fillText(side ? '▶' : '◀', x, y + 5);
+      }
+      g.globalAlpha = 1;
+    }
+    // the standings at the range
+    if (state === 'range') {
+      g.textAlign = 'left'; g.font = '800 12px Manrope, system-ui';
+      const list = [me, ...rivals].slice().sort((a, b) => progress(b) - progress(a));
+      list.forEach((r, k) => { const y = ty0 + 52 + k * 18; g.fillStyle = r === me ? '#ffd23f' : '#ffffff'; g.fillText(`${k + 1}. ${r.face || '⛷'} ${r.name}`, 14, y); });
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.04, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; camera.aspect = W / H; camera.updateProjectionMatrix(); S = clamp(Math.min(W / 20, H / 14), 20, 44); }
+  function showBests() { const t = bestTime ? clock(bestTime / 10) : '—'; $('bestStart').textContent = $('bestOver').textContent = best; $('timeStart').textContent = $('bestTimeOver').textContent = t; }
+
+  const lb = FreasyLeaderboard({
+    key: 'biatlon',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну гонку: попадания, место и время.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'time', title: 'Время', column: 'best_time', order: 'asc', note: 'Самый быстрый спринт на три круга со стрельбой.', format: (v) => clock(v / 10) },
+    ],
+    bests: () => [runs.score, runs.time].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: left and right halves of the screen are the two poles; at the range, any tap fires ———
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (lb.isOpen()) return;
+    if (state === 'ski') push(e.clientX > W / 2 ? 1 : 0);
+    else if (state === 'range') fire();
+  });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (e.repeat) { if (state === 'ski' || state === 'range') e.preventDefault(); return; }
+    if (state === 'ski') {
+      const side = { ArrowLeft: 0, KeyA: 0, KeyZ: 0, ArrowRight: 1, KeyD: 1, KeyX: 1 }[e.code];
+      if (side !== undefined) { e.preventDefault(); push(side); return; }
+    }
+    if (state === 'range' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowUp')) { e.preventDefault(); fire(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); start(); }
+  });
+  $('go').addEventListener('click', start);
+  $('again').addEventListener('click', start);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('biatlon-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset();
+  // #preview: the second lap on a sunny day, the Fox just ahead and the Wolf behind, for the site's screenshot.
+  if (location.hash === '#preview') {
+    start(); msg = null; goT = 0;
+    me.seg = 3; me.s = 112; me.v = 7.4; me.hits = 4; raceT = 83.6; pulse = 0.48; lastSide = 0; stride = 3;
+    rivals[0].seg = 3; rivals[0].s = 117.5; rivals[1].seg = 3; rivals[1].s = 107.5; rivals[2].seg = 2; rivals[2].pen = 1; rivals[2].s = 30;
+    place = 2;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__biatlon3d = { scr, P, camera, draw, get state() { return state; }, get me() { return me; }, get rivals() { return rivals; }, get range() { return range; }, get pulse() { return pulse; }, set pulse(v) { pulse = v; }, get place() { return place; }, get score() { return score; }, get raceT() { return raceT; }, sight: () => range && sight(), push, fire, start, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

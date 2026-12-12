@@ -978,5 +978,15 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже шестьдесят семь игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Sixty-seven games already, with more to come.",
 "Фонарики 3D": "Lanterns 3D",
 "Объёмный ночной парк посреди заснеженного городка: домики с числами, ёлки в снегу, большая ёлка со звездой, а настоящие фонари на столбах заливают дорожки тёплым светом. Те же уровни и звёзды, что в 2D.": "A 3D park at night in the middle of a snowy town: little houses with numbers, snowy fir trees, a big tree with a star, and real lanterns on posts flooding the paths with warm light. The same levels and stars as in 2D.",
-"Играть: Фонарики 3D": "Play: Lanterns 3D"
+"Играть: Фонарики 3D": "Play: Lanterns 3D",
+"82 бесплатные игры": "82 free games",
+"Трамплин": "Ski Jump",
+"Скриншот Трамплина: лыжник летит над склоном большого трамплина в вечерних сумерках, внизу разметка метров и K-точка, вокруг ёлки и прожекторы": "Ski Jump screenshot: a jumper flies over the slope of a big ski jump at dusk, with metre marks and the K-point below, fir trees and floodlights all around",
+"Прыжки на лыжах против Зайца, Совы и Пингвина: разгонись, оттолкнись у самого края стола, держи равновесие на ветру и приземлись в телемарк. Очки за дальность, стиль и ветер.": "Ski jumping against the Hare, the Owl and the Penguin: speed down the inrun, take off right at the edge of the table, keep your balance in the wind and land in a telemark. Points for distance, style and wind.",
+"Открыть Трамплин в новой вкладке": "Open Ski Jump in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже шестьдесят восемь игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Sixty-eight games already, with more to come.",
+"Биатлон 3D": "Biathlon 3D",
+"Объёмная лыжная трасса среди заснеженного леса и белых гор: Лиса, Волк и Мишка бегут рядом, на стадионе настоящий огневой рубеж со щитом мишеней, а за промахи — штрафной круг у трибун. Те же правила и рекорды, что в 2D.": "A 3D ski course through a snowy forest and white mountains: the Fox, the Wolf and the Bear race alongside, the stadium has a real shooting range with a target board, and misses cost a penalty loop by the stands. The same rules and records as in 2D.",
+"Играть: Биатлон 3D": "Play: Biathlon 3D",
+"🎯 5 из 5": "🎯 5 of 5"
 });
