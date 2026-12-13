@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-uzory"></script>
+<script src="../../shared/fx.js" data-mute="uzory-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Узоры 3D — FreasyGames 3D</title>
+<meta name="description" content="Узоры 3D на FreasyGames: японский кроссворд на объёмном зимнем окне уютной комнаты. Числа на записках у рядов и столбцов говорят, сколько клеток инея идёт подряд — закрась их, и на стекле проступит морозный узор, а за окном идёт снег над ночным городком. Общие уровни и рекорды с обычной игрой Узоры.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  .bar button.on { background: #dceeff; color: #1d2a55; border-color: #dceeff; }
+  @media (max-width: 460px) { .bar { gap: 5px; } .bar button { padding: 11px 9px; font-size: 13px; min-width: 40px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button" aria-label="Заново">⟲</button>
+  <button id="mode" type="button">❄ Иней</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Узоры <span>3D</span></h1>
+    <p>Тёплая комната зимней ночью: на подоконнике горит свеча, над окном мигает гирлянда, а за стеклом идёт снег над спящим городком. Мороз рисует на окне узоры, и каждый — как снежинка: левая половина точь-в-точь отражает правую.</p>
+    <p>Числа на записках у рядов и столбцов говорят, сколько клеток инея идёт подряд, по порядку и с просветами. Закрась иней, отметь крестиками чистое стекло — и узор проступит целиком. Уровни и рекорды общие с обычной игрой Узоры.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Рисовать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на клетку — иней, ещё раз — стереть · веди пальцем вдоль ряда — красит весь отрезок · кнопка внизу (или X) переключает иней и крестики · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const sizeFor = (lv) => lv <= 1 ? 5 : lv <= 3 ? 6 : lv <= 6 ? 7 : lv <= 10 ? 8 : lv <= 15 ? 9 : 10;
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('uzory-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('uzory-level', 1) || 1);
+  let muted = store.get('uzory-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1, cs = 40, cw = 24, gx = 0, gy = 0;
+  // sol: the pattern (1 — frost); mark: 0 empty, 1 frost, 2 a cross (clean glass); rows/cols: the clues
+  let state = 'start', N = 5, sol = [], mark = [], rows = [], cols = [], rowK = 1, colK = 1, doneR = [], doneC = [], badR = [], badC = [];
+  let mode = 1, time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, pop = [], drag = null;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  const sfx = {
+    frost: (k) => { tone(1046 * Math.pow(2, (k % 8) / 12), 0.07, 'sine', 0.035); tone(2093 * Math.pow(2, (k % 8) / 12), 0.05, 'sine', 0.012, 1, 0.02); },
+    cross: () => tone(700, 0.03, 'triangle', 0.02),
+    off: () => tone(330, 0.06, 'sine', 0.03, 0.7),
+    bad: () => tone(180, 0.15, 'square', 0.03, 0.8),
+    line: () => [0, 4, 7].forEach((s, i) => tone(1318 * Math.pow(2, s / 12), 0.08, 'sine', 0.025, 1, i * 0.05)),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => [0, 4, 7, 12, 9, 12, 16, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.05, 1, 0.05 + i * 0.08)),
+  };
+
+  // ——— Levels: a symmetric frost pattern, nudged until line-by-line logic alone solves it ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  // the runs of frost along a line, e.g. [1,1,0,1,1,1] → [2, 3]
+  const runs = (a) => { const o = []; let n = 0; for (const v of a) { if (v === 1) n++; else if (n) { o.push(n); n = 0; } } if (n) o.push(n); return o; };
+  const rowOf = (gr, r) => gr.slice(r * N, r * N + N), colOf = (gr, c) => { const o = []; for (let r = 0; r < N; r++) o.push(gr[r * N + c]); return o; };
+  // every way to lay the runs along a line that agrees with what is known (-1 unknown, 0 glass, 1 frost);
+  // returns what all of them agree on, or null when there is no way at all
+  function lineSolve(cl, kn) {
+    const n = kn.length, can1 = new Uint8Array(n), can0 = new Uint8Array(n), cur2 = new Int8Array(n), suf = [];
+    for (let j = cl.length - 1, s = -1; j >= 0; j--) { s += cl[j] + 1; suf[j] = s; }
+    let any = false;
+    (function rec(j, pos) {
+      if (j === cl.length) {
+        for (let i = pos; i < n; i++) if (kn[i] === 1) return;
+        for (let i = pos; i < n; i++) cur2[i] = 0;
+        any = true; for (let i = 0; i < n; i++) { if (cur2[i]) can1[i] = 1; else can0[i] = 1; }
+        return;
+      }
+      const L = cl[j];
+      for (let s = pos; s + suf[j] <= n; s++) {
+        if (s > pos && kn[s - 1] === 1) break;
+        let ok = true; for (let i = s; i < s + L; i++) if (kn[i] === 0) { ok = false; break; }
+        if (!ok || (s + L < n && kn[s + L] === 1)) continue;
+        for (let i = pos; i < s; i++) cur2[i] = 0; for (let i = s; i < s + L; i++) cur2[i] = 1; if (s + L < n) cur2[s + L] = 0;
+        rec(j + 1, Math.min(n, s + L + 1));
+      }
+    })(0, 0);
+    if (!any) return null;
+    return Array.from(kn, (v, i) => (can1[i] && !can0[i] ? 1 : can0[i] && !can1[i] ? 0 : -1));
+  }
+  // solves the whole picture a line at a time; returns the grid (-1 where logic gets stuck) or null
+  function logicSolve(rc, cc, start) {
+    const kn = start ? start.slice() : new Array(N * N).fill(-1);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (let r = 0; r < N; r++) { const res = lineSolve(rc[r], rowOf(kn, r)); if (!res) return null; for (let c = 0; c < N; c++) if (res[c] >= 0 && kn[r * N + c] < 0) { kn[r * N + c] = res[c]; changed = true; } }
+      for (let c = 0; c < N; c++) { const res = lineSolve(cc[c], colOf(kn, c)); if (!res) return null; for (let r = 0; r < N; r++) if (res[r] >= 0 && kn[r * N + c] < 0) { kn[r * N + c] = res[r]; changed = true; } }
+    }
+    return kn;
+  }
+  const cluesOf = (q) => [[...Array(N).keys()].map((r) => runs(rowOf(q, r))), [...Array(N).keys()].map((c) => runs(colOf(q, c)))];
+  function generate(seed) {
+    const r = rng(seed);
+    for (let attempt = 0; ; attempt++) {
+      // a mirror image left to right, and on some levels top to bottom as well — like a snowflake
+      const four = attempt % 3 !== 2 && r() < 0.5;
+      const orbit = (i) => { const y = (i / N) | 0, x = i % N, o = new Set([i, y * N + (N - 1 - x)]); if (four) for (const k of [...o]) o.add((N - 1 - ((k / N) | 0)) * N + k % N); return [...o]; };
+      let q = new Array(N * N).fill(0); const dens = 0.42 + r() * 0.14;
+      for (let i = 0; i < N * N; i++) if (r() < dens) for (const k of orbit(i)) q[k] = 1;
+      // one pass of smoothing turns the noise into crystals and ferns (the rule is symmetric, so the mirror stays)
+      q = q.map((v, i) => { const y = (i / N) | 0, x = i % N; let s = 0, n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy < 0 || xx < 0 || yy >= N || xx >= N) continue; n++; s += q[yy * N + xx]; } return s * 2 > n ? 1 : s * 2 < n ? 0 : v; });
+      for (let guard = 0; guard < N * 4; guard++) {
+        const [rc, cc] = cluesOf(q), kn = logicSolve(rc, cc);
+        const fill = q.reduce((a, b) => a + b, 0) / (N * N);
+        if (fill < 0.3 || fill > 0.66) break;
+        const stuck = kn.map((v, i) => (v < 0 ? i : -1)).filter((i) => i >= 0);
+        if (!stuck.length) return { q, rc, cc };
+        // where logic gets stuck, frost a cell (or clear it) and try again
+        const i = stuck[Math.floor(r() * stuck.length)], v = 1 - q[i];
+        for (const k of orbit(i)) q[k] = v;
+      }
+    }
+  }
+  function load(level) {
+    cur = level; store.set('uzory-level', cur);
+    N = sizeFor(level);
+    const gen = generate(level * 7919 + N * 31 + 41);
+    sol = gen.q; rows = gen.rc; cols = gen.cc;
+    rowK = Math.max(1, ...rows.map((a) => a.length)); colK = Math.max(1, ...cols.map((a) => a.length));
+    mark = new Array(N * N).fill(0);
+    played = 0; hints = 0; parts = []; won = 0; drag = null; pop = new Array(N * N).fill(0);
+    layout(); state = 'play'; $('win').hidden = true; check(); updateBar();
+    say(level === 1 ? 'Нарисуй узор' : `Уровень ${level}`, '#ffffff', level === 1 ? 'числа — сколько клеток инея подряд' : N > sizeFor(level - 1) ? `окно стало больше: ${N}×${N}` : '');
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+
+  // ——— Moves ———
+  const known = (i) => (mark[i] === 1 ? 1 : mark[i] === 2 ? 0 : -1);
+  const lineOk = (cl, a) => runs(a.map((v) => (v === 1 ? 1 : 0))).join() === cl.join();
+  function check() {
+    const kn = mark.map((m, i) => known(i));
+    doneR = rows.map((cl, r) => lineOk(cl, rowOf(mark, r))); doneC = cols.map((cl, c) => lineOk(cl, colOf(mark, c)));
+    badR = rows.map((cl, r) => !lineSolve(cl, rowOf(kn, r))); badC = cols.map((cl, c) => !lineSolve(cl, colOf(kn, c)));
+    return doneR.every(Boolean) && doneC.every(Boolean);
+  }
+  function setMark(i, m, quiet) {
+    if (i < 0 || state !== 'play' || mark[i] === m) return;
+    const r = (i / N) | 0, c = i % N, before = (doneR[r] ? 1 : 0) + (doneC[c] ? 1 : 0), prevBad = badR[r] || badC[c];
+    mark[i] = m;
+    if (m === 1) { pop[i] = 1; for (let k = 0; k < 6; k++) parts.push({ x: c - N / 2 + 0.5, y: N - r - 0.5, z: 0.1, vx: (Math.random() - 0.5) * 1.6, vy: (Math.random() - 0.3) * 1.6, vz: Math.random() * 1.2, t: 0, life: 0.7, c: k % 2 ? '#ffffff' : '#a8d8ff' }); }
+    const done = check();
+    if (!quiet) {
+      if ((badR[r] || badC[c]) && !prevBad) sfx.bad();
+      else if ((doneR[r] ? 1 : 0) + (doneC[c] ? 1 : 0) > before && m === 1) sfx.line();
+      else if (m === 1) sfx.frost(r + c); else if (m === 2) sfx.cross(); else sfx.off();
+    }
+    if (done) win();
+  }
+  function hint() {
+    if (state !== 'play') return;
+    // first fix a wrong cell, else the one line logic gives away from what is already right
+    let i = mark.findIndex((m, k) => (m === 1 && !sol[k]) || (m === 2 && sol[k]));
+    let fix = i >= 0;
+    if (!fix) {
+      const kn = mark.map((m, k) => known(k)), next = logicSolve(rows, cols, kn) || sol;
+      i = next.findIndex((v, k) => v === 1 && mark[k] !== 1);
+      if (i < 0) i = sol.findIndex((v, k) => v === 1 && mark[k] !== 1);
+      if (i < 0) return;
+    }
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    setMark(i, fix ? (sol[i] ? 1 : 2) : 1, true); flash(i); updateBar();
+  }
+  const flashes = []; function flash(i) { flashes.push({ i, t: 0 }); }
+  const par = () => [Math.round(N * N * 1.6 + 20), Math.round(N * N * 4 + 60)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; drag = null;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('uzory-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — мороз бы позавидовал!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 1800);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    if (state === 'play' && mark.some(Boolean)) played += dt;
+    if (state === 'won') won += dt;
+    for (let i = 0; i < pop.length; i++) pop[i] = Math.max(0, pop[i] - dt * 4);
+    for (const f of flashes) f.t += dt; while (flashes.length && flashes[0].t > 1) flashes.shift();
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vy -= 3 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— 3D ———
+  // the window stands upright: column c along x, row r going down from y = N (row 0 at the top) to y = 0
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Рисуй узоры в обычной игре Узоры.</p><a class="play" style="text-decoration:none;display:block" href="../../uzory/">Обычные Узоры ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene(); scene.background = new THREE.Color('#1a0f0a');
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
+  const hemi = new THREE.HemisphereLight('#ffe2c0', '#3a2418', 0.75); scene.add(hemi);
+  const moonL = new THREE.DirectionalLight('#9fb8ff', 0.35); moonL.position.set(-3, 6, -10); scene.add(moonL);
+  const candle = new THREE.PointLight('#ffb050', 1.1, 16, 2); candle.castShadow = true; candle.shadow.mapSize.set(1024, 1024); candle.shadow.bias = -0.002; scene.add(candle);
+  const fill = new THREE.PointLight('#ffd8a0', 0.9, 40, 1.5); scene.add(fill);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const sphG = new THREE.SphereGeometry(1, 16, 12), boxG = new THREE.BoxGeometry(1, 1, 1), cylG = new THREE.CylinderGeometry(1, 1, 1, 16), coneG = new THREE.ConeGeometry(1, 1, 12);
+  const part = (geo, mat, sx, sy, sz, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; return m; };
+  const cX = (i) => i % N - N / 2 + 0.5, cY = (i) => N - ((i / N) | 0) - 0.5;
+  const FR = 0.32, CW = 0.62;
+
+  // textures: wooden planks on the wall, the frame wood, frost ferns, the night outside
+  const plankTex = canvasTex(256, 256, (c, w, h) => { c.fillStyle = '#6a4028'; c.fillRect(0, 0, w, h); for (let k = 0; k < 4; k++) { c.fillStyle = ['#714530', '#63391f', '#6e432b', '#5f3820'][k]; c.fillRect(k * 64, 0, 62, h); c.strokeStyle = '#3e2414'; c.lineWidth = 2; c.strokeRect(k * 64, 0, 64, h); for (let n = 0; n < 9; n++) { c.strokeStyle = '#00000022'; c.beginPath(); c.moveTo(k * 64 + 6 + n * 6, 0); c.bezierCurveTo(k * 64 + 2 + n * 6, h / 3, k * 64 + 12 + n * 6, h * 2 / 3, k * 64 + 6 + n * 6, h); c.stroke(); } } });
+  plankTex.wrapS = plankTex.wrapT = THREE.RepeatWrapping;
+  const frostTex = [0, 1, 2, 3].map((v) => canvasTex(128, 128, (c, w, h) => {
+    const gr = c.createLinearGradient(0, 0, w, h); gr.addColorStop(0, '#ffffff'); gr.addColorStop(1, '#d6e9ff'); c.fillStyle = gr; c.fillRect(0, 0, w, h);
+    c.strokeStyle = '#6f9fd8'; c.lineWidth = 2.6; c.lineCap = 'round';
+    const fern = (x, y, a, len, d) => { const ex = x + Math.cos(a) * len, ey = y + Math.sin(a) * len; c.beginPath(); c.moveTo(x, y); c.lineTo(ex, ey); c.stroke(); if (d > 0) for (let k = 1; k <= 3; k++) { const t = k / 4, px = x + (ex - x) * t, py = y + (ey - y) * t; fern(px, py, a + 0.75, len * 0.38, d - 1); fern(px, py, a - 0.75, len * 0.38, d - 1); } };
+    const corner = [[10, 10], [w - 10, 10], [w - 10, h - 10], [10, h - 10]][v];
+    fern(corner[0], corner[1], Math.atan2(h / 2 - corner[1], w / 2 - corner[0]) + (v - 1.5) * 0.15, 80, 2);
+    c.fillStyle = '#ffffff'; for (let k = 0; k < 30; k++) c.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+  }));
+  const frostM = frostTex.map((t) => new THREE.MeshLambertMaterial({ map: t, emissive: '#8fb4e6', emissiveIntensity: 0.4, transparent: true, opacity: 0.96 }));
+  const crossM = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55 });
+  const lineM = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.16 }), line5M = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.32 });
+  const woodM = M('#8a5432'), woodDarkM = M('#5e3820'), paperM = M('#f3e6cc', { emissive: '#5a4628', emissiveIntensity: 0.45 }), paperDarkM = M('#e2cfa6', { emissive: '#4a3a20', emissiveIntensity: 0.4 });
+  const wallM = new THREE.MeshLambertMaterial({ map: plankTex });
+
+  // the room: the wall round the window, a deep sill, a candle, mandarins and a garland — built once
+  const room = new THREE.Group(); scene.add(room);
+  const pane = new THREE.Group(); scene.add(pane);
+  const outside = new THREE.Group(); scene.add(outside);
+  let sillTop = -0.2, flame = null, bulbs = [], flakes = null, cellMesh = [], gridLines = [], wallParts = [];
+  {
+    // the night outside: the sky, the moon, a sleeping town in the snow
+    const sky = new THREE.Mesh(new THREE.PlaneGeometry(90, 50), new THREE.MeshBasicMaterial({ map: canvasTex(16, 256, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#060a24'); gr.addColorStop(0.6, '#15214e'); gr.addColorStop(1, '#30457e'); c.fillStyle = gr; c.fillRect(0, 0, w, h); }), fog: false }));
+    sky.position.set(0, 8, -34); outside.add(sky);
+    const stars = new THREE.BufferGeometry(), sp = new Float32Array(200 * 3); for (let k = 0; k < 200; k++) { sp[k * 3] = (Math.random() - 0.5) * 80; sp[k * 3 + 1] = 4 + Math.random() * 26; sp[k * 3 + 2] = -33; }
+    stars.setAttribute('position', new THREE.BufferAttribute(sp, 3)); outside.add(new THREE.Points(stars, new THREE.PointsMaterial({ color: '#ffffff', size: 0.12 })));
+    outside.add(part(sphG, new THREE.MeshBasicMaterial({ color: '#fff4d0' }), 1.3, 1.3, 1.3, 7, 15, -32, false));
+    const snowM = M('#c8d6f4', { emissive: '#3a4a80', emissiveIntensity: 0.3 });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(120, 40), snowM); ground.rotation.x = -Math.PI / 2; ground.position.set(0, -4, -21); outside.add(ground);
+    const houseCols = ['#8a3a34', '#3e5590', '#2f6a52', '#6a4a80', '#946024'], litM = new THREE.MeshBasicMaterial({ color: '#ffcf70' }), darkWM = M('#1d2648');
+    for (let k = 0; k < 14; k++) {
+      const x = -34 + k * 5 + Math.sin(k * 3.1) * 1.2, z = -22 - (k % 3) * 5, w = 2.6 + (k % 2), h = 2.5 + ((k * 7) % 5) * 0.8, hs = new THREE.Group();
+      hs.add(part(boxG, M(houseCols[k % 5]), w, h, 2.4, 0, h / 2, 0, false));
+      const sh = new THREE.Shape(); sh.moveTo(-w / 2 - 0.2, 0); sh.lineTo(0, w * 0.45); sh.lineTo(w / 2 + 0.2, 0); sh.closePath();
+      const rg = new THREE.ExtrudeGeometry(sh, { depth: 2.6, bevelEnabled: false }); rg.translate(0, 0, -1.3);
+      const roof = new THREE.Mesh(rg, snowM); roof.position.y = h; hs.add(roof);
+      for (let fl = 0; fl < Math.floor(h / 1.2); fl++) for (let n = 0; n < 2; n++) hs.add(part(boxG, Math.sin(k * 13 + fl * 5 + n * 3) > -0.2 ? litM : darkWM, 0.45, 0.55, 0.05, (n - 0.5) * w * 0.5, 0.8 + fl * 1.2, 1.22, false));
+      hs.position.set(x, -4, z); outside.add(hs);
+    }
+    for (let k = 0; k < 16; k++) { const f = new THREE.Group(), s = 1 + (k % 3) * 0.4; for (let n = 0; n < 3; n++) { f.add(part(coneG, M(n % 2 ? '#1f5a48' : '#2a6e58'), (1.2 - n * 0.3) * s, 1.4 * s, (1.2 - n * 0.3) * s, 0, (0.8 + n * 0.7) * s, 0, false)); f.add(part(coneG, snowM, (0.6 - n * 0.15) * s, 0.4 * s, (0.6 - n * 0.15) * s, 0, (1.25 + n * 0.7) * s, 0, false)); } f.position.set(-28 + k * 3.7, -4, -8 - (k % 4) * 2.2); outside.add(f); }
+    // snow falling past the window
+    const fg = new THREE.BufferGeometry(), fp = new Float32Array(700 * 3); for (let k = 0; k < 700; k++) { fp[k * 3] = (Math.random() - 0.5) * 30; fp[k * 3 + 1] = -4 + Math.random() * 20; fp[k * 3 + 2] = -0.6 - Math.random() * 14; }
+    fg.setAttribute('position', new THREE.BufferAttribute(fp, 3)); flakes = new THREE.Points(fg, new THREE.PointsMaterial({ color: '#ffffff', size: 0.07, transparent: true, opacity: 0.9 })); outside.add(flakes);
+  }
+  // the parts that follow the size of the window: rebuilt on every level
+  const glowTex = canvasTex(64, 64, (c, w, h) => { const gr = c.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#ffffffff'); gr.addColorStop(0.3, '#ffe9a0aa'); gr.addColorStop(1, '#ffd23f00'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  function buildWindow() {
+    while (pane.children.length) pane.remove(pane.children[0]);
+    const rk = Math.max(1, rowK), ck = Math.max(1, colK), E = N / 2;
+    // the glass itself: dark and a little blue, so the night shows through
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(N, N), new THREE.MeshBasicMaterial({ color: '#9ab8ff', transparent: true, opacity: 0.08, depthWrite: false }));
+    glass.position.set(0, N / 2, 0); pane.add(glass);
+    // the wall round the opening
+    const big = 40, Lx = -E - FR, Rx = E + FR, By = -FR, Ty = N + FR;
+    const wallPart = (x0, x1, y0, y1) => { const w = x1 - x0, h = y1 - y0, m = part(boxG, wallM, w, h, 0.3, (x0 + x1) / 2, (y0 + y1) / 2, -0.2, false); pane.add(m); };
+    wallPart(-big, Lx, -big, big); wallPart(Rx, big, -big, big); wallPart(Lx, Rx, Ty, big); wallPart(Lx, Rx, -big, By);
+    plankTex.repeat.set(6, 6);
+    // the frame and the cross bars
+    for (const [x, y, w, h] of [[0, -FR / 2, N + FR * 2, FR], [0, N + FR / 2, N + FR * 2, FR], [-E - FR / 2, N / 2, FR, N], [E + FR / 2, N / 2, FR, N]]) pane.add(part(boxG, woodM, w, h, 0.36, x, y, 0, true));
+    // the grid on the glass, thicker every five cells
+    gridLines = [];
+    for (let k = 1; k < N; k++) {
+      const mm = k % 5 === 0 ? line5M : lineM, t = k % 5 === 0 ? 0.05 : 0.025;
+      const v = part(boxG, mm, t, N, 0.005, k - E, N / 2, 0.02, false), h = part(boxG, mm, N, t, 0.005, 0, N - k, 0.02, false);
+      pane.add(v); pane.add(h); gridLines.push(v, h);
+    }
+    // a frost cell and a cross for every cell
+    cellMesh = [];
+    for (let i = 0; i < N * N; i++) {
+      const o = new THREE.Group(); o.position.set(cX(i), cY(i), 0.03);
+      const fr = part(boxG, frostM[(i * 7 + ((i / N) | 0)) % 4].clone(), 0.98, 0.98, 0.03, 0, 0, 0, false); fr.visible = false; o.add(fr);
+      const cr = new THREE.Group(); for (const s of [-1, 1]) { const b = part(boxG, crossM, 0.5, 0.06, 0.01, 0, 0, 0, false); b.rotation.z = s * Math.PI / 4; cr.add(b); } cr.visible = false; o.add(cr);
+      pane.add(o); cellMesh.push({ o, fr, cr });
+    }
+    // the paper notes with the clues: along the top and down the left side
+    pane.add(part(boxG, paperM, N + 0.1, ck * CW + 0.1, 0.04, 0, N + FR + (ck * CW) / 2 + 0.05, 0.05, true));
+    pane.add(part(boxG, paperM, rk * CW + 0.1, N + 0.1, 0.04, -E - FR - (rk * CW) / 2 - 0.05, N / 2, 0.05, true));
+    pane.add(part(boxG, paperDarkM, rk * CW + 0.1, ck * CW + 0.1, 0.04, -E - FR - (rk * CW) / 2 - 0.05, N + FR + (ck * CW) / 2 + 0.05, 0.05, true));
+    for (const [x, y] of [[-E + 0.2, N + FR + ck * CW], [E - 0.2, N + FR + ck * CW], [-E - FR - rk * CW + 0.1, N - 0.15], [-E - FR - rk * CW + 0.1, 0.15]]) pane.add(part(sphG, M('#d03030'), 0.07, 0.07, 0.04, x, y, 0.09, false));
+    // the sill: deep and white, a candle and mandarins on it
+    sillTop = -FR;
+    pane.add(part(boxG, M('#efe6da'), N + FR * 2 + 0.8, 0.16, 1.5, 0, sillTop - 0.08, 0.6, true));
+    pane.add(part(boxG, M('#d8ccbc'), N + FR * 2 + 0.6, 0.4, 0.06, 0, sillTop - 0.36, 1.32, true));
+    const cx = E - 0.8, cz = 0.75;
+    pane.add(part(cylG, M('#d8ccbc'), 0.32, 0.05, 0.32, cx, sillTop + 0.025, cz, true));
+    pane.add(part(cylG, M('#f6efe2', { emissive: '#ffb050', emissiveIntensity: 0.15 }), 0.14, 0.6, 0.14, cx, sillTop + 0.35, cz, true));
+    flame = new THREE.Group(); flame.position.set(cx, sillTop + 0.75, cz);
+    flame.add(part(sphG, new THREE.MeshBasicMaterial({ color: '#ffd070' }), 0.05, 0.11, 0.05, 0, 0, 0, false));
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: '#ffb050', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); glow.scale.set(1.3, 1.3, 1); flame.add(glow);
+    pane.add(flame); candle.position.set(cx, sillTop + 0.9, cz + 0.3);
+    const orM = M('#ff8a1c'), leafM = M('#2f7a3a');
+    for (const [x, z, s] of [[-E + 0.5, 0.7, 0.18], [-E + 0.85, 0.85, 0.16], [-E + 0.62, 1.02, 0.17]]) { pane.add(part(sphG, orM, s, s * 0.86, s, x, sillTop + s * 0.86, z, true)); pane.add(part(sphG, leafM, 0.05, 0.02, 0.03, x + 0.02, sillTop + s * 1.72, z, false)); }
+    // a little fir branch with a red bauble in a jar
+    const bx = E - 1.7;
+    pane.add(part(cylG, new THREE.MeshLambertMaterial({ color: '#cfe4ff', transparent: true, opacity: 0.5 }), 0.16, 0.36, 0.16, bx, sillTop + 0.18, 0.8, false));
+    for (let k = 0; k < 4; k++) pane.add(part(coneG, M(k % 2 ? '#2a6e58' : '#1f5a48'), 0.22 - k * 0.03, 0.4, 0.22 - k * 0.03, bx + Math.sin(k * 2) * 0.06, sillTop + 0.5 + k * 0.2, 0.8, true));
+    pane.add(part(sphG, M('#e0303f', { emissive: '#601018', emissiveIntensity: 0.4 }), 0.07, 0.07, 0.07, bx + 0.12, sillTop + 0.6, 0.92, false));
+    // the garland above everything, sagging between nails
+    bulbs = [];
+    const gy0 = N + FR + ck * CW + 0.55, gx0 = -E - FR - rk * CW - 0.2, gx1 = E + FR + 0.2, n = Math.max(8, Math.round((gx1 - gx0) / 0.55));
+    const pts = []; for (let k = 0; k <= n; k++) { const t = k / n, x = gx0 + (gx1 - gx0) * t, y = gy0 - Math.sin((t * 3 % 1) * Math.PI) * 0.28; pts.push(new THREE.Vector3(x, y, 0.12)); }
+    pane.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: '#1f3a24' })));
+    const BC = ['#ff4d5e', '#ffd23f', '#5df2a5', '#5db8ff'];
+    pts.forEach((p, k) => { if (k % 1) return; const m = new THREE.Mesh(sphG, new THREE.MeshLambertMaterial({ color: BC[k % 4], emissive: BC[k % 4], emissiveIntensity: 0.8 })); m.scale.set(0.07, 0.1, 0.07); m.position.set(p.x, p.y - 0.1, p.z + 0.02); pane.add(m); bulbs.push(m); });
+    fill.position.set(0, N * 0.6, 6);
+    fitCamera();
+  }
+  function layout() { buildWindow(); }
+
+  const ndc = new THREE.Vector2(), ray3 = new THREE.Raycaster(), glassP = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hitP = new THREE.Vector3(), v3 = new THREE.Vector3();
+  function cellAt(px, py) {
+    ndc.set(px / W * 2 - 1, -(py / H) * 2 + 1); ray3.setFromCamera(ndc, camera);
+    if (!ray3.ray.intersectPlane(glassP, hitP)) return -1;
+    const c = Math.floor(hitP.x + N / 2), r = Math.floor(N - hitP.y);
+    return c >= 0 && r >= 0 && c < N && r < N ? r * N + c : -1;
+  }
+  // the cell under the finger even outside the glass, clamped — for dragging along a line
+  function cellClamped(px, py) {
+    ndc.set(px / W * 2 - 1, -(py / H) * 2 + 1); ray3.setFromCamera(ndc, camera);
+    if (!ray3.ray.intersectPlane(glassP, hitP)) return [0, 0];
+    return [Math.max(0, Math.min(N - 1, Math.floor(N - hitP.y))), Math.max(0, Math.min(N - 1, Math.floor(hitP.x + N / 2)))];
+  }
+  function scr(x, y, z) { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; }
+  const camBase = new THREE.Vector3(), camT = new THREE.Vector3();
+  function fitCamera() {
+    if (!W) return;
+    const rk = Math.max(1, rowK), ck = Math.max(1, colK);
+    const top = (W < 560 ? 132 : 92) / H, bottom = 78 / H;
+    camera.aspect = W / H; camera.fov = H > W ? 50 : 40; camera.updateProjectionMatrix();
+    const x0 = -N / 2 - FR - rk * CW - 0.1, x1 = N / 2 + FR + 0.1, y0 = -FR - 0.1, y1 = N + FR + ck * CW + 0.15;
+    camT.set((x0 + x1) / 2, (y0 + y1) / 2, 0);
+    const pts = [[x0, y0, 0], [x1, y0, 0], [x0, y1, 0], [x1, y1, 0], [x0, y0, 1.2], [x1, y0, 1.2]];
+    for (let d = 3; d < 150; d += 0.1) {
+      camera.position.set(camT.x + d * 0.06, camT.y + d * 0.1, d); camera.lookAt(camT); camera.updateMatrixWorld();
+      let ok = true; for (const [x, y, z] of pts) { v3.set(x, y, z).project(camera); if (Math.abs(v3.x) > 0.95 || v3.y > 1 - top * 2 || v3.y < -1 + bottom * 2) { ok = false; break; } }
+      if (ok) break;
+    }
+    camBase.copy(camera.position);
+  }
+  const MAXP = 240, pPos = new Float32Array(MAXP * 3), pCol = new Float32Array(MAXP * 3), pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3)); pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+  const sparkles = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.08, vertexColors: true, transparent: true })); sparkles.frustumCulled = false; scene.add(sparkles);
+  const tmpC = new THREE.Color(), gold = new THREE.Color('#fff2b0'), frostE = new THREE.Color('#7fa8e0');
+  function draw(dt = 0.016) {
+    camera.position.set(camBase.x + Math.sin(time * 0.23) * 0.25, camBase.y + Math.sin(time * 0.29) * 0.1, camBase.z); camera.lookAt(camT);
+    const playing = state !== 'start', wonA = state === 'won' ? Math.min(1, won * 1.5) : 0;
+    for (let i = 0; i < cellMesh.length; i++) {
+      const c = cellMesh[i], m = playing ? mark[i] : 0;
+      c.fr.visible = m === 1; c.cr.visible = m === 2 && !wonA;
+      if (m === 1) {
+        const k = 1 + (pop[i] || 0) * 0.15, r = (i / N) | 0, col = i % N;
+        c.fr.scale.set(0.98 * k, 0.98 * k, 0.03 * k);
+        const wave = state === 'won' ? Math.max(0, Math.sin(won * 5 - (r + col) * 0.5)) : 0;
+        c.fr.material.emissive.copy(frostE).lerp(gold, wave); c.fr.material.emissiveIntensity = 0.4 + wave * 0.6;
+      }
+    }
+    lineM.opacity = 0.16 * (1 - wonA); line5M.opacity = 0.32 * (1 - wonA);
+    if (flame) { const f = 1 + Math.sin(time * 13) * 0.06 + Math.sin(time * 7.3) * 0.05; flame.scale.set(1, f, 1); candle.intensity = 1.05 + (f - 1) * 2; }
+    bulbs.forEach((b, k) => { b.material.emissiveIntensity = 0.25 + 0.9 * Math.max(0, Math.sin(time * 2.5 + k * 1.3)); });
+    if (flakes) { const a = flakes.geometry.attributes.position; for (let k = 0; k < a.count; k++) { let y = a.getY(k) - dt * (0.5 + (k % 4) * 0.2); if (y < -4) y += 20; a.setY(k, y); a.setX(k, a.getX(k) + Math.sin(time + k) * dt * 0.1); } a.needsUpdate = true; }
+    let pc = 0; for (const p of parts) { if (pc >= MAXP) break; pPos[pc * 3] = p.x; pPos[pc * 3 + 1] = p.y; pPos[pc * 3 + 2] = p.z; tmpC.set(p.c); pCol[pc * 3] = tmpC.r; pCol[pc * 3 + 1] = tmpC.g; pCol[pc * 3 + 2] = tmpC.b; pc++; }
+    pGeo.setDrawRange(0, pc); pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
+    renderer.render(scene, camera);
+    // the overlay: the clue numbers on the notes, the title and messages
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (state === 'start') return;
+    const [ax] = scr(-N / 2, N / 2, 0), [bx] = scr(N / 2, N / 2, 0), pcs = (bx - ax) / N;
+    const fs = Math.round(Math.max(10, Math.min(24, pcs * CW * 0.66)));
+    g.font = `800 ${fs}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const sel = drag ? drag.from : -1, selR = sel >= 0 ? (sel / N) | 0 : -1, selC = sel >= 0 ? sel % N : -1;
+    for (let r = 0; r < N; r++) {
+      const cl = rows[r] && rows[r].length ? rows[r] : [0], y = N - r - 0.5;
+      if (r === selR) { const [x0, y0] = scr(-N / 2 - FR - rowK * CW, y + 0.5, 0.08), [x1, y1] = scr(-N / 2 - FR, y - 0.5, 0.08); g.fillStyle = '#ffd23f50'; g.fillRect(x0, y0, x1 - x0, y1 - y0); }
+      cl.forEach((v, k) => { const [x, yy] = scr(-N / 2 - FR - (cl.length - k - 0.5) * CW, y, 0.08); g.fillStyle = badR[r] ? '#e0303f' : doneR[r] ? '#3a241855' : '#3a2418'; g.fillText(v, x, yy + 1); });
+    }
+    for (let c = 0; c < N; c++) {
+      const cl = cols[c] && cols[c].length ? cols[c] : [0], x = c - N / 2 + 0.5;
+      if (c === selC) { const [x0, y0] = scr(x - 0.5, N + FR + colK * CW, 0.08), [x1, y1] = scr(x + 0.5, N + FR, 0.08); g.fillStyle = '#ffd23f50'; g.fillRect(x0, y0, x1 - x0, y1 - y0); }
+      cl.forEach((v, k) => { const [xx, y] = scr(x, N + FR + (cl.length - k - 0.5) * CW, 0.08); g.fillStyle = badC[c] ? '#e0303f' : doneC[c] ? '#3a241855' : '#3a2418'; g.fillText(v, xx, y + 1); });
+    }
+    { const [x, y] = scr(-N / 2 - FR - rowK * CW / 2, N + FR + colK * CW / 2, 0.08); g.font = `${Math.round(Math.min(rowK, colK) * pcs * CW * 0.45)}px system-ui`; g.fillStyle = '#7fb0e8'; g.fillText('❄', x, y); }
+    for (const f of flashes) { const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => scr(cX(f.i) + sx * 0.46, cY(f.i) + sy * 0.46, 0.06)); g.strokeStyle = `rgba(255, 210, 63, ${1 - f.t})`; g.lineWidth = 4; g.beginPath(); q.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.stroke(); }
+    if (state === 'won') { g.font = '18px system-ui'; g.textAlign = 'center'; for (let i = 0; i < 24; i++) { const x = ((i * 97) % W), y = ((i * 53 + won * (60 + (i % 4) * 20)) % (H + 40)) - 20; g.globalAlpha = Math.min(1, won); g.fillStyle = ['#ffffff', '#a8d8ff', '#ffd23f', '#dceeff'][i % 4]; g.fillText('❄', x + Math.sin(won + i) * 12, y); } g.globalAlpha = 1; }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '', lines = doneR.filter(Boolean).length + doneC.filter(Boolean).length;
+    g.fillText(`❄ ${lines} из ${N * 2} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.4) {
+      const a = Math.min(1, (2.4 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = H / 2;
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 22); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 22); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; fitCamera(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; $('mode').textContent = mode === 1 ? '❄ Иней' : '✕ Крестик'; $('mode').classList.toggle('on', mode === 1); }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'uzory',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `❄ ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  // a tap puts the chosen mark (frost or a cross), a tap on the same mark clears it; dragging along a row or a column
+  // does the same to every cell that started out like the first one
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const i = cellAt(e.clientX, e.clientY); if (i < 0) return;
+    const was = mark[i], to = was === mode ? 0 : mode;
+    drag = { id: e.pointerId, from: i, was, to, axis: null };
+    setMark(i, to);
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id || state !== 'play') return;
+    const [r, c] = cellClamped(e.clientX, e.clientY);
+    const fr = (drag.from / N) | 0, fc = drag.from % N;
+    if (!drag.axis) { if (r !== fr) drag.axis = 'c'; else if (c !== fc) drag.axis = 'r'; else return; }
+    const [a, b] = drag.axis === 'r' ? [fc, c] : [fr, r];
+    for (let k = Math.min(a, b); k <= Math.max(a, b); k++) {
+      const j = drag.axis === 'r' ? fr * N + k : k * N + fc;
+      if (j !== drag.from && mark[j] === drag.was) setMark(j, drag.to);
+    }
+  });
+  const up = (e) => { if (drag && e.pointerId === drag.id) drag = null; };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', () => { drag = null; });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play' && e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    if (state === 'play' && (e.code === 'KeyX' || e.code === 'Tab')) { e.preventDefault(); mode = mode === 1 ? 2 : 1; updateBar(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('mode').addEventListener('click', (e) => { mode = mode === 1 ? 2 : 1; updateBar(); sfx.cross(); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('uzory-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  // behind the start screen: an empty window
+  resize(); layout(); showBests();
+  // #preview: a 9×9 window with most of its frost drawn, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(14); msg = null;
+    for (let i = 0; i < N * N; i++) { if (sol[i] && i % 7 !== 3 && i < N * (N - 2)) mark[i] = 1; else if (!sol[i] && i % 3 === 0 && i < N * (N - 3)) mark[i] = 2; }
+    check(); played = 64;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__uzory3d = { scr, cX, cY, get state() { return state; }, get N() { return N; }, get sol() { return sol; }, get mark() { return mark; }, get rows() { return rows; }, get cols() { return cols; }, get badR() { return badR; }, get badC() { return badC; }, get mode() { return mode; }, setMark, hint, load, begin, cellAt, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="kom"></script>
+<script src="../shared/fx.js" data-mute="kom-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Снежный ком — FreasyGames</title>
+<meta name="description" content="Снежный ком на FreasyGames: кати снежок с бесконечной горы — он растёт на свежем снегу и подбирает всё, что меньше него: мандарины, варежки, снеговиков, санки, ёлки, машины и даже дома. Об камни и то, что крупнее, ком разбивается, а на проталинах тает. Таблицы лидеров по очкам и по размеру кома.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">☃ Новая игра</div>
+    <h1><span>Снежный ком</span></h1>
+    <p>Маленький снежок катится с бесконечной горы. На свежем снегу он растёт, а всё, что меньше него, налипает на бока: мандарины, варежки, подарки, снеговики, санки, ёлки — а там и машины, дома и целые замки.</p>
+    <p>Всё, что крупнее кома, и серые камни отбивают от него большой кусок, а на бурых проталинах снег тает. Слишком маленький ком рассыпается — и игра окончена. Чем больше ком, тем шире видно гору и тем крупнее добыча.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · самый большой ком: <b id="sizeStart">—</b></p>
+    <button class="play" id="go" type="button">Катить ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Веди пальцем или мышкой — ком катится туда · ← → или A D на клавиатуре</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Ком рассыпался</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Ком дорос до <b id="sizeOver">—</b> · налипло: <b id="itemsOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · самый большой ком: <b id="sizeBestOver">—</b></p>
+    <button class="play" id="again" type="button">Катить снова ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const EN = window.FreasyI18n && FreasyI18n.lang === 'en';
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // the size of the snowball: world units are centimetres of radius, shown as the diameter
+  const sizeText = (d) => (d < 100 ? `${Math.round(d)} ${EN ? 'cm' : 'см'}` : `${(Math.round(d / 10) / 10).toFixed(d < 1000 ? 1 : 0).replace('.', EN ? '.' : ',')} ${EN ? 'm' : 'м'}`);
+  // the things on the hill, smallest to biggest: s — radius in cm, pts — points for rolling it up
+  const KINDS = [
+    { e: '🍬', s: 3 }, { e: '🍊', s: 4 }, { e: '🧤', s: 5 }, { e: '🥕', s: 6 }, { e: '🧣', s: 8 }, { e: '🎁', s: 10 },
+    { e: '⛄', s: 16 }, { e: '🛷', s: 22 }, { e: '🎄', s: 34 }, { e: '⛺', s: 50 }, { e: '🚗', s: 72 }, { e: '🏠', s: 120 },
+    { e: '🌲', s: 170 }, { e: '🚌', s: 240 }, { e: '⛪', s: 330 }, { e: '🏰', s: 470 }, { e: '🗻', s: 700 }, { e: '🌋', s: 1000 }, { e: '🏔', s: 1500 }, { e: '🌕', s: 2400 },
+  ].map((k, i) => ({ ...k, i, pts: Math.round(5 + k.s * 0.8) }));
+  const START_R = 14, MIN_R = 6, EAT = 0.8;
+
+  let best = +store.get('kom-best', 0) || 0, bestSize = +store.get('kom-best-size', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('kom-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('kom-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, U = 1;
+  // state: start → play → over
+  let state = 'start', time = 0, t = 0, bx = 0, by = 0, r = START_R, maxR = START_R, zoom = 1, roll = 0, targetX = null, steer = 0;
+  let objs = [], patches = [], stuck = [], trail = [], parts = [], pops = [], msg = null, nextY = 0, score = 0, items = 0, dist = 0;
+  let hurt = 0, shake = 0, melting = 0, milestone = 0, why = '', overT = 0;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const tt = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, tt); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, tt + d);
+    gn.gain.setValueAtTime(v, tt); gn.gain.exponentialRampToValueAtTime(0.0001, tt + d); o.connect(gn).connect(ac.destination); o.start(tt); o.stop(tt + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  // the crunch of the snow under the ball, lower as it grows
+  let crunch = null;
+  function setCrunch(v, f) {
+    if (!ac) return;
+    if (!crunch) {
+      const b = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), a = b.getChannelData(0); for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1;
+      const s = ac.createBufferSource(); s.buffer = b; s.loop = true; const fl = ac.createBiquadFilter(); fl.type = 'lowpass'; fl.Q.value = 0.7; const gn = ac.createGain(); gn.gain.value = 0;
+      s.connect(fl).connect(gn).connect(ac.destination); s.start(); crunch = { fl, gn };
+    }
+    const on = !(muted || state !== 'play');
+    crunch.gn.gain.setTargetAtTime(on ? v : 0, ac.currentTime, 0.1); crunch.fl.frequency.setTargetAtTime(f, ac.currentTime, 0.2);
+  }
+  const sfx = {
+    eat: (k) => tone(523 * Math.pow(2, (k % 12) / 12), 0.09, 'triangle', 0.045, 1.25),
+    big: () => [0, 4, 7].forEach((s, i) => tone(392 * Math.pow(2, s / 12), 0.12, 'triangle', 0.05, 1, i * 0.05)),
+    hit: () => { noise(0.4, 0.5, 500); tone(120, 0.3, 'sawtooth', 0.05, 0.5); },
+    melt: () => tone(300, 0.08, 'sine', 0.02, 0.7),
+    mile: () => [0, 4, 7, 12, 16].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.16, 'triangle', 0.05, 1, i * 0.07)),
+    over: () => { noise(0.9, 0.5, 400); [7, 4, 0, -5].forEach((s, i) => tone(392 * Math.pow(2, s / 12), 0.22, 'triangle', 0.05, 1, 0.1 + i * 0.12)); },
+  };
+
+  // ——— The hill ———
+  // the camera zooms out as the ball grows, so it stays about the same on screen while everything else shrinks
+  const zoomFor = (rad) => U * 14 / Math.pow(rad, 0.75);
+  const halfW = () => W / 2 / zoom;
+  const ballY = () => H * 0.32;
+  // pick something for the hill: most of it a bit smaller than the ball, some of it bigger
+  function pickKind(big) {
+    const want = r * Math.exp(big ? rnd(0.1, 0.9) : rnd(-1.7, -0.25));
+    let bestK = KINDS[0], d = 1e9;
+    for (const k of KINDS) { const e = Math.abs(Math.log(k.s / want)); if (e < d) { d = e; bestK = k; } }
+    return bestK;
+  }
+  function spawnRow(y) {
+    const hw = halfW() * 1.15, hard = clamp(t / 90, 0, 2), calm = t < 6;
+    const n = 1 + (Math.random() < 0.55 ? 1 : 0) + (Math.random() < 0.25 ? 1 : 0);
+    for (let k = 0; k < n; k++) {
+      const big = !calm && Math.random() < 0.16 + hard * 0.14, kind = pickKind(big);
+      // a whole cluster of little things together, like a picnic in the snow
+      const many = !big && kind.s < r * 0.5 && Math.random() < 0.4 ? 3 + Math.floor(Math.random() * 4) : 1;
+      const x0 = rnd(-hw, hw);
+      for (let m = 0; m < many; m++) objs.push({ k: kind, x: x0 + (m ? rnd(-1, 1) * kind.s * 4 : 0), y: y + (m ? rnd(-1, 1) * kind.s * 3 : 0), s: kind.s * rnd(0.9, 1.1), hit: false, rot: rnd(-0.15, 0.15) });
+    }
+    // grey rocks are always too big to roll up
+    if (!calm && Math.random() < 0.12 + hard * 0.14) objs.push({ k: null, x: rnd(-hw, hw), y: y + rnd(0, 60) / zoom, s: r * rnd(1.05, 1.7), hit: false, rot: rnd(0, 6) });
+    // thawed patches where the snow is gone and the ball melts
+    if (!calm && Math.random() < 0.05 + hard * 0.07) patches.push({ x: rnd(-hw, hw), y: y + r * 2, w: r * rnd(2.2, 4.5), h: r * rnd(1.6, 3), seed: Math.random() * 99 });
+  }
+  function reset() {
+    state = 'play'; t = 0; bx = 0; by = 0; r = START_R; maxR = r; roll = 0; targetX = null; steer = 0;
+    objs = []; patches = []; stuck = []; trail = []; parts = []; pops = []; score = 0; items = 0; dist = 0; hurt = 0; shake = 0; melting = 0; milestone = 0; overT = 0;
+    zoom = zoomFor(r); nextY = by + 160 / zoom;
+    say('Кати ком!', '#ffffff', 'подбирай всё, что меньше него');
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  const MILES = [50, 100, 200, 500, 1000, 2000];
+  function grow(nr) {
+    r = nr; if (r > maxR) maxR = r;
+    while (milestone < MILES.length && r * 2 >= MILES[milestone]) { say(`Ком ${sizeText(MILES[milestone])}!`, '#ffd23f', milestone < 2 ? 'теперь можно катить вещи покрупнее' : 'гора становится всё меньше'); sfx.mile(); milestone++; }
+  }
+  function eat(o) {
+    o.hit = true; o.gone = true; items++;
+    const pts = o.k.pts; score += pts;
+    grow(Math.sqrt(r * r + o.s * o.s * 0.5));
+    // it sticks on the ball where it touched it
+    stuck.push({ e: o.k.e, s: o.s, u: clamp((o.x - bx) / r, -0.9, 0.9), a: -roll + Math.PI * 0.5 + rnd(-0.3, 0.3) });
+    if (stuck.length > 60) stuck.shift();
+    pops.push({ x: o.x, y: o.y, text: `+${pts}`, t: 0, c: o.s > r * 0.55 ? '#ffd23f' : '#ffffff' });
+    if (o.s > r * 0.55) sfx.big(); else sfx.eat(items);
+  }
+  function hit(o) {
+    o.hit = true; hurt = 1; shake = 1;
+    const lost = r * 0.3;
+    for (let k = 0; k < 18; k++) { const a = rnd(0, 6.28); parts.push({ x: bx + Math.cos(a) * r, y: by + Math.sin(a) * r, vx: Math.cos(a) * rnd(40, 160) / zoom, vy: Math.sin(a) * rnd(40, 160) / zoom - 60 / zoom, t: 0, life: rnd(0.5, 0.9), sz: rnd(2, 5) }); }
+    // the things stuck on that side fall off
+    stuck = stuck.filter(() => Math.random() < 0.6);
+    r -= lost; sfx.hit();
+    // bounce off sideways
+    targetX = null; steer = 0; bx += (bx < o.x ? -1 : 1) * (r + o.s) * 0.35;
+    if (r < MIN_R) return end('broke');
+    say('Бум!', '#ff6b78', `−${sizeText(lost * 2)}`);
+  }
+  function end(kind) {
+    if (state !== 'play') return;
+    state = 'over'; overT = 0; why = kind; setCrunch(0, 300);
+    const size = Math.round(maxR * 2), run = { new_score: score, new_size: size }, record = score > best;
+    if (record) { best = score; store.set('kom-best', best); runs.score = run; setTimeout(() => FX.record(), 400); }
+    if (size > bestSize) { bestSize = size; store.set('kom-best-size', bestSize); runs.size = run; }
+    store.set('kom-runs', JSON.stringify(runs));
+    lb.submit(run); sfx.over();
+    for (let k = 0; k < 40; k++) { const a = rnd(0, 6.28); parts.push({ x: bx + Math.cos(a) * r * 0.6, y: by + Math.sin(a) * r * 0.6, vx: Math.cos(a) * rnd(60, 220) / zoom, vy: Math.sin(a) * rnd(60, 220) / zoom, t: 0, life: rnd(0.6, 1.2), sz: rnd(2, 6) }); }
+    $('final').textContent = score;
+    $('overWhy').textContent = kind === 'melt' ? 'Ком растаял' : 'Ком рассыпался';
+    $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('sizeOver').textContent = sizeText(size); $('itemsOver').textContent = items;
+    showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 1100);
+  }
+
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 / zoom * dt; } parts = parts.filter((p) => p.t < p.life);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1);
+    shake = Math.max(0, shake - dt * 3); hurt = Math.max(0, hurt - dt * 1.3);
+    if (state === 'over') { overT += dt; return; }
+    if (state !== 'play') return;
+    t += dt;
+    // the zoom follows the size of the ball smoothly
+    zoom += (zoomFor(r) - zoom) * Math.min(1, dt * 2.5);
+    // the ball keeps the same speed on screen, faster and faster as time goes
+    const sv = (230 + Math.min(230, t * 3.2)) * U, ds = sv / zoom * dt;
+    by += ds; roll += ds / r; dist += ds;
+    // steering: to the finger, or by the keys
+    const hw = halfW(), maxV = sv * 1.25 / zoom;
+    if (steer) targetX = clamp((targetX ?? bx) + steer * maxV * dt, -hw, hw);
+    if (targetX !== null) { const d = targetX - bx; bx += clamp(d * 8 * dt, -maxV * dt, maxV * dt); }
+    bx = clamp(bx, -hw + r, hw - r);
+    // fresh snow makes it grow, thawed ground melts it
+    const onPatch = patches.some((p) => ((bx - p.x) / p.w) ** 2 + ((by - p.y) / p.h) ** 2 < 1);
+    if (onPatch) { r -= ds * 0.03; melting += dt; if (melting > 0.15) { melting = 0; sfx.melt(); parts.push({ x: bx + rnd(-r, r), y: by, vx: 0, vy: -40 / zoom, t: 0, life: 0.5, sz: 3, water: true }); } if (r < MIN_R) return end('melt'); }
+    else grow(r * (1 + 0.024 * dt * sv / (230 * U)));
+    setCrunch(onPatch ? 0.03 : 0.06, clamp(1600 - r * 4, 250, 1600));
+    // the track left in the snow
+    trail.push([bx, by, r]); if (trail.length > 400) trail.shift();
+    // new rows of things below the screen; old ones go away above it
+    const bottom = by + (H - ballY()) / zoom;
+    while (nextY < bottom + 120 / zoom) { spawnRow(nextY); nextY += rnd(70, 140) * U / zoom; }
+    const top = by - ballY() / zoom - 50 / zoom;
+    objs = objs.filter((o) => !o.gone && o.y + o.s * 2 > top);
+    patches = patches.filter((p) => p.y + p.h > top);
+    // touching things: roll them up or crash into them
+    for (const o of objs) {
+      if (o.hit) continue;
+      const d = Math.hypot(o.x - bx, o.y - by);
+      if (d > r + o.s * 0.7) continue;
+      if (o.k && o.s <= r * EAT) eat(o);
+      else if (!hurt) { hit(o); if (state !== 'play') return; }
+    }
+  }
+
+  // ——— Drawing ———
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const sx = (x) => W / 2 + x * zoom, sy = (y) => ballY() + (y - by) * zoom;
+  function drawRock(x, y, s, seed) {
+    g.fillStyle = '#00000026'; g.beginPath(); g.ellipse(x + s * 0.15, y + s * 0.35, s * 0.95, s * 0.5, 0, 0, 7); g.fill();
+    g.beginPath();
+    for (let k = 0; k < 9; k++) { const a = k / 9 * 6.283 + seed, rr = s * (0.82 + hash(seed * 7 + k) * 0.25); g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.8); }
+    g.closePath(); const gr = g.createLinearGradient(x - s, y - s, x + s, y + s); gr.addColorStop(0, '#9aa3b5'); gr.addColorStop(1, '#4f5668'); g.fillStyle = gr; g.fill();
+    g.strokeStyle = '#3a3f4e'; g.lineWidth = Math.max(1, s * 0.05); g.stroke();
+    // a cap of snow on top
+    g.fillStyle = '#f4f8ff'; g.beginPath(); g.ellipse(x - s * 0.1, y - s * 0.45, s * 0.5, s * 0.2, -0.2, 0, 7); g.fill();
+  }
+  function drawBall(x, y, R) {
+    g.fillStyle = '#5a78b04a'; g.beginPath(); g.ellipse(x + R * 0.18, y + R * 0.3, R * 1.02, R * 0.85, 0, 0, 7); g.fill();
+    const gr = g.createRadialGradient(x - R * 0.35, y - R * 0.4, R * 0.1, x, y, R);
+    gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.7, '#e6f0ff'); gr.addColorStop(1, hurt > 0 ? '#ffb0b8' : '#a9c2ea');
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, R, 0, 7); g.fill();
+    g.save(); g.beginPath(); g.arc(x, y, R, 0, 7); g.clip();
+    // lumps of snow that turn with the roll
+    g.fillStyle = '#c8d8f2';
+    for (let k = 0; k < 14; k++) { const u = hash(k) * 1.8 - 0.9, a = hash(k * 3) * 6.283 + roll, c = Math.cos(a); if (c < 0) continue; const px = x + u * R, py = y - Math.sqrt(1 - u * u) * Math.sin(a) * R; g.globalAlpha = 0.6 * c; g.beginPath(); g.ellipse(px, py, R * 0.12, R * 0.12 * (0.3 + 0.7 * c), 0, 0, 7); g.fill(); }
+    g.globalAlpha = 1;
+    // the things stuck on it come round with the roll
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const s of stuck) {
+      const a = s.a + roll, c = Math.cos(a); if (c < 0.05) continue;
+      const px = x + s.u * R, py = y - Math.sqrt(1 - s.u * s.u) * Math.sin(a) * R * 0.92, fs = clamp(s.s * zoom * 1.8, 7, R * 0.75) * (0.5 + 0.5 * c);
+      g.globalAlpha = 0.35 + 0.65 * c; g.fillStyle = '#000'; g.font = `${Math.round(fs)}px system-ui`; g.fillText(s.e, px, py);
+    }
+    g.globalAlpha = 1; g.restore();
+    g.strokeStyle = '#7f9ccc'; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, R, 0, 7); g.stroke();
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const kx = shake ? (Math.random() - 0.5) * 10 * shake : 0, ky = shake ? (Math.random() - 0.5) * 10 * shake : 0;
+    g.translate(kx, ky);
+    // the snow of the slope, with soft waves that run up as we go down
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#dfe9fb'); bg.addColorStop(1, '#f7fbff'); g.fillStyle = bg; g.fillRect(-20, -20, W + 40, H + 40);
+    const step = 90 * U;
+    g.strokeStyle = '#c4d4ee'; g.lineWidth = 2;
+    const off = ((by * zoom) % step + step) % step;
+    for (let y = -off; y < H + step; y += step) { g.beginPath(); for (let x = -20; x <= W + 20; x += 30) g.lineTo(x, y + Math.sin(x * 0.012 + Math.floor((y + off + by * zoom) / step)) * 10); g.globalAlpha = 0.45; g.stroke(); }
+    g.globalAlpha = 1;
+    // sparkles in the snow
+    g.fillStyle = '#ffffff';
+    for (let k = 0; k < 40; k++) { const x = hash(k) * W, y = ((hash(k * 3) * H - by * zoom * 0.999) % H + H) % H; g.globalAlpha = 0.4 + 0.6 * Math.max(0, Math.sin(time * 3 + k)); g.fillRect(x, y, 2, 2); }
+    g.globalAlpha = 1;
+    // thawed patches: brown earth with dry grass
+    for (const p of patches) {
+      const x = sx(p.x), y = sy(p.y);
+      g.fillStyle = '#e9f1ff'; g.beginPath(); g.ellipse(x, y, p.w * zoom * 1.08, p.h * zoom * 1.1, 0, 0, 7); g.fill();
+      g.fillStyle = '#8a6a48'; g.beginPath();
+      for (let k = 0; k < 14; k++) { const a = k / 14 * 6.283, w = 0.86 + hash(p.seed + k) * 0.14; g.lineTo(x + Math.cos(a) * p.w * zoom * w, y + Math.sin(a) * p.h * zoom * w); }
+      g.closePath(); g.fill();
+      g.fillStyle = '#6e8a4a'; for (let k = 0; k < 9; k++) { g.fillRect(x + (hash(p.seed * 3 + k) - 0.5) * p.w * zoom * 1.2, y + (hash(p.seed * 5 + k) - 0.5) * p.h * zoom * 1.1, 3, 6); }
+      g.fillStyle = '#7cc4ffcc'; g.beginPath(); g.ellipse(x + p.w * zoom * 0.2, y - p.h * zoom * 0.1, p.w * zoom * 0.3, p.h * zoom * 0.2, 0, 0, 7); g.fill();
+    }
+    // the track behind the ball
+    if (trail.length > 1) {
+      g.lineCap = 'round'; g.strokeStyle = '#b8cbe9';
+      for (let k = 1; k < trail.length; k++) { const [x0, y0, r0] = trail[k - 1], [x1, y1] = trail[k]; g.lineWidth = r0 * zoom * 1.3; g.beginPath(); g.moveTo(sx(x0), sy(y0)); g.lineTo(sx(x1), sy(y1)); g.stroke(); }
+    }
+    // the things on the hill, back to front
+    objs.sort((a, b) => a.y - b.y);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const o of objs) {
+      const x = sx(o.x), y = sy(o.y), s = o.s * zoom;
+      if (s < 1.6 || y < -s * 3 || y > H + s * 3) continue;
+      if (!o.k) { drawRock(x, y, s, o.rot); continue; }
+      const can = o.s <= r * EAT;
+      g.fillStyle = can ? '#5a78b030' : '#d0304030'; g.beginPath(); g.ellipse(x + s * 0.1, y + s * 0.75, s * 0.95, s * 0.32, 0, 0, 7); g.fill();
+      g.save(); g.translate(x, y); g.rotate(o.rot); g.fillStyle = '#000'; g.font = `${Math.round(s * 2.1)}px system-ui`; g.fillText(o.k.e, 0, 0); g.restore();
+    }
+    // the ball
+    if (state !== 'over' || overT < 0.05) drawBall(sx(bx), sy(by), r * zoom);
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.water ? '#5ab0ff' : '#ffffff'; g.strokeStyle = '#9fb6dc'; g.lineWidth = 1; g.beginPath(); g.arc(sx(p.x), sy(p.y), p.sz, 0, 7); g.fill(); if (!p.water) g.stroke(); }
+    g.globalAlpha = 1;
+    g.font = '800 18px Manrope, system-ui';
+    for (const p of pops) { g.globalAlpha = 1 - p.t; g.lineWidth = 4; g.strokeStyle = '#1d2a55'; g.strokeText(p.text, sx(p.x), sy(p.y) - 20 - p.t * 30); g.fillStyle = p.c; g.fillText(p.text, sx(p.x), sy(p.y) - 20 - p.t * 30); }
+    g.globalAlpha = 1;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (state === 'start') return;
+    // the score and the size
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    const ty = W < 560 ? 96 : 44;
+    g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.font = '800 30px Manrope, system-ui';
+    g.strokeText(sizeText(r * 2), W / 2, ty); g.fillStyle = '#ffffff'; g.fillText(sizeText(r * 2), W / 2, ty);
+    g.font = '800 14px Manrope, system-ui'; g.lineWidth = 4;
+    const line = `★ ${score} · ☃ ${items} · ${Math.round(dist / 100)} ${EN ? 'm' : 'м'}`;
+    g.strokeText(line, W / 2, ty + 22); g.fillStyle = '#ffd98a'; g.fillText(line, W / 2, ty + 22);
+    if (msg && msg.t < 2.2) {
+      const a = Math.min(1, (2.2 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = H * 0.62;
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 22); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 22); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; U = clamp(Math.min(W, H) / 700, 0.6, 1.4); if (state === 'start') zoom = zoomFor(r); }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('sizeStart').textContent = $('sizeBestOver').textContent = bestSize ? sizeText(bestSize) : '—'; }
+
+  const lb = FreasyLeaderboard({
+    key: 'kom',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну гору: за каждую налипшую вещь.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'size', title: 'Размер', column: 'best_size', order: 'desc', note: 'Самый большой ком — его поперечник.', format: (v) => sizeText(v) },
+    ],
+    bests: () => [runs.score, runs.size].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: the ball rolls towards the finger or the mouse ———
+  const worldX = (px) => (px - W / 2) / zoom;
+  let pressed = false;
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (lb.isOpen()) return; pressed = true; if (state === 'play') targetX = worldX(e.clientX); try { cv.setPointerCapture(e.pointerId); } catch {} });
+  cv.addEventListener('pointermove', (e) => { if (state !== 'play' || lb.isOpen()) return; if (pressed || e.pointerType === 'mouse') targetX = worldX(e.clientX); });
+  const up = () => { pressed = false; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  const keys = new Set();
+  const readSteer = () => { steer = (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0); };
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') { keys.add('l'); readSteer(); e.preventDefault(); }
+    else if (e.code === 'ArrowRight' || e.code === 'KeyD') { keys.add('r'); readSteer(); e.preventDefault(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('over').hidden) { e.preventDefault(); begin(); }
+  });
+  addEventListener('keyup', (e) => { if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.delete('l'); if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.delete('r'); readSteer(); });
+  function begin() { unlockAudio(); $('start').hidden = true; $('over').hidden = true; reset(); }
+  $('go').addEventListener('click', begin);
+  $('again').addEventListener('click', begin);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('kom-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; if (muted) setCrunch(0, 300); $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); zoom = zoomFor(r);
+  // #preview: a big ball half a minute down the hill, covered in things, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; reset(); msg = null;
+    r = 46; maxR = r; zoom = zoomFor(r); t = 40; by = 9000; nextY = by - ballY() / zoom;
+    const em = ['🍊', '🧤', '🎁', '🥕', '⛄', '🧣', '🍬', '🎁', '🛷', '⛄', '🍊', '🎄'];
+    for (let k = 0; k < 26; k++) stuck.push({ e: em[k % em.length], s: [4, 5, 10, 6, 16, 8, 3, 10, 22, 16, 4, 30][k % 12], u: Math.sin(k * 2.3) * 0.8, a: k * 0.9 });
+    for (let k = 0; k < 160; k++) trail.push([Math.sin(k / 30) * 40 - 20, by - (160 - k) * 6, r]);
+    bx = trail[trail.length - 1][0];
+    spawnRow(by - 120); const keep = (o) => o.y > by - 150 || Math.random() < 0.5;
+    while (nextY < by + H / zoom) { spawnRow(nextY); nextY += 110 / zoom; }
+    objs = objs.filter((o) => keep(o) && Math.hypot(o.x - bx, o.y - by) > r + o.s + 10);
+    patches = patches.filter((p) => Math.abs(p.y - by) > p.h + r * 2);
+    score = 1460; items = 87; dist = 52000;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__kom = { get state() { return state; }, get r() { return r; }, set r(v) { r = v; }, get bx() { return bx; }, get by() { return by; }, get objs() { return objs; }, get patches() { return patches; }, get score() { return score; }, get items() { return items; }, get zoom() { return zoom; }, get t() { return t; }, setTarget: (x) => { targetX = x; }, begin, end, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

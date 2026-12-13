@@ -988,5 +988,14 @@ FreasyI18n.add({
 "Биатлон 3D": "Biathlon 3D",
 "Объёмная лыжная трасса среди заснеженного леса и белых гор: Лиса, Волк и Мишка бегут рядом, на стадионе настоящий огневой рубеж со щитом мишеней, а за промахи — штрафной круг у трибун. Те же правила и рекорды, что в 2D.": "A 3D ski course through a snowy forest and white mountains: the Fox, the Wolf and the Bear race alongside, the stadium has a real shooting range with a target board, and misses cost a penalty loop by the stands. The same rules and records as in 2D.",
 "Играть: Биатлон 3D": "Play: Biathlon 3D",
-"🎯 5 из 5": "🎯 5 of 5"
+"🎯 5 из 5": "🎯 5 of 5",
+"83 бесплатные игры": "83 free games",
+"Снежный ком": "Snowball Roll",
+"Скриншот Снежного кома: большой снежный ком с налипшими мандаринами, подарками и снеговиками катится по склону среди машин, домиков и камней": "Snowball Roll screenshot: a big snowball covered in tangerines, presents and snowmen rolls down the slope among cars, little houses and rocks",
+"Кати снежок с бесконечной горы: он растёт и подбирает всё, что меньше него, — от мандаринов и варежек до машин, домов и замков. Об камни и то, что крупнее, ком разбивается.": "Roll a snowball down an endless hill: it grows and picks up everything smaller than it — from tangerines and mittens to cars, houses and castles. Rocks and anything bigger break it apart.",
+"Открыть Снежный ком в новой вкладке": "Open Snowball Roll in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже шестьдесят девять игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Sixty-nine games already, with more to come.",
+"Узоры 3D": "Frost Patterns 3D",
+"Объёмное зимнее окно в тёплой деревянной комнате: свеча и мандарины на подоконнике, мигающая гирлянда, записки с числами, а за стеклом снег над ночным городком. Те же уровни и звёзды, что в 2D.": "A 3D winter window in a warm wooden room: a candle and tangerines on the sill, a twinkling garland, notes with numbers, and snow over a night town outside the glass. The same levels and stars as in 2D.",
+"Играть: Узоры 3D": "Play: Frost Patterns 3D"
 });
