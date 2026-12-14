@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../shared/session.js?v=3"></script>
+<script src="../shared/winter.js?v=1"></script>
 <script src="../shared/guard.js?v=1"></script>
 <script src="../shared/i18n.js?v=3" data-game="posadka"></script>
 <script src="../shared/fx.js" data-mute="posadka-muted"></script>
@@ -139,6 +140,7 @@
     const soft = Math.abs(ship.vy) <= SAFE_V && Math.abs(ship.vx) <= SAFE_H && Math.abs(ship.a) <= SAFE_A;
     if (pad && soft) {
       lands++;
+      wq.add('lands'); if (pad.mult === 3) wq.add('x3'); wq.max('planet', level);
       const pts = Math.round((100 + Math.floor(fuel / 4)) * pad.mult);
       score += pts; state = 'landed'; sound('land');
       $('landedPts').textContent = `+${pts}`;
@@ -251,8 +253,9 @@
       ctx.save(); ctx.translate(X(ship.x), Y(ship.y)); ctx.rotate(ship.a); ctx.scale(k, k);
       if (ship.thrust > 0.05) { ctx.fillStyle = '#ffd23f'; ctx.globalAlpha = ship.thrust; ctx.beginPath(); ctx.moveTo(-7, 16); ctx.lineTo(0, 16 + 22 * ship.thrust + Math.random() * 8); ctx.lineTo(7, 16); ctx.fill(); ctx.globalAlpha = 1; }
       ctx.strokeStyle = '#c9c5dc'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-9, 8); ctx.lineTo(-15, 18); ctx.moveTo(9, 8); ctx.lineTo(15, 18); ctx.stroke();
-      const g = ctx.createLinearGradient(-12, 0, 12, 0); g.addColorStop(0, '#d3beff'); g.addColorStop(1, '#7b67fc');
+      const wsk = window.wqSkin, g = ctx.createLinearGradient(-12, 0, 12, 0); g.addColorStop(0, wsk ? '#ff6b78' : '#d3beff'); g.addColorStop(1, wsk ? '#b3122e' : '#7b67fc');
       ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(0, -24); ctx.quadraticCurveTo(13, -6, 11, 14); ctx.lineTo(-11, 14); ctx.quadraticCurveTo(-13, -6, 0, -24); ctx.fill();
+      if (wsk) { ctx.save(); ctx.clip(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; for (let i = -30; i < 30; i += 8) { ctx.beginPath(); ctx.moveTo(-14, i); ctx.lineTo(14, i + 10); ctx.stroke(); } ctx.restore(); ctx.fillStyle = '#fff'; ctx.fillRect(-11, 11, 22, 4); }
       ctx.fillStyle = '#6fe3ff'; ctx.beginPath(); ctx.arc(0, -6, 5, 0, 7); ctx.fill();
       ctx.restore();
     }
@@ -317,6 +320,14 @@
   document.addEventListener('visibilitychange', () => { lastT = performance.now(); keys.clear(); });
   addEventListener('resize', resize);
   resize(); level = 0; score = 0; lands = 0; newPlanet(); state = 'start'; showBests();
+  FreasyWinter({ game: 'posadka', corner: 'br', style: 'bottom:12px;left:50%;transform:translateX(-50%)', steps: [
+    { id: 'lands', goal: 10, ru: 'Мягко посади ракету 10 раз', en: 'Land softly 10 times',
+      reward: { type: 'rain', icon: '🪐', fx: ['🪐', '☄️', '❄️'], ru: 'Звездопад планет', en: 'Planet Shower' } },
+    { id: 'x3', goal: 3, ru: 'Сядь 3 раза на самую узкую площадку ×3', en: 'Land 3 times on the narrow ×3 pad',
+      reward: { type: 'burst', icon: '🚀', fx: ['🔥', '💨', '✨'], ru: 'Реактивный выхлоп', en: 'Jet Exhaust' } },
+    { id: 'planet', goal: 8, mode: 'max', ru: 'Долети до 8-й планеты', en: 'Reach planet 8',
+      reward: { type: 'skin', icon: '🍭', ru: 'Ракета-леденец', en: 'Candy Cane Rocket', ruDesc: 'красная ракета в белую полоску', enDesc: 'a red rocket with white stripes' } },
+  ] });
   // For automated checks only (?test=1).
   if (new URLSearchParams(location.search).get('test') === '1') window.__posadka = { get: () => ({ state, ship, pads, fuel, score, lands, level, g: gravity() }), keys };
   requestAnimationFrame(frame);

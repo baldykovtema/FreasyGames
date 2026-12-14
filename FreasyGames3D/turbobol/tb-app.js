@@ -106,7 +106,7 @@
     const bar = (v) => `style="--v:${Math.round(v * 100)}%"`;
     $('#pvStats').innerHTML = `<div>Скорость<i ${bar((spec.speed - 20) / 7)}></i></div><div>Разгон<i ${bar((spec.accel - 24) / 11)}></i></div><div>Поворот<i ${bar((spec.turn - 2) / 1.1)}></i></div><div>Масса<i ${bar((spec.mass - 0.7) / 1)}></i></div>`;
     $$('#ctabs button').forEach((b) => { b.setAttribute('aria-selected', String(b.dataset.c === slot)); b.onclick = () => { slot = b.dataset.c; sfx.click(); renderGarage(); }; });
-    const list = TB.SLOTS[slot];
+    const list = TB.SLOTS[slot].filter((it) => !it.winter || TB.owns(slot, it));
     $('#items').innerHTML = list.map((it) => {
       const own = TB.owns(slot, it), on = P.car[slot] === it.id;
       return `<button class="item${on ? ' on' : ''}${own ? '' : ' locked'}" data-id="${it.id}" type="button" title="${esc(it.desc || '')}">${itemFace(slot, it)}<b>${esc(it.name)}</b>${own ? (on ? '<small style="color:#bca0ff">Выбрано</small>' : '') : `<small>${it.price} 🪙</small>`}</button>`;
@@ -434,13 +434,14 @@
       case 'wall': if (e.v > 8) sfx.wall(e.v); break;
       case 'bump': sfx.bump(); break;
       case 'bonk': sfx.bonk(); break;
-      case 'demo': sfx.demo(); view.puff(e.p, '#ff8a1a', 60, 18, 0.9, 4); view.puff(e.p, '#ffd23f', 30, 12, 0.7, 3); feed(`💥 ${esc(e.by)} взорвал ${esc(e.who)}`); if (net && net.host) net.sendEvent(e); break;
+      case 'demo': if (mc && e.by === mc.name) wq.add('demo'); sfx.demo(); view.puff(e.p, '#ff8a1a', 60, 18, 0.9, 4); view.puff(e.p, '#ffd23f', 30, 12, 0.7, 3); feed(`💥 ${esc(e.by)} взорвал ${esc(e.who)}`); if (net && net.host) net.sendEvent(e); break;
       case 'save': feed(`🧤 Сейв: ${esc(e.by)}`); if (net && net.host) net.sendEvent(e); break;
       case 'goal': {
         sfx.goal(); view.shake = 0.6;
         const b = m.ball.p, col = TB.TEAM[e.team];
         view.puff(b, col, 160, 30, 1.4, 8); view.puff(b, '#ffffff', 60, 22, 1.2, 6);
         const mine = mc && mc.team === e.team;
+        if (mc && e.byId === mc.id && !e.own) wq.add('goals');
         $('#banner').innerHTML = `<span style="color:${col}">ГОЛ!</span><small>${e.by ? esc(e.by) + (e.own ? ' (в свои ворота)' : '') : ''}${e.speed ? ` · ${e.speed} км/ч` : ''}</small>`;
         $('#banner').dataset.until = performance.now() + 2600;
         feed(`⚽ ${e.by ? esc(e.by) : 'Гол'} — ${mine ? 'наша команда' : 'соперники'}`);
@@ -474,7 +475,7 @@
     const mc = myCar(), team = mc ? mc.team : 0, won = m.score[team] > m.score[1 - team], draw = m.score[0] === m.score[1];
     const st = mc ? mc.stats : { goals: 0, saves: 0, score: 0, shots: 0 };
     const coins = 20 + st.goals * 15 + st.saves * 10 + (won ? 50 : 0) + Math.min(30, Math.floor(st.score / 20));
-    P.coins += coins; P.stats.games++; if (won) P.stats.wins++; P.stats.goals += st.goals; TB.save(); syncCoins();
+    P.coins += coins; P.stats.games++; if (won) { P.stats.wins++; wq.add('wins'); } P.stats.goals += st.goals; TB.save(); syncCoins();
     $('#overWho').textContent = (net ? '🌐 Сетевой матч' : '🤖 Матч с ботами') + ' · ' + (TB.RULES.find((r) => r.id === m.rule.id) || {}).name;
     $('#overTitle').textContent = won ? 'Победа!' : draw ? 'Ничья' : 'Поражение';
     $('#overScore').innerHTML = `<span class="t0">${m.score[0]}</span> : <span class="t1">${m.score[1]}</span>`;
@@ -527,6 +528,18 @@
 
   // ——— Старт ———
   showTab('play');
+  // Зимний квест · часть 2 (shared/winter.js): награда 3-го этапа — след «Северное сияние» в гараже
+  FreasyWinter({ game: '3d-turbobol', corner: 'tr', style: 'top:64px;right:12px', steps: [
+    { id: 'goals', goal: 10, ru: 'Забей 10 голов', en: 'Score 10 goals',
+      reward: { type: 'rain', icon: '⚽', fx: ['⚽', '🏎️', '❄️'], ru: 'Мячепад', en: 'Ball Shower' } },
+    { id: 'demo', goal: 5, ru: 'Взорви 5 машин соперников', en: 'Demolish 5 rival cars',
+      reward: { type: 'burst', icon: '💥', fx: ['💥', '🔥', '💨'], ru: 'Турбо-взрыв', en: 'Turbo Blast' } },
+    { id: 'wins', goal: 3, ru: 'Выиграй 3 матча', en: 'Win 3 matches',
+      reward: { type: 'skin', icon: '🌌', ru: 'След «Северное сияние»', en: 'Northern Lights Trail', ruDesc: 'эксклюзивный след в гараже, вкладка «След»', enDesc: 'an exclusive trail in the garage' } },
+  ], onSkin: (on) => {
+    if (on && !P.owned['trail:aurora']) { P.owned['trail:aurora'] = 1; P.car.trail = 'aurora'; TB.save(); try { Net.updateLook(); } catch { /* нет сети */ } }
+    if (!on && P.car.trail === 'aurora') { P.car.trail = 'fire'; TB.save(); try { Net.updateLook(); } catch { /* нет сети */ } }
+  } });
   // #preview — кадр для обложки каталога
   if (location.hash === '#preview') {
     P.prefs.size = 2; startOffline(TB.ARENAS[1], { size: 2, bot: 2 });

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/winter.js?v=1"></script>
 <script src="../../shared/guard.js?v=1"></script>
 <script src="../../shared/i18n.js?v=3" data-game="3d-perehod"></script>
 <script src="../../shared/fx.js" data-mute="perehod-muted"></script>
@@ -151,8 +152,8 @@
   function landed() {
     p.squash = Math.max(p.squash, 0.22);
     const lane = lanes[p.row];
-    if (p.row > score) { score = p.row; if (score % 25 === 0) { sfx.ten(); const [sx, sy] = screen(p.x + 0.5, p.row); FX.text(sx, sy - 30, score, '#ffd23f'); } }
-    if (lane.type === 'grass' && lane.apple === Math.round(p.x)) { lane.apple = -1; apples++; sfx.apple(); const [sx, sy] = screen(p.x + 0.5, p.row); FX.on('coin', 1, sx, sy); }
+    if (p.row > score) { score = p.row; wq.max('rows', score); if (lane.type === 'rail' || lane.type === 'river') wq.add('cross'); if (score % 25 === 0) { sfx.ten(); const [sx, sy] = screen(p.x + 0.5, p.row); FX.text(sx, sy - 30, score, '#ffd23f'); } }
+    if (lane.type === 'grass' && lane.apple === Math.round(p.x)) { lane.apple = -1; apples++; sfx.apple(); wq.add('apples'); const [sx, sy] = screen(p.x + 0.5, p.row); FX.on('coin', 1, sx, sy); }
     if (queued) { const q = queued; queued = null; hop(...q); }
   }
   function die(kind, text) {
@@ -409,6 +410,20 @@
   // behind the start card: the road ahead, a few rows in
   lanes = {}; top = 0; camY = viewY = -1; p = { x: 4, row: 0, fx: 0, fr: 0, t: 1, face: 1, squash: 0 }; ensureLanes();
   // #preview: a run in progress, for the site's screenshot.
+  let wqScarf = null;
+  FreasyWinter({ game: '3d-perehod', corner: 'bl', steps: [
+    { id: 'apples', goal: 30, ru: 'Собери 30 яблок по дороге', en: 'Pick up 30 apples on the way',
+      reward: { type: 'rain', icon: '🍎', fx: ['🍎', '🦔', '❄️'], ru: 'Ежиный снегопад', en: 'Hedgehog Snowfall' } },
+    { id: 'cross', goal: 40, ru: 'Перейди 40 рек и железных дорог', en: 'Cross 40 rivers and railways',
+      reward: { type: 'burst', icon: '🚂', fx: ['🚂', '🪵', '💨'], ru: 'Паровозный дымок', en: 'Steam Puff' } },
+    { id: 'rows', goal: 120, mode: 'max', ru: 'Пройди 120 рядов за один забег', en: 'Cross 120 rows in one run',
+      reward: { type: 'skin', icon: '🦔', ru: 'Ледяные иголки', en: 'Frosty Spikes', ruDesc: 'ёжик с голубыми иголками и в шарфе', enDesc: 'the hedgehog gets ice-blue spikes and a scarf' } },
+  ], onSkin: (on) => {
+    if (!M.spike.userData.base) M.spike.userData.base = M.spike.color.getHex();
+    M.spike.color.set(on ? '#bfefff' : M.spike.userData.base);
+    if (on && !wqScarf) { wqScarf = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 8, 20), new THREE.MeshLambertMaterial({ color: '#e63946' })); wqScarf.rotation.x = Math.PI / 2; wqScarf.position.set(0, 0.16, -0.2); hogBody.add(wqScarf); }
+    if (wqScarf) wqScarf.visible = on;
+  } });
   if (location.hash === '#preview') {
     newGame();
     for (let r = 1; r <= 7; r++) lanes[r] = makeLane(r);

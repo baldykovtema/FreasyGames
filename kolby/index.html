@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../shared/session.js?v=3"></script>
+<script src="../shared/winter.js?v=1"></script>
 <script src="../shared/guard.js?v=1"></script>
 <script src="../shared/i18n.js?v=3" data-game="kolby"></script>
 <script src="../shared/fx.js" data-mute="kolby-muted"></script>
@@ -136,7 +137,7 @@
   function markDone(silent) {
     tubes.forEach((x, i) => {
       const full = x.length === CAP && x.every((b) => b === x[0]);
-      if (full && !done.has(i)) { done.add(i); if (!silent) { const p = tubePos(i); burst(p.x, p.y - p.h * 0.55, COLORS[x[0]], 22); sound('full'); } }
+      if (full && !done.has(i)) { done.add(i); if (!silent) { wq.add('tubes'); const p = tubePos(i); burst(p.x, p.y - p.h * 0.55, COLORS[x[0]], 22); sound('full'); } }
       if (!full) done.delete(i);
     });
   }
@@ -211,6 +212,7 @@
     state = 'win';
     const pts = levelPoints(); score += pts;
     const passed = level; level++;
+    if (!extraUsed) wq.add('clean'); wq.max('level', passed);
     store.set('kolby-level', level); store.set('kolby-score', score);
     const record = score > best; if (record && score) setTimeout(() => FX.record(), 700);
     if (record) { best = score; store.set('kolby-best', best); }
@@ -256,6 +258,11 @@
     const gr = g.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
     gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.25, col); gr.addColorStop(1, shade(col));
     g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    if (window.wqSkin) { // ёлочная игрушка: золотой колпачок, петелька и блеск
+      g.fillStyle = '#ffd23f'; g.fillRect(x - r * 0.3, y - r * 1.12, r * 0.6, r * 0.3);
+      g.strokeStyle = '#ffd23f'; g.lineWidth = Math.max(1, r * 0.1); g.beginPath(); g.arc(x, y - r * 1.2, r * 0.16, Math.PI, 0); g.stroke();
+      g.strokeStyle = '#ffffffaa'; g.lineWidth = Math.max(1, r * 0.12); g.beginPath(); g.arc(x, y, r * 0.62, Math.PI * 0.15, Math.PI * 0.85); g.stroke();
+    }
   }
   const shadeCache = {};
   function shade(col) { if (shadeCache[col]) return shadeCache[col]; const n = parseInt(col.slice(1), 16), f = (v) => Math.round(v * 0.55); return (shadeCache[col] = `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`); }
@@ -356,6 +363,14 @@
   resize(); newLevel(true);
   $('levelStart').textContent = level; $('bestStart').textContent = best;
   if (level > 1 && lb.signedIn()) lb.submit({ new_score: score, new_level: level - 1 });
+  FreasyWinter({ game: 'kolby', corner: 'bl', steps: [
+    { id: 'tubes', goal: 40, ru: 'Заполни 40 колб одним цветом', en: 'Fill 40 tubes with one colour',
+      reward: { type: 'rain', icon: '🫧', fx: ['🫧', '🔵', '🟣', '❄️'], ru: 'Пузырьковая метель', en: 'Bubble Blizzard' } },
+    { id: 'clean', goal: 5, ru: 'Пройди 5 уровней без лишней колбы', en: 'Clear 5 levels without the extra tube',
+      reward: { type: 'burst', icon: '🧪', fx: ['🧪', '💧', '✨'], ru: 'Брызги зелья', en: 'Potion Splash' } },
+    { id: 'level', goal: 15, mode: 'max', ru: 'Дойди до 15 уровня', en: 'Reach level 15',
+      reward: { type: 'skin', icon: '🎄', ru: 'Ёлочные шары', en: 'Tree Baubles', ruDesc: 'шарики превращаются в ёлочные игрушки', enDesc: 'balls turn into Christmas baubles' } },
+  ] });
   // #preview: a level in progress, for the catalog.
   if (location.hash === '#preview') { $('start').hidden = true; state = 'play'; level = 6; newLevel(true); tap(0); for (let i = 0; i < tubes.length; i++) if (canPour(tubes, 0, i)) { tap(i); break; } setTimeout(() => tap(1), 900); }
   requestAnimationFrame(frame);

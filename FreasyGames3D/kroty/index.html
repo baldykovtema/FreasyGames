@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/winter.js?v=1"></script>
 <script src="../../shared/i18n.js?v=3" data-game="3d-kroty"></script>
 <script src="../../shared/fx.js" data-mute="kroty-muted"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
@@ -111,6 +112,7 @@
     }
     if (h.who === 'helmet' && h.hp > 1) { h.hp--; h.t += 0.35; sfx.clank(); FX.on('hit', 0, x, y - cell * 0.15); popup(x, y - cell * 0.45, 'Дзынь!', '#cfd6ea'); return; }
     combo++; comboRun = Math.max(comboRun, combo); hits++;
+    wq.add('moles'); if (h.who === 'gold') wq.add('gold'); wq.max('combo', combo);
     const mult = Math.min(5, 1 + Math.floor(combo / 6)), pts = (h.who === 'gold' ? 5 : h.who === 'helmet' ? 2 : 1) * mult;
     score += pts; h.hit = 0.45; h.dir = -1;
     if (h.who === 'gold') { sfx.gold(); FX.on('coin', 1, x, y - cell * 0.2); } else { sfx.bonk(combo); FX.on('tap', 0, x, y - cell * 0.2); }
@@ -332,6 +334,14 @@
   // behind the start card a couple of moles peek out
   Object.assign(holes[1], { who: 'mole', up: 1, dir: 0, t: 1e9 }); Object.assign(holes[5], { who: 'gold', up: 0.8, dir: 0, t: 1e9 });
   // #preview: a game in progress, for the site's screenshot.
+  FreasyWinter({ game: '3d-kroty', corner: 'bl', steps: [
+    { id: 'moles', goal: 300, ru: 'Стукни 300 кротов', en: 'Bonk 300 moles',
+      reward: { type: 'rain', icon: '🔨', fx: ['🔨', '🌰', '❄️'], ru: 'Молоточный снег', en: 'Hammer Snow' } },
+    { id: 'gold', goal: 10, ru: 'Поймай 10 золотых кротов', en: 'Bonk 10 golden moles',
+      reward: { type: 'burst', icon: '🪙', fx: ['🪙', '✨', '⭐'], ru: 'Золотые искры', en: 'Golden Sparks' } },
+    { id: 'combo', goal: 30, mode: 'max', ru: 'Набери серию из 30 ударов', en: 'Hit a 30-bonk streak',
+      reward: { type: 'skin', icon: '🧊', ru: 'Ледяной молот', en: 'Ice Hammer', ruDesc: 'молот изо льда на светлой ручке', enDesc: 'a hammer of ice on a pale handle' } },
+  ], onSkin: (on) => { M.red.color.set(on ? '#9fe6ff' : '#d24a4a'); M.red.emissive.set(on ? '#1d5fae' : '#000000'); M.wood.color.set(on ? '#e8f6ff' : '#a0703c'); } });
   if (location.hash === '#preview') {
     start(); size = 4; makeHoles(4); resize(); score = 87; combo = 14; lives = 2; playTime = 1e9;
     const set = (i, who, up, extra) => Object.assign(holes[i], { who, up, dir: 0, t: 1e9, hp: who === 'helmet' ? 2 : 1 }, extra || {});

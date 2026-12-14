@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../shared/session.js?v=3"></script>
+<script src="../shared/winter.js?v=1"></script>
 <script src="../shared/i18n.js?v=3" data-game="snegouborka"></script>
 <script src="../shared/fx.js" data-mute="snegouborka-muted"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
@@ -170,7 +171,7 @@
     if (!inside(x, y)) return;
     const i = id(x, y), s = snow[i];
     if (s > 0.25) {
-      const pts = Math.round(s * 4); bonus += pts; cleared++;
+      const pts = Math.round(s * 4); bonus += pts; cleared++; wq.add('tiles');
       const [dx, dy] = DIRS[plow.d], px = x + 0.5, py = y + 0.5;
       for (const side of [-1, 1]) for (let k = 0; k < 3 + s * 3; k++) parts.push({ x: px + dy * side * 0.4, y: py + dx * side * 0.4, vx: dy * side * rnd(0.5, 2.2) + dx * rnd(0, 1), vy: dx * side * rnd(0.5, 2.2) + dy * rnd(0, 1), t: 0, life: rnd(0.3, 0.6), c: '#ffffff', s: rnd(0.05, 0.11) });
       scrapeT -= 1; if (scrapeT <= 0) { scrapeT = 2; sfx.scrape(s); }
@@ -232,7 +233,7 @@
       const here = snowAt(c.x, c.y);
       if (c.stuck > 0) {
         // stuck: the plow must clear the snow under it before the tow truck comes
-        if (here < 0.6) { c.stuck = 0; c.free = 1; freed++; const pts = 30; bonus += pts; sfx.free(freed % 8); const [x, y] = posOf(c); pops.push({ x, y, text: `Выручил! +${pts}`, color: '#5df2a5', t: 0 }); burst(x, y, 14, '#ffd23f'); continue; }
+        if (here < 0.6) { c.stuck = 0; c.free = 1; freed++; wq.add('freed'); const pts = 30; bonus += pts; sfx.free(freed % 8); const [x, y] = posOf(c); pops.push({ x, y, text: `Выручил! +${pts}`, color: '#5df2a5', t: 0 }); burst(x, y, 14, '#ffd23f'); continue; }
         c.stuck += dt; c.honk -= dt; if (c.honk <= 0) { c.honk = rnd(1.5, 3); sfx.honk(); }
         if (c.stuck > STUCK_MAX) { c.gone = true; hearts--; sfx.tow(); FX.shake(8, 260); const [x, y] = posOf(c); pops.push({ x, y, text: 'Эвакуатор!', color: '#ff9a9a', t: 0 }); say(hearts > 0 ? 'Машину увёз эвакуатор' : 'Город замело', '#ff9a9a', hearts > 0 ? '❤'.repeat(hearts) : ''); if (hearts <= 0) endT = 1.4; }
         continue;
@@ -242,7 +243,7 @@
       c.t += CAR_V * Math.max(0.25, 1 - here / 3) * dt;
       if (c.t >= 1) {
         c.x += DIRS[c.d][0]; c.y += DIRS[c.d][1]; c.t -= 1;
-        if (!inside(c.x, c.y)) { c.gone = true; delivered++; bonus += 20; sfx.out(); pops.push({ x: clamp(c.x + 0.5, 0.5, C - 0.5), y: clamp(c.y + 0.5, 0.5, R - 0.5), text: '+20', color: '#ffffff', t: 0 }); continue; }
+        if (!inside(c.x, c.y)) { c.gone = true; delivered++; wq.max('cars', delivered); bonus += 20; sfx.out(); pops.push({ x: clamp(c.x + 0.5, 0.5, C - 0.5), y: clamp(c.y + 0.5, 0.5, R - 0.5), text: '+20', color: '#ffffff', t: 0 }); continue; }
         if (cross(c.x, c.y) || !road(c.x + DIRS[c.d][0], c.y + DIRS[c.d][1])) c.d = nextDir(c);
       }
     }
@@ -361,8 +362,10 @@
     // the blade in front, the orange body, the cab and the flashing beacon
     g.fillStyle = '#9aa4b8'; rr(L * 0.38, -ts * 0.47, ts * 0.14, ts * 0.94, 3); g.fill();
     g.fillStyle = '#ff8a2b'; g.fillRect(L * 0.43, -ts * 0.47, ts * 0.06, ts * 0.94);
-    g.fillStyle = '#ffb020'; rr(-L / 2, -w / 2, L * 0.88, w, 4); g.fill();
-    g.fillStyle = '#e0901a'; g.fillRect(-L / 2, -w / 2, L * 0.45, w);
+    const wsk = window.wqSkin;
+    g.fillStyle = wsk ? '#d7263d' : '#ffb020'; rr(-L / 2, -w / 2, L * 0.88, w, 4); g.fill();
+    g.fillStyle = wsk ? '#a3162b' : '#e0901a'; g.fillRect(-L / 2, -w / 2, L * 0.45, w);
+    if (wsk) { const cols = ['#ffd23f', '#5df2a5', '#5ab8ff', '#ff9ad5']; for (let k = 0; k < 5; k++) { g.fillStyle = cols[(k + Math.floor(time * 4)) % 4]; g.beginPath(); g.arc(-L / 2 + L * 0.1 + k * L * 0.17, -w / 2, ts * 0.04, 0, 7); g.arc(-L / 2 + L * 0.1 + k * L * 0.17, w / 2, ts * 0.04, 0, 7); g.fill(); } }
     g.fillStyle = '#2a3550'; rr(L * 0.05, -w * 0.38, L * 0.28, w * 0.76, 3); g.fill();
     g.fillStyle = '#bfe0ff'; g.fillRect(L * 0.24, -w * 0.3, L * 0.07, w * 0.6);
     const on = Math.sin(time * 12) > 0; g.fillStyle = on ? '#ffd23f' : '#ff8a2b'; g.beginPath(); g.arc(L * 0.12, 0, ts * 0.07, 0, 7); g.fill();
@@ -463,6 +466,14 @@
   addEventListener('resize', () => { resize(); });
   resize(); showBests(); reset();
   // #preview: the middle of a snowy night shift — cleared streets behind the plow, deep snow elsewhere, a stuck car and a blizzard, for the site's screenshot.
+  FreasyWinter({ game: 'snegouborka', corner: 'bl', steps: [
+    { id: 'tiles', goal: 600, ru: 'Расчисти 600 клеток от снега', en: 'Clear 600 snowy tiles',
+      reward: { type: 'rain', icon: '🌨️', fx: ['❄️', '☃️', '🌨️'], ru: 'Сугробный снегопад', en: 'Snowdrift Snowfall' } },
+    { id: 'freed', goal: 15, ru: 'Освободи 15 застрявших машин', en: 'Free 15 stuck cars',
+      reward: { type: 'burst', icon: '🚗', fx: ['🚗', '💨', '✨'], ru: 'Выхлоп спасения', en: 'Rescue Puff' } },
+    { id: 'cars', goal: 40, mode: 'max', ru: 'Выведи 40 машин из города за одну смену', en: 'Guide 40 cars out of town in one shift',
+      reward: { type: 'skin', icon: '🚜', ru: 'Праздничный снегоуборщик', en: 'Festive Snowplow', ruDesc: 'красная машина в мигающей гирлянде', enDesc: 'a red plow with twinkling lights' } },
+  ] });
   if (location.hash === '#preview') {
     start(); msg = null; cars = []; items = [];
     for (let i = 0; i < C * R; i++) if (road(i % C, (i / C) | 0)) snow[i] = Math.min(3, 0.8 + drift[i] * 1.05 + Math.random() * 0.35);

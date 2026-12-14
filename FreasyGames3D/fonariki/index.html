@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/winter.js?v=1"></script>
 <script src="../../shared/i18n.js?v=3" data-game="3d-fonariki"></script>
 <script src="../../shared/fx.js" data-mute="fonariki-muted"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
@@ -240,6 +241,7 @@
     const happy = () => num.reduce((n, v, w) => n + (v >= 0 && near(w) === v), 0);
     const before = happy();
     mark[i] = m;
+    if (m === 1 && !quiet) wq.add('lamps');
     if (m === 1) { pop[i] = 1; for (let k = 0; k < 10; k++) parts.push({ x: cX(i), y: BASE + 0.75, z: cZ(i), vx: (Math.random() - 0.5) * 1.6, vy: Math.random() * 2, vz: (Math.random() - 0.5) * 1.6, t: 0, life: 0.7, c: k % 2 ? '#ffd23f' : '#fff6c8' }); }
     const prevBad = bad.size + badNum.size, done = check();
     if (!quiet) {
@@ -275,6 +277,7 @@
     const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('fonariki-stars', JSON.stringify(starsBy));
     lb.submit({ new_level: passed(), new_stars: starSum() });
     sfx.win(); if (stars === 3) FX.win();
+    if (played < 60) wq.add('fast'); wq.max('stars', starSum());
     $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
     $('winWhy').textContent = `Уровень ${cur} пройден`;
     $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — в парке светло как днём!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
@@ -567,6 +570,17 @@
   addEventListener('resize', resize);
   layout(); resize(); showBests();
   // #preview: a 7×7 park with most of its lanterns lit, for the site's screenshot.
+  FreasyWinter({ game: '3d-fonariki', corner: 'bl', steps: [
+    { id: 'lamps', goal: 80, ru: 'Зажги 80 фонарей', en: 'Light 80 lanterns',
+      reward: { type: 'rain', icon: '🕯️', fx: ['🕯️', '💡', '❄️'], ru: 'Свечной снегопад', en: 'Candle Snowfall' } },
+    { id: 'fast', goal: 3, ru: 'Освети 3 парка быстрее минуты', en: 'Light up 3 parks in under a minute',
+      reward: { type: 'burst', icon: '🌟', fx: ['🌟', '✨', '💫'], ru: 'Звёздная пыль', en: 'Stardust' } },
+    { id: 'stars', goal: 30, mode: 'max', ru: 'Собери 30 звёзд за парки', en: 'Collect 30 park stars',
+      reward: { type: 'skin', icon: '🌌', ru: 'Северное сияние', en: 'Northern Lights', ruDesc: 'фонари светят зелёно-голубым светом сияния', enDesc: 'lanterns glow aurora green-blue' } },
+  ], onSkin: (on) => {
+    glowM.color.set(on ? '#7dffd0' : '#ffd070');
+    glassM.color.set(on ? '#dafff4' : '#fff0a8'); glassM.emissive.set(on ? '#3fe0b0' : '#ffc840');
+  } });
   if (location.hash === '#preview') {
     $('start').hidden = true; load(5); msg = null;
     let k = 0; for (let i = 0; i < N * N; i++) if (sol[i] && !wall[i] && !mark[i] && k++ % 4 !== 3) mark[i] = 1;

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/winter.js?v=1"></script>
 <script src="../../shared/i18n.js?v=3" data-game="3d-kerling"></script>
 <script src="../../shared/fx.js" data-mute="kerling-muted"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
@@ -209,7 +210,7 @@
   function scoreEnd() {
     phase = 'score'; const e = endScore(stones); updateBar();
     if (e.team < 0) say('Пустой энд', '#bfe9ff', 'никто не в доме');
-    else { score[e.team] += e.n; say(e.team === ME ? `Ты +${e.n}` : `Компьютер +${e.n}`, COLORS[e.team], `${score[ME]} : ${score[CPU]}`); e.team === ME ? (sfx.score(), FX.on('combo', e.n, W / 2, H * 0.4)) : sfx.lose(); }
+    else { score[e.team] += e.n; if (e.team === ME) { wq.add('points', e.n); wq.max('big', e.n); } say(e.team === ME ? `Ты +${e.n}` : `Компьютер +${e.n}`, COLORS[e.team], `${score[ME]} : ${score[CPU]}`); e.team === ME ? (sfx.score(), FX.on('combo', e.n, W / 2, H * 0.4)) : sfx.lose(); }
     setTimeout(() => {
       if (state !== 'play') return;
       // the side that scored throws first in the next end, so the other side gets the last stone
@@ -222,7 +223,7 @@
   function over() {
     state = 'over'; phase = 'aim'; rumble(0); updateBar();
     const won = score[ME] > score[CPU], draw = score[ME] === score[CPU];
-    if (won) { wins++; store.set('kerling-wins', wins); }
+    if (won) { wins++; store.set('kerling-wins', wins); wq.add('wins'); }
     const record = score[ME] > bestPoints; if (record) { bestPoints = score[ME]; store.set('kerling-best-points', bestPoints); }
     if (wins || bestPoints) lb.submit({ new_wins: wins, new_points: bestPoints });
     won ? FX.win() : draw ? null : FX.over();
@@ -328,7 +329,7 @@
   const capGeo = new THREE.CylinderGeometry(0.1, 0.1, 0.012, 24), gripGeo = new THREE.BoxGeometry(0.036, 0.034, 0.17), postGeo = new THREE.BoxGeometry(0.03, 0.05, 0.03), blobGeo = new THREE.PlaneGeometry(0.42, 0.42);
   const meshes = new Map();
   function stoneMesh(team) {
-    const grp = new THREE.Group(), mats = [new THREE.MeshPhongMaterial({ color: '#8b909c', shininess: 90, specular: '#cfd6e6', transparent: true }), new THREE.MeshPhongMaterial({ color: COLORS[team], shininess: 50, transparent: true }), new THREE.MeshPhongMaterial({ color: DARK[team], shininess: 60, transparent: true })];
+    const grp = new THREE.Group(), mats = [new THREE.MeshPhongMaterial({ color: '#8b909c', shininess: 90, specular: '#cfd6e6', transparent: true }), new THREE.MeshPhongMaterial({ color: team === ME && window.wqSkin ? '#ffd23f' : COLORS[team], shininess: team === ME && window.wqSkin ? 120 : 50, specular: team === ME && window.wqSkin ? '#fff6c0' : '#111111', emissive: team === ME && window.wqSkin ? '#5a4000' : '#000000', transparent: true }), new THREE.MeshPhongMaterial({ color: DARK[team], shininess: 60, transparent: true })];
     grp.add(new THREE.Mesh(stoneGeo, mats[0]));
     const cap = new THREE.Mesh(capGeo, mats[1]); cap.position.y = 0.118; grp.add(cap);
     const grip = new THREE.Mesh(gripGeo, mats[2]); grip.position.set(0, 0.165, -0.02); grp.add(grip);
@@ -517,6 +518,14 @@
   addEventListener('resize', resize);
   resize(); showBests(); reset();
   // #preview: a red stone being swept towards a crowded house, for the site's screenshot.
+  FreasyWinter({ game: '3d-kerling', corner: 'bl', steps: [
+    { id: 'points', goal: 15, ru: 'Набери 15 очков в эндах', en: 'Score 15 points in ends',
+      reward: { type: 'rain', icon: '🥌', fx: ['🥌', '❄️', '🧊'], ru: 'Ледяной камнепад', en: 'Icy Stone Shower' } },
+    { id: 'big', goal: 3, mode: 'max', ru: 'Возьми 3 очка за один энд', en: 'Score 3 points in one end',
+      reward: { type: 'burst', icon: '🧹', fx: ['🧹', '✨', '❄️'], ru: 'Вихрь щётки', en: 'Broom Whirl' } },
+    { id: 'wins', goal: 3, ru: 'Выиграй 3 матча у компьютера', en: 'Win 3 matches against the computer',
+      reward: { type: 'skin', icon: '🏅', ru: 'Золотые камни', en: 'Golden Stones', ruDesc: 'твои камни сияют золотом', enDesc: 'your stones shine gold' } },
+  ] });
   if (location.hash === '#preview') {
     start(); ai = null; score = [2, 1]; end = 3; thrown = 5; first = CPU;
     const mk = (x, y, team) => ({ x, y, vx: 0, vy: 0, team, curl: 0, touched: true, out: false, alpha: 1, rot: x * 3 });

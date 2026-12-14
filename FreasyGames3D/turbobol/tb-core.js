@@ -37,6 +37,8 @@
     { id: 'fire', name: 'Огонь', price: 0, cols: ['#ffd23f', '#ff8a1a', '#ff4f2b'], em: '🔥' }, { id: 'ice', name: 'Лёд', price: 150, cols: ['#ffffff', '#6fe3ff', '#3a8bff'], em: '❄️' },
     { id: 'toxic', name: 'Кислота', price: 200, cols: ['#e8ff6b', '#5df2a5', '#1f9e5a'], em: '🧪' }, { id: 'stars', name: 'Звёзды', price: 250, cols: ['#ffffff', '#ffd23f', '#bca0ff'], em: '✨' },
     { id: 'rainbow', name: 'Радуга', price: 350, cols: ['#ff4f6d', '#ffd23f', '#5df2a5', '#3a8bff', '#9d73f7'], em: '🌈' },
+    // эксклюзив зимнего квеста (shared/winter.js): не продаётся, выдаётся за 3-й этап
+    { id: 'aurora', name: 'Северное сияние', price: 0, winter: true, cols: ['#7dffd0', '#3fe0b0', '#5ab8ff', '#c9a8ff'], em: '🌌', desc: 'эксклюзив зимнего квеста' },
   ];
   TB.SLOTS = { body: TB.CARS, color: TB.COLORS, accent: TB.COLORS, wheels: TB.WHEELS, topper: TB.TOPPERS, antenna: TB.ANTENNAS, trail: TB.TRAILS };
   TB.byId = (list, id) => list.find((x) => x.id === id) || list[0];
@@ -78,7 +80,7 @@
   TB.profile = Object.assign({}, DEF, store.get('turbobol-profile', {}));
   for (const k of ['car', 'stats', 'prefs']) TB.profile[k] = Object.assign({}, DEF[k], TB.profile[k] || {});
   TB.save = () => store.set('turbobol-profile', TB.profile);
-  TB.owns = (slot, it) => !it.price || !!TB.profile.owned[slot + ':' + it.id];
+  TB.owns = (slot, it) => (it.winter ? !!TB.profile.owned[slot + ':' + it.id] : !it.price || !!TB.profile.owned[slot + ':' + it.id]);
   TB.look = () => ({ ...TB.profile.car });
 
   // ——— Карты ———

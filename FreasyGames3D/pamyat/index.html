@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/winter.js?v=1"></script>
 <script src="../../shared/guard.js?v=1"></script>
 <script src="../../shared/i18n.js?v=3" data-game="3d-pamyat"></script>
 <script src="../../shared/fx.js" data-mute="pamyat-muted"></script>
@@ -203,10 +204,10 @@
     if (colour !== seq[pos]) return fail(colour);
     flash(colour, 180);
     { const [x, y] = screenOf(padMeshes[colour]); FX.burst(x, y, { n: 10, speed: 200, color: [COLORS[colour].c, '#ffffff'], shape: 'star', gravity: 260 }); }
-    pos++; score += Math.ceil(round / 2);
+    pos++; score += Math.ceil(round / 2); wq.add('presses');
     $('scoreLine').textContent = 'очки: ' + score;
     if (pos === seq.length) {
-      lock(true); score += round * 5; $('scoreLine').textContent = 'очки: ' + score; $('round').textContent = round;
+      lock(true); score += round * 5; $('scoreLine').textContent = 'очки: ' + score; $('round').textContent = round; wq.max('six', round); wq.max('round', round);
       setStatus('Верно!', 'go'); FX.sfx('bling'); if (round % 5 === 0) FX.on('big', 0, innerWidth / 2, innerHeight * 0.55); await wait(650);
       if (state === 'play') nextRound();
     }
@@ -295,6 +296,14 @@
   $('sound').addEventListener('click', () => { muted = !muted; store.set('pamyat-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; });
   // the board shows behind the start card
   order = [0, 1, 2, 3]; layout(false); lock(true); showBests();
+  FreasyWinter({ game: '3d-pamyat', corner: 'bl', steps: [
+    { id: 'presses', goal: 300, ru: 'Правильно повтори 300 цветов', en: 'Repeat 300 colours correctly',
+      reward: { type: 'rain', icon: '🎨', fx: ['🔴', '🟢', '🔵', '🟡'], ru: 'Цветной снегопад', en: 'Colour Snowfall' } },
+    { id: 'six', goal: 8, mode: 'max', ru: 'Дойди до 8 раунда, где 6 цветов', en: 'Reach round 8 with 6 colours',
+      reward: { type: 'burst', icon: '🌈', fx: ['🌈', '✨', '💎'], ru: 'Радужная вспышка', en: 'Rainbow Flash' } },
+    { id: 'round', goal: 16, mode: 'max', ru: 'Пройди 16 раундов — до 9 цветов', en: 'Clear 16 rounds, up to 9 colours',
+      reward: { type: 'skin', icon: '🧊', ru: 'Ледяные подставки', en: 'Ice Bases', ruDesc: 'подставки под кнопками изо льда', enDesc: 'the pads stand on bases of ice' } },
+  ], onSkin: (on) => { baseMat.color.set(on ? '#bfe9ff' : '#14122a'); baseMat.emissive.set(on ? '#1d4f8a' : '#000000'); baseMat.metalness = on ? 0.1 : 0.4; baseMat.roughness = on ? 0.15 : 0.5; } });
   // #preview: a game in progress, for the catalog.
   if (location.hash === '#preview') {
     $('start').hidden = true; state = 'play'; count = 6; order = [3, 0, 5, 1, 4, 2]; buttons = []; layout(false); padMeshes.forEach((m) => { m.x = m.tx; m.z = m.tz; });

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/winter.js?v=1"></script>
 <script src="../../shared/guard.js?v=1"></script>
 <script src="../../shared/i18n.js?v=3" data-game="3d-lunka"></script>
 <script src="../../shared/fx.js" data-mute="lunka-muted"></script>
@@ -196,6 +197,7 @@
   function sunk() {
     ball.vx = ball.vy = 0; ball.x = cup.x; ball.y = cup.y; sink = 1;
     holes++; const ace = shots === 1; if (ace) aces++;
+    wq.add('holes'); if (shots < par) wq.add('under'); if (ace) wq.add('ace');
     const back = Math.max(0, par - shots + 1) + (ace ? 1 : 0);
     strokes += back;
     const name = ace ? 'С одного удара!' : shots < par ? 'Меньше пара!' : shots === par ? 'Пар' : 'Забил';
@@ -483,6 +485,14 @@
   $('sound').addEventListener('click', () => { muted = !muted; store.set('lunka-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
 
   // For automated checks only (?test=1).
+  FreasyWinter({ game: '3d-lunka', corner: 'bl', steps: [
+    { id: 'holes', goal: 25, ru: 'Забей мяч в 25 лунок', en: 'Sink the ball in 25 holes',
+      reward: { type: 'rain', icon: '⛳', fx: ['⛳', '⚪', '❄️'], ru: 'Гольф-снегопад', en: 'Golf Snowfall' } },
+    { id: 'under', goal: 8, ru: 'Забей 8 лунок меньше пара', en: 'Sink 8 holes under par',
+      reward: { type: 'burst', icon: '🏌️', fx: ['🏌️', '✨', '🌟'], ru: 'Удар мастера', en: 'Pro Swing' } },
+    { id: 'ace', goal: 3, ru: 'Забей 3 раза с одного удара', en: 'Get 3 holes in one',
+      reward: { type: 'skin', icon: '🔴', ru: 'Ёлочный шар', en: 'Bauble Ball', ruDesc: 'мяч — блестящая красная ёлочная игрушка', enDesc: 'the ball becomes a shiny red bauble' } },
+  ], onSkin: (on) => { const m = ballMesh.material; m.color.set(on ? '#e63946' : '#ffffff'); m.metalness = on ? 0.55 : 0; m.roughness = on ? 0.15 : 0.35; m.emissive.set(on ? '#3a0010' : '#000000'); } });
   if (new URLSearchParams(location.search).get('test') === '1') window.__lunka = { get: () => ({ ball, cup, state, strokes, holes, hole, shots, moving: moving(), sink }), shoot: (dx, dy) => shoot(dx, dy), start, step, toField, screenOf };
 
   addEventListener('resize', resize);

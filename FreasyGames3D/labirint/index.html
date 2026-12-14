@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/winter.js?v=1"></script>
 <script src="../../shared/guard.js?v=1"></script>
 <script src="../../shared/i18n.js?v=3" data-game="3d-labirint"></script>
 <script src="../../shared/fx.js" data-mute="labirint-muted"></script>
@@ -177,13 +178,14 @@
     if (k >= 0) {
       const p = pickups.splice(k, 1)[0];
       if (p.mesh) pickGroup.remove(p.mesh);
+      wq.add(p.kind === 'star' ? 'stars' : 'clocks');
       if (p.kind === 'star') { stars += 1; popups.push({ x: p.x, y: p.y, text: '+⭐', c: '#ffd23f', life: 1 }); sound('star'); }
       else { timeLeft += 8; popups.push({ x: p.x, y: p.y, text: '+8 с', c: '#5df2a5', life: 1 }); sound('clock'); }
       burst(p.x, p.y, p.kind === 'star' ? '#ffd23f' : '#5df2a5');
     }
     if (hero.x === exit.x && hero.y === exit.y) {
       burst(exit.x, exit.y, '#bca0ff'); sound('exit'); flash = 0.5; doorOpen = 1;
-      popups.push({ x: exit.x, y: exit.y, text: `Уровень ${level}!`, c: '#bca0ff', life: 1.2 });
+      popups.push({ x: exit.x, y: exit.y, text: `Уровень ${level}!`, c: '#bca0ff', life: 1.2 }); wq.max('level', level);
       slide = null; heldDir = null; queued = null;
       setTimeout(() => { if (state === 'play') newLevel(); }, 450);
       wait = 0.6;
@@ -497,6 +499,17 @@
   $('sound').textContent = muted ? '🔇' : '🔊';
   $('sound').addEventListener('click', () => { muted = !muted; store.set('labirint-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
 
+  FreasyWinter({ game: '3d-labirint', corner: 'bl', steps: [
+    { id: 'stars', goal: 40, ru: 'Собери 40 звёзд в лабиринтах', en: 'Collect 40 maze stars',
+      reward: { type: 'rain', icon: '⭐', fx: ['⭐', '🌟', '❄️'], ru: 'Звёздный снег', en: 'Star Snow' } },
+    { id: 'clocks', goal: 15, ru: 'Подбери 15 часиков', en: 'Pick up 15 clocks',
+      reward: { type: 'burst', icon: '⏰', fx: ['⏰', '⏳', '✨'], ru: 'Тик-так-искры', en: 'Tick-Tock Sparks' } },
+    { id: 'level', goal: 12, mode: 'max', ru: 'Пройди 12 лабиринтов за один забег', en: 'Clear 12 mazes in one run',
+      reward: { type: 'skin', icon: '🧊', ru: 'Снежный светлячок', en: 'Snow Firefly', ruDesc: 'светлячок светится морозно-голубым', enDesc: 'the firefly glows frosty blue' } },
+  ], onSkin: (on) => {
+    body.material.color.set(on ? '#eafaff' : '#fff3a0'); body.material.emissive.set(on ? '#7fdcff' : '#ffe066');
+    halo.material.color.set(on ? '#bfefff' : '#fff6b0'); flyLight.color.set(on ? '#a8e8ff' : '#ffe9a0');
+  } });
   if (new URLSearchParams(location.search).get('test') === '1') window.__labirint = { get: () => ({ cols, rows, walls, hero, exit, level, state, timeLeft, stars }) };
 
   addEventListener('resize', resize);

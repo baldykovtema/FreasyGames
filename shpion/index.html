@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../shared/session.js?v=3"></script>
+<script src="../shared/winter.js?v=1"></script>
 <script src="../shared/i18n.js?v=3" data-game="shpion"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#0b0d1c">
@@ -1063,7 +1064,7 @@ function finishTask(s) {
   SFX.task();
   const p = me();
   if (MODE === 'client') p.done.add(s.id);
-  act('task', s.id);
+  act('task', s.id); wq.add('tasks');
   setTimeout(() => { if (taskOpen === s) closeTask(); }, 450);
 }
 const TASKGAMES = {
@@ -1179,6 +1180,11 @@ function drawBot(c, x, y, col, dir, walk, alpha = 1, opt = {}) {
   else { const blink = (Math.floor((walk + (opt.seed || 0)) / 3) % 97) === 0; for (const ex of [-5, 7]) { c.beginPath(); c.ellipse(ex + dir * 3, -12, 3, blink ? 0.6 : 4, 0, 0, Math.PI * 2); c.fill(); } }
   // панелька на груди
   c.fillStyle = shade(hex, 0.6); rr(c, -6, -1, 12, 6, 2); c.fill();
+  if (opt.mine) { // зимний квест, этап 3: полосатый шарф и звезда на антенне
+    c.fillStyle = '#e63946'; rr(c, -21, -3, 42, 8, 4); c.fill(); c.fillStyle = '#fff'; for (let i = -16; i < 20; i += 10) c.fillRect(i, -3, 4, 8);
+    c.fillStyle = '#e63946'; rr(c, -dir * 14 - 4, 2, 8, 14, 3); c.fill();
+    c.font = '16px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('⭐', dir * 4, -39); c.textBaseline = 'alphabetic';
+  }
   c.restore();
 }
 function drawBody(c, b, col, t) {
@@ -1273,7 +1279,7 @@ function draw(t) {
       const ghost = !q.alive;
       if (ghost && q !== p && !ghostView) continue;
       const spyMark = p && p.spy && q.spy;
-      drawBot(ctx, q.x, q.y, q.color, q.dir || 1, q.walk, ghost ? 0.45 : 1, { ghost, spyMark, seed: q.color * 31 });
+      drawBot(ctx, q.x, q.y, q.color, q.dir || 1, q.walk, ghost ? 0.45 : 1, { ghost, spyMark, seed: q.color * 31, mine: q === p && window.wqSkin });
       ctx.font = '800 14px system-ui, sans-serif'; ctx.textAlign = 'center';
       ctx.fillStyle = '#000a'; ctx.fillText(q.name, q.x + 1, q.y - 51);
       ctx.fillStyle = spyMark ? '#ff7a84' : q === p ? '#fff' : '#e3e2f5'; ctx.fillText(q.name, q.x, q.y - 52);
@@ -1453,6 +1459,7 @@ function syncUI() {
       show('sOver');
       const win = G.win && ((G.win.w === 'spy') === p.spy);
       win ? SFX.win() : SFX.lose();
+      if (win && !G.wqSeen) { G.wqSeen = true; wq.add(p.spy ? 'spy' : 'crew'); }
       $('#overTitle').textContent = G.win && G.win.w === 'spy' ? '🕵️ Победа шпионов' : '🛰️ Победа экипажа';
       $('#overTitle').className = 'big ' + (G.win && G.win.w === 'spy' ? 'spy' : 'crew');
       $('#overWhy').textContent = (G.win ? G.win.why : '') + (win ? ' Ты победил!' : ' Ты проиграл.');
@@ -1513,6 +1520,14 @@ const DBG = {
   sim(sec) { for (let i = 0; i < sec * 20 && G; i++) { G.t += 0.05; localMove(0.05); if (MODE === 'client') clientInterp(); else hostTick(0.05); if (G) syncUI(); } },
 };
 if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) || location.protocol === 'file:') window.__shpion = DBG;
+FreasyWinter({ game: 'shpion', corner: 'bl', style: 'bottom:12px;left:50%;transform:translateX(-50%)', steps: [
+  { id: 'tasks', goal: 25, ru: 'Выполни 25 заданий на станции', en: 'Do 25 tasks on the station',
+    reward: { type: 'rain', icon: '🛰️', fx: ['🛰️', '🔧', '❄️'], ru: 'Космический снег', en: 'Space Snow' } },
+  { id: 'spy', goal: 1, ru: 'Победи, играя за шпиона', en: 'Win as the spy',
+    reward: { type: 'burst', icon: '🕵️', fx: ['🕵️', '💨', '❓'], ru: 'Шпионский дымок', en: 'Spy Smoke' } },
+  { id: 'crew', goal: 3, ru: 'Победи 3 раза за экипаж', en: 'Win 3 times as the crew',
+    reward: { type: 'skin', icon: '🧣', ru: 'Шарф и звезда', en: 'Scarf and Star', ruDesc: 'твой робот в шарфе и со звездой на антенне', enDesc: 'your robot wears a scarf and a star on its antenna' } },
+] });
 // #preview — сразу кадр из игры (для обложки)
 if (location.hash === '#preview') {
   MODE = 'off'; ME = 'me';

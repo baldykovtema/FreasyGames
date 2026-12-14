@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/winter.js?v=1"></script>
 <script src="../../shared/i18n.js?v=3" data-game="3d-pingvin"></script>
 <script src="../../shared/fx.js" data-mute="pingvin-muted"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
@@ -187,7 +188,7 @@
     for (let i = 0; i < k; i++) {
       const [x, y] = a.path[i], f = lvl.fish.findIndex(([fx, fy]) => fx === x && fy === y);
       if (f >= 0 && !(got & (1 << f))) {
-        got |= 1 << f; const n = lvl.fish.filter((_, j) => got & (1 << j)).length; sfx.fish(n);
+        got |= 1 << f; const n = lvl.fish.filter((_, j) => got & (1 << j)).length; sfx.fish(n); wq.add('fish');
         const [px, py] = sp(x, y); FX.on('coin', 1, px, py);
         if (allFish()) { sfx.open(); ripple = 1; FX.text(...sp(lvl.hole[0], lvl.hole[1]), 'Прорубь открыта!', '#6fe3ff'); }
       }
@@ -198,6 +199,7 @@
     const stars = moves <= lvl.opt ? 3 : moves <= lvl.opt + 2 ? 2 : 1, was = starsBy[cur] || 0;
     if (stars > was) starsBy[cur] = stars; store.set('pingvin-stars', JSON.stringify(starsBy));
     const run = { new_level: passed(), new_stars: starSum() }; lb.submit(run);
+    if (moves <= lvl.opt) wq.add('opt'); wq.max('level', passed());
     setTimeout(() => {
       if (stars === 3) FX.win(); sfx.win();
       $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
@@ -430,6 +432,24 @@
   lvl = build(Math.min(cur, passed() + 1)); cur = Math.min(cur, passed() + 1); pos = { x: lvl.start[0], y: lvl.start[1], face: 'D' }; got = 0; buildBoard();
   resize(); showBests();
   // #preview: the penguin sliding to a fish on level 9, for the site's screenshot.
+  let wqHat = null;
+  FreasyWinter({ game: '3d-pingvin', corner: 'bl', steps: [
+    { id: 'fish', goal: 60, ru: 'Поймай 60 рыбок', en: 'Catch 60 fish',
+      reward: { type: 'rain', icon: '🐟', fx: ['🐟', '🐠', '❄️'], ru: 'Рыбий снегопад', en: 'Fish Snowfall' } },
+    { id: 'opt', goal: 5, ru: 'Пройди 5 уровней за самое малое число ходов', en: 'Clear 5 levels in the fewest moves',
+      reward: { type: 'burst', icon: '🐧', fx: ['🐧', '💦', '✨'], ru: 'Пингвиний плюх', en: 'Penguin Splash' } },
+    { id: 'level', goal: 15, mode: 'max', ru: 'Пройди 15 уровней', en: 'Clear 15 levels',
+      reward: { type: 'skin', icon: '🧢', ru: 'Тёплая ушанка', en: 'Warm Ushanka', ruDesc: 'пингвин в меховой шапке-ушанке', enDesc: 'the penguin wears a fur ushanka hat' } },
+  ], onSkin: (on) => {
+    if (on && !wqHat) {
+      wqHat = new THREE.Group(); const fur = new THREE.MeshLambertMaterial({ color: '#8a6a4a' }), top = new THREE.MeshLambertMaterial({ color: '#5a4030' });
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.23, 0.16, 18), top); cap.position.y = 0.95; wqHat.add(cap);
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.05, 8, 20), fur); band.rotation.x = Math.PI / 2; band.position.y = 0.88; wqHat.add(band);
+      for (const s of [-1, 1]) { const ear = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.16), fur); ear.position.set(s * 0.23, 0.8, 0); wqHat.add(ear); }
+      pengBody.add(wqHat);
+    }
+    if (wqHat) wqHat.visible = on;
+  } });
   if (location.hash === '#preview') {
     $('start').hidden = true; load(9); got = 1; moves = 3;
     let shown = null; for (const d of 'LRUD') { const r = slide(lvl, pos.x, pos.y, got, DIRS[d]); if (r.path.length >= 3) { shown = { d, r }; break; } }

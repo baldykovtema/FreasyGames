@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/winter.js?v=1"></script>
 <script src="../../shared/i18n.js?v=3" data-game="3d-upakovka"></script>
 <script src="../../shared/fx.js" data-mute="upakovka-muted"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
@@ -195,7 +196,7 @@
     return shape(p).every(([c, r]) => { const x = at[0] + c, y = at[1] + r; return x >= 0 && y >= 0 && x < cols && y < rows && !o[y * cols + x]; });
   }
   const filled = () => pieces.every((p) => p.at);
-  function put(p, at) { p.at = at; p.drop = 0.35; sfx.put(pieces.filter((q) => q.at).length); for (const [c, r] of shape(p)) for (let i = 0; i < 3; i++) parts.push({ x: at[0] + c + 0.5, y: 0.1, z: at[1] + r + 0.5, vx: (Math.random() - 0.5) * 3, vy: Math.random() * 3, vz: (Math.random() - 0.5) * 3, t: 0, life: 0.6 }); if (filled()) win(); }
+  function put(p, at) { p.at = at; p.drop = 0.35; wq.add('put'); sfx.put(pieces.filter((q) => q.at).length); for (const [c, r] of shape(p)) for (let i = 0; i < 3; i++) parts.push({ x: at[0] + c + 0.5, y: 0.1, z: at[1] + r + 0.5, vx: (Math.random() - 0.5) * 3, vy: Math.random() * 3, vz: (Math.random() - 0.5) * 3, t: 0, life: 0.6 }); if (filled()) win(); }
   function rotate(p) {
     if (state !== 'play') return;
     p.rot = (p.rot + 1) % 4; sfx.rot(); p.spin = 0.25;
@@ -226,6 +227,7 @@
     const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('upakovka-stars', JSON.stringify(starsBy));
     lb.submit({ new_level: passed(), new_stars: starSum() });
     sfx.win(); if (stars === 3) FX.win();
+    if (!hints) wq.add('nohint'); if (cur >= 10 && stars === 3) wq.add('big');
     $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
     $('winWhy').textContent = `Уровень ${cur} пройден`;
     $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — все подарки в санях!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
@@ -461,6 +463,14 @@
   // behind the start screen: the first level's crate, empty
   { const s = cur; load(Math.min(cur, passed() + 1)); state = 'start'; cur = s; store.set('upakovka-level', s); updateBar(); msg = null; }
   // #preview: level 8 more than half packed, one gift being carried in, for the site's screenshot.
+  FreasyWinter({ game: '3d-upakovka', corner: 'bl', steps: [
+    { id: 'put', goal: 200, ru: 'Уложи в ящик 200 подарков', en: 'Pack 200 gifts into the crate',
+      reward: { type: 'rain', icon: '🧸', fx: ['🧸', '🎁', '❄️'], ru: 'Мишкопад', en: 'Teddy Fall' } },
+    { id: 'nohint', goal: 5, ru: 'Пройди 5 уровней без подсказок', en: 'Clear 5 levels without hints',
+      reward: { type: 'burst', icon: '📦', fx: ['📦', '🎀', '✨'], ru: 'Упаковочный бум', en: 'Packing Pop' } },
+    { id: 'big', goal: 1, ru: 'Пройди уровень 10 или дальше на три звезды', en: 'Clear level 10 or later with three stars',
+      reward: { type: 'skin', icon: '🐻‍❄️', ru: 'Белые мишки', en: 'Polar Teddies', ruDesc: 'плюшевые мишки в ящике становятся белыми', enDesc: 'the teddies in the crate turn polar white' } },
+  ], onSkin: (on) => { furM.color.set(on ? '#f4f8ff' : '#a8763a'); muzzleM.color.set(on ? '#dfe8f5' : '#e8c690'); } });
   if (location.hash === '#preview') {
     $('start').hidden = true; load(8); msg = null;
     const order = pieces.slice().sort((a, b) => a.sol[1] - b.sol[1] || a.sol[0] - b.sol[0]);

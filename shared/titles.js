@@ -42,6 +42,18 @@
     } catch { /* нет хранилища */ }
     return n;
   };
+  // зимние квесты, часть 2 (shared/winter.js): сколько игр пройдено на все 3 этапа
+  const wDone = () => {
+    let n = 0;
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith('freasy-w27-')) continue;
+        try { if ((JSON.parse(localStorage.getItem(k) || '{}').stage || 0) >= 3) n++; } catch { /* битая запись */ }
+      }
+    } catch { /* нет хранилища */ }
+    return n;
+  };
   const ls = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
   const games = (st) => st.games.length;
   const games3d = (st) => st.games.filter((g) => g.startsWith('3d-')).length;
@@ -70,6 +82,8 @@
     ['creator', '🛠️', 'Творец', 'Creator', 'Открыть FreasyCode Studio', 'Open FreasyCode Studio', (st) => (st.games.includes('studio') ? 1 : 0), 1],
     ['snowflake', '❄️', 'Снежинка', 'Snowflake', 'Получить новогоднюю награду в любой игре', 'Earn a New Year reward in any game', nyOwned, 1],
     ['santa', '🎅', 'Дед Мороз', 'Santa Claus', 'Пройти новогодний квест во всех 10 играх', 'Finish the New Year quest in all 10 games', nyOwned, 10],
+    ['winterhero', '⛄', 'Зимний герой', 'Winter Hero', 'Пройти все 3 этапа зимнего квеста в любой игре', 'Finish all 3 stages of a winter quest in any game', wDone, 1],
+    ['winterlord', '🌨️', 'Повелитель зимы', 'Lord of Winter', 'Пройти зимние квесты во всех 30 играх', 'Finish the winter quests in all 30 games', wDone, 30],
     ['hunter', '✨', 'Охотник за титулами', 'Title Hunter', 'Собрать 15 других титулов', 'Collect 15 other titles', () => [...earnedSet].filter((x) => x !== 'hunter').length, 15],
   ];
   const TITLES = RAW.map(([id, icon, ru, en, cru, cen, cur, goal]) => ({ id, icon, name: L(ru, en), cond: L(cru, cen), cur, goal }));
@@ -231,8 +245,9 @@
   window.addEventListener('freasy:chat-sent', () => { if (!user) return; st.chat++; save(); check(); });
   addEventListener('storage', (e) => {
     if (e.key === 'freasy-session') { load(); changed(); }
-    else if (e.key && (e.key.startsWith('freasy-ny27-') || e.key === 'freasy-theme' || e.key === 'freasy-lang')) check();
+    else if (e.key && (e.key.startsWith('freasy-ny27-') || e.key.startsWith('freasy-w27-') || e.key === 'freasy-theme' || e.key === 'freasy-lang')) check();
   });
+  window.addEventListener('freasy:winter', () => check());
 
   window.FreasyTitles = {
     list: () => TITLES.map(({ id, icon, name, cond, goal }) => ({ id, icon, name, cond, goal })),

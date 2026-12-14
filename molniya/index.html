@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../shared/session.js?v=3"></script>
+<script src="../shared/winter.js?v=1"></script>
 <script src="../shared/guard.js?v=1"></script>
 <script src="../shared/i18n.js?v=3" data-game="molniya"></script>
 <script src="../shared/fx.js" data-mute="molniya-muted"></script>
@@ -130,6 +131,7 @@
       if (t.bomb) { burst(t.x, t.y, '#ff5f5f', 26); lose(t.x, t.y, 'Красная!'); return; }
       const reaction = Math.round(t.age * 1000), fast = 1 - t.age / t.life;
       combo++; hits++; reactionSum += reaction;
+      wq.add('hits'); if (reaction < 450) wq.add('fast'); wq.max('combo', combo);
       const gain = Math.round((10 + 10 * fast) * (1 + Math.min(combo, 20) * 0.05));
       score += gain;
       burst(t.x, t.y, `hsl(${t.hue} 90% 75%)`, 16);
@@ -223,12 +225,13 @@
       ctx.beginPath(); ctx.arc(0, 0, t.r + 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left); ctx.stroke();
       const fill = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r);
       if (t.bomb) { fill.addColorStop(0, '#ff9a8a'); fill.addColorStop(1, '#c8343b'); }
+      else if (window.wqSkin) { fill.addColorStop(0, '#ffffff'); fill.addColorStop(1, `hsl(${195 + (t.hue % 40)} 85% 62%)`); }
       else { fill.addColorStop(0, `hsl(${t.hue} 95% 82%)`); fill.addColorStop(1, `hsl(${t.hue} 75% 55%)`); }
       ctx.shadowColor = t.bomb ? '#ff5f5f' : `hsl(${t.hue} 90% 70%)`; ctx.shadowBlur = 24;
       ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.fill();
       ctx.shadowBlur = 0; ctx.fillStyle = t.bomb ? '#2a0b0e' : '#171225';
       ctx.font = `800 ${Math.round(r * 0.95)}px Manrope, system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(t.bomb ? '☠' : '⚡', 0, r * 0.04);
+      ctx.fillText(t.bomb ? '☠' : window.wqSkin ? '❄' : '⚡', 0, r * 0.04);
       ctx.restore();
     }
     for (const p of parts) { ctx.globalAlpha = Math.max(0, p.life); ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, 2 + p.life * 3, 0, 7); ctx.fill(); }
@@ -287,6 +290,14 @@
   $('sound').addEventListener('click', () => { muted = !muted; store.set('molniya-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; });
 
   addEventListener('resize', resize);
+  FreasyWinter({ game: 'molniya', corner: 'bl', steps: [
+    { id: 'hits', goal: 200, ru: 'Поймай 200 мишеней', en: 'Catch 200 targets',
+      reward: { type: 'rain', icon: '⚡', fx: ['⚡', '❄️', '💫'], ru: 'Грозовой снегопад', en: 'Thunder Snow' } },
+    { id: 'fast', goal: 40, ru: 'Поймай 40 мишеней быстрее 450 мс', en: 'Catch 40 targets faster than 450 ms',
+      reward: { type: 'burst', icon: '💥', fx: ['💥', '⚡', '✨'], ru: 'Разряд при касании', en: 'Touch Discharge' } },
+    { id: 'combo', goal: 35, mode: 'max', ru: 'Набери серию ×35 без промахов', en: 'Reach a ×35 streak without misses',
+      reward: { type: 'skin', icon: '❄', ru: 'Ледяные мишени', en: 'Ice Targets', ruDesc: 'мишени становятся снежинками', enDesc: 'targets turn into snowflakes' } },
+  ] });
   resize(); reset(); showBests();
   requestAnimationFrame(frame);
   // Живая комната: игроки в одной комнате видят счёт друг друга (кнопка 👥)

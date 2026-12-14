@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/winter.js?v=1"></script>
 <script src="../../shared/i18n.js?v=3" data-game="3d-podarki"></script>
 <script src="../../shared/fx.js" data-mute="podarki-muted"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
@@ -122,9 +123,9 @@
     sfx.drop();
   }
   function hit(hs, gf, off) {
-    hs.got = true; hs.flash = 1; delivered++; gf.dead = true;
+    hs.got = true; hs.flash = 1; delivered++; gf.dead = true; wq.add('gifts'); if (hs.gold) wq.add('gold');
     const perfect = Math.abs(off) < hs.chim.w * 0.18;
-    combo = perfect ? combo + 1 : Math.max(1, Math.floor(combo / 2) + 1); bestCombo = Math.max(bestCombo, combo);
+    combo = perfect ? combo + 1 : Math.max(1, Math.floor(combo / 2) + 1); bestCombo = Math.max(bestCombo, combo); wq.max('combo', combo);
     const pts = Math.round((perfect ? 20 : 10) * (hs.gold ? 3 : 1) * Math.min(5, 1 + (combo - 1) * 0.25));
     score += pts; sfx.hit(perfect, combo); if (hs.gold) sfx.gold();
     const cx = hs.x + hs.chim.dx + hs.chim.w / 2;
@@ -277,7 +278,7 @@
   // the sleigh: red body with golden runners, the sack, Grandfather Frost and two reindeer in front
   const sleigh = new THREE.Group(); scene.add(sleigh); let arm, deer = [];
   {
-    const red = M('#c4202f'), gold = M('#ffd23f', { emissive: '#4a3a00' }), coat = M('#e0303f'), white = M('#ffffff'), skin = M('#f1c7a3'), fur = M('#a86a32'), dark = M('#6b4220');
+    const red = (sleigh.userData.red = M('#c4202f')), gold = M('#ffd23f', { emissive: '#4a3a00' }), coat = M('#e0303f'), white = M('#ffffff'), skin = M('#f1c7a3'), fur = M('#a86a32'), dark = M('#6b4220');
     const sh = new THREE.Shape(); sh.moveTo(-8, 1); sh.lineTo(6, 1); sh.quadraticCurveTo(9, 1, 8, -3.6); sh.lineTo(-7, -3.6); sh.quadraticCurveTo(-10, -2, -8, 1);
     const body = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 4, bevelEnabled: true, bevelSize: 0.3, bevelThickness: 0.3, bevelSegments: 2 }), red); body.position.z = -2; sleigh.add(body);
     const stripe = new THREE.Mesh(new THREE.BoxGeometry(13, 0.6, 4.8), gold); stripe.position.set(-0.5, -0.7, 0); sleigh.add(stripe);
@@ -435,6 +436,14 @@
   addEventListener('resize', resize);
   resize(); showBests(); reset();
   // #preview: the sleigh over the town with presents in the air and a delivered house behind, for the site's screenshot.
+  FreasyWinter({ game: '3d-podarki', corner: 'bl', steps: [
+    { id: 'gifts', goal: 100, ru: 'Доставь 100 подарков в трубы', en: 'Deliver 100 gifts down chimneys',
+      reward: { type: 'rain', icon: '🎁', fx: ['🎁', '🎀', '❄️'], ru: 'Подарочный снегопад', en: 'Gift Snowfall' } },
+    { id: 'gold', goal: 8, ru: 'Попади в 8 золотых домиков', en: 'Hit 8 golden houses',
+      reward: { type: 'burst', icon: '🔔', fx: ['🔔', '⭐', '✨'], ru: 'Звон бубенцов', en: 'Jingle Bells' } },
+    { id: 'combo', goal: 12, mode: 'max', ru: 'Набери серию ×12', en: 'Reach a ×12 streak',
+      reward: { type: 'skin', icon: '🛷', ru: 'Ледяные сани', en: 'Ice Sleigh', ruDesc: 'сани из голубого льда', enDesc: 'a sleigh of glowing blue ice' } },
+  ], onSkin: (on) => { const m = sleigh.userData.red; if (!m) return; m.color.set(on ? '#5ab8ff' : '#c4202f'); if (m.emissive) m.emissive.set(on ? '#0d3c78' : '#000000'); } });
   if (location.hash === '#preview') {
     start(); lives = 99;
     for (let i = 0; i < 260; i++) update(1 / 60);

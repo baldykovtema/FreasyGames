@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../shared/session.js?v=3"></script>
+<script src="../shared/winter.js?v=1"></script>
 <script src="../shared/guard.js?v=1"></script>
 <script src="../shared/i18n.js?v=3" data-game="patrul"></script>
 <script src="../shared/fx.js"></script>
@@ -110,7 +111,7 @@ function newRun(fromWave){
 
 }
 function nextWave(){
-  wave++;const boss=wave%5===0;waveQ=[];
+  wave++;const boss=wave%5===0;waveQ=[];wq.max('wave',wave-1);
   if(boss){waveQ.push({t:60,type:'boss'});banner={t:150,txt:'⚠ БОСС ⚠',sub:'Волна '+wave};S.warn();}
   else{
     banner={t:110,txt:'Волна '+wave,sub:''};
@@ -185,7 +186,7 @@ function update(){
     }
     if(Math.hypot(e.x-P.x,e.y-P.y)<e.r+14){if(!e.boss){e.hp=0;e.noPts=false;}hurt();}
     for(const b of bul)if(!b.dead&&Math.hypot(b.x-e.x,b.y-e.y)<e.r+4){b.dead=true;e.hp-=b.dmg;e.flash=4;boom(b.x,b.y,'#fff',3,2);}
-    if(e.hp<=0&&!e.gone){e.gone=true;score+=e.pts;save.kills++;
+    if(e.hp<=0&&!e.gone){e.gone=true;score+=e.pts;save.kills++;wq.add('kills');if(e.boss)wq.add('boss');
       if(e.boss){S.big();shake=25;boom(e.x,e.y,'#ff4f6d',120,10);boom(e.x,e.y,'#ffd84d',80,7);for(let i=0;i<25;i++)drops.push({x:e.x+(Math.random()-.5)*120,y:e.y+(Math.random()-.5)*80,type:'coin',v:5,vy:1+Math.random()*2});drops.push({x:e.x,y:e.y,type:'heal',vy:1.5});}
       else{S.boom();shake=Math.max(shake,4);boom(e.x,e.y,e.col,24,5);
         const nc=e.type==='tank'?5:e.type==='gunner'?2:1;for(let i=0;i<nc;i++)if(Math.random()<.7)drops.push({x:e.x+(Math.random()-.5)*20,y:e.y,type:'coin',v:1,vy:1.5+Math.random()});
@@ -236,7 +237,7 @@ function draw(){
   g.fillStyle='#9ffcff';for(const b of bul){g.fillRect(b.x-2,b.y-9,4,16);}
   for(const b of ebul){g.fillStyle=b.col;g.shadowColor=b.col;g.shadowBlur=10;g.beginPath();g.arc(b.x,b.y,b.r,0,7);g.fill();}g.shadowBlur=0;
   for(const e of en)drawEnemy(e);
-  if(!P.dead){const sh=SHIPS[save.ship];if(!(P.inv>0&&Math.floor(P.inv/5)%2))shipPath(g,P.x,P.y,1.2,sh.c,sh.a,true);
+  if(!P.dead){const sh=SHIPS[save.ship];if(!(P.inv>0&&Math.floor(P.inv/5)%2)){shipPath(g,P.x,P.y,1.2,window.wqSkin?'#eaf9ff':sh.c,window.wqSkin?'#5ab8ff':sh.a,true);if(window.wqSkin){g.font='12px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText('❄️',P.x,P.y+4);g.textBaseline='alphabetic';}}
     if(P.inv>100){g.strokeStyle='#4dff9a88';g.lineWidth=3;g.beginPath();g.arc(P.x,P.y,34,0,7);g.stroke();}}
   for(const p of parts){g.globalAlpha=Math.max(0,p.life);g.fillStyle=p.col;g.fillRect(p.x,p.y,p.r,p.r);}g.globalAlpha=1;
   g.restore();
@@ -307,6 +308,14 @@ $('#bReset').onclick=()=>{if(confirm('Удалить весь прогресс, 
 menu();
 if(location.hash==='#preview'){newRun(3);P.inv=1e9;ptr={x:W/2,y:H-160};for(let i=0;i<520;i++)update();P.inv=0;}
 
+  FreasyWinter({ game: 'patrul', corner: 'bl', steps: [
+    { id: 'kills', goal: 150, ru: 'Сбей 150 вражеских кораблей', en: 'Shoot down 150 enemy ships',
+      reward: { type: 'rain', icon: '🛸', fx: ['🛸', '⭐', '❄️'], ru: 'Звёздная метель', en: 'Star Blizzard' } },
+    { id: 'boss', goal: 2, ru: 'Победи 2 боссов', en: 'Defeat 2 bosses',
+      reward: { type: 'burst', icon: '🚀', fx: ['🚀', '💥', '✨'], ru: 'Залп победы', en: 'Victory Salvo' } },
+    { id: 'wave', goal: 12, mode: 'max', ru: 'Пройди 12 волн', en: 'Clear 12 waves',
+      reward: { type: 'skin', icon: '❄️', ru: 'Снежный звездолёт', en: 'Snow Starship', ruDesc: 'белый корабль с голубыми крыльями', enDesc: 'a white ship with ice-blue wings' } },
+  ] });
   // Живая комната: игроки в одной комнате видят счёт друг друга (кнопка 👥)
   FreasyRoom({ key: 'room-patrul', read: () => ({ st: state, score }) });
 </script>

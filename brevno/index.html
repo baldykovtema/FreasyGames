@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../shared/session.js?v=3"></script>
+<script src="../shared/winter.js?v=1"></script>
 <script src="../shared/guard.js?v=1"></script>
 <script src="../shared/i18n.js?v=3" data-game="brevno"></script>
 <script src="../shared/fx.js" data-mute="brevno-muted"></script>
@@ -142,7 +143,7 @@
         } else {
           stuck.push({ a }); flying = null; bump = 1; score++; sfx.thud(); burst(CX, CY + R, '#c98b4c', 8, 140);
           for (const f of fruit) if (!f.got && angDiff(f.a, a) < 0.24) {
-            f.got = true; apples++; applesRun++; score += 3; sfx.apple();
+            f.got = true; apples++; applesRun++; score += 3; sfx.apple(); wq.add('apples');
             const wa = f.a + rot, ax = CX + Math.cos(wa) * (R + 18), ay = CY + Math.sin(wa) * (R + 18);
             burst(ax, ay, '#ff5f6d', 16); popup(ax, ay, '+3', '#ff9ea8');
             chunks.push({ apple: true, x: ax, y: ay, vx: Math.cos(wa) * 200, vy: Math.sin(wa) * 200 - 200, rot: 0, spin: 6, life: 1.5 });
@@ -160,6 +161,7 @@
   function breakLog() {
     const bonus = boss ? 15 : 5;
     score += bonus; sfx.split(); shake = 0.35; breakT = 1.1;
+    if (boss) wq.add('oak'); wq.max('score', score);
     popup(CX, CY - R - 30, boss ? `Дуб расколот! +${bonus}` : `Бревно ${level}! +${bonus}`, '#5df2a5', true);
     // The log splits into pieces and the knives fall out.
     for (let i = 0; i < 4; i++) { const a = rot + i * Math.PI / 2 + Math.PI / 4; chunks.push({ piece: i, x: CX, y: CY, vx: Math.cos(a) * 260, vy: Math.sin(a) * 260 - 220, rot, spin: (Math.random() - 0.5) * 8, life: 1.6, r: R }); }
@@ -173,12 +175,14 @@
   // A knife with its tip at (0,0) and the handle going down (+y).
   function drawKnife(x, y, ang, alpha = 1) {
     g.save(); g.translate(x, y); g.rotate(ang); g.globalAlpha = alpha;
-    const bl = g.createLinearGradient(-7, 0, 7, 0); bl.addColorStop(0, '#f4f4ff'); bl.addColorStop(0.5, '#c9cbe0'); bl.addColorStop(1, '#8e90a8');
+    const ice = window.wqSkin, bl = g.createLinearGradient(-7, 0, 7, 0); bl.addColorStop(0, ice ? '#eafcff' : '#f4f4ff'); bl.addColorStop(0.5, ice ? '#8fe3ff' : '#c9cbe0'); bl.addColorStop(1, ice ? '#3f8fd6' : '#8e90a8');
+    if (ice) { g.shadowColor = '#7fdcff'; g.shadowBlur = 12; }
     g.fillStyle = bl; g.beginPath(); g.moveTo(0, 0); g.lineTo(7, 16); g.lineTo(7, 68); g.lineTo(-7, 68); g.lineTo(-7, 16); g.closePath(); g.fill();
-    g.fillStyle = '#ffffff90'; g.fillRect(-1, 12, 2, 52);
-    g.fillStyle = '#3a2f55'; round(-10, 66, 20, 7, 3); g.fill();
-    g.fillStyle = '#bca0ff'; round(-7, 72, 14, KNIFE - 72, 6); g.fill();
-    g.fillStyle = '#7b67fc'; for (let i = 0; i < 3; i++) g.fillRect(-7, 82 + i * 9, 14, 3);
+    g.shadowBlur = 0; g.fillStyle = '#ffffff90'; g.fillRect(-1, 12, 2, 52);
+    g.fillStyle = ice ? '#1d4f8a' : '#3a2f55'; round(-10, 66, 20, 7, 3); g.fill();
+    g.fillStyle = ice ? '#dff6ff' : '#bca0ff'; round(-7, 72, 14, KNIFE - 72, 6); g.fill();
+    g.fillStyle = ice ? '#5ab8ff' : '#7b67fc'; for (let i = 0; i < 3; i++) g.fillRect(-7, 82 + i * 9, 14, 3);
+    if (ice) { g.font = '13px system-ui'; g.textAlign = 'center'; g.fillText('❄️', 0, 40); }
     g.restore(); g.globalAlpha = 1;
   }
   function drawApple(x, y, r = 15, ang = 0) {
@@ -327,6 +331,14 @@
     for (const a of [0.3, 1.4, 2.5, 3.9]) stuck.push({ a }); left = 3; flying = { y: 470 };
     const freeze = step; step = (dt) => { rot += 0.6 * dt; }; void freeze;
   }
+  FreasyWinter({ game: 'brevno', corner: 'bl', steps: [
+    { id: 'apples', goal: 15, ru: 'Сбей 15 яблок ножами', en: 'Knock off 15 apples',
+      reward: { type: 'rain', icon: '🍎', fx: ['🍎', '🍏', '🍂'], ru: 'Яблокопад', en: 'Apple Fall' } },
+    { id: 'oak', goal: 2, ru: 'Расколи 2 крепких дуба', en: 'Split 2 mighty oaks',
+      reward: { type: 'burst', icon: '🪵', fx: ['🪵', '✨', '🌰'], ru: 'Фонтан щепок', en: 'Woodchip Fountain' } },
+    { id: 'score', goal: 120, mode: 'max', ru: 'Набери 120 очков за одну игру', en: 'Score 120 in one game',
+      reward: { type: 'skin', icon: '🗡️', ru: 'Ледяные ножи', en: 'Ice Knives', ruDesc: 'светящиеся голубые клинки со снежинкой', enDesc: 'glowing blue blades with a snowflake' } },
+  ] });
   requestAnimationFrame(frame);
   // Живая комната: игроки в одной комнате видят счёт друг друга (кнопка 👥)
   FreasyRoom({ key: 'room-brevno', read: () => ({ st: state, score }) });

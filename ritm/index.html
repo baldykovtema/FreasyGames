@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../shared/session.js?v=3"></script>
+<script src="../shared/winter.js?v=1"></script>
 <script src="../shared/guard.js?v=1"></script>
 <script src="../shared/i18n.js?v=3" data-game="ritm"></script>
 <script src="../shared/fx.js"></script>
@@ -137,6 +138,7 @@
     bestN.done = true; hits++;
     const perfect = bestD <= PERFECT;
     combo++; maxCombo = Math.max(maxCombo, combo); if (perfect) perfects++;
+    if (perfect) wq.add('perfect'); wq.max('combo', combo);
     score += (perfect ? 300 : 120) * mult();
     energy = Math.min(1, energy + 0.02);
     judge = { text: perfect ? 'Точно!' : 'Хорошо', color: perfect ? '#5df2a5' : '#6fe3ff', life: 0.6 };
@@ -153,7 +155,7 @@
     if (energy <= 0) gameOver();
   }
   function gameOver() {
-    state = 'over';
+    state = 'over'; wq.max('score', score);
     const record = score > best;
     if (record && score) setTimeout(() => FX.record(), 700);
     if (record) { best = score; store.set('ritm-best', best); }
@@ -209,6 +211,7 @@
       ctx.save(); ctx.shadowColor = COLORS[n.lane]; ctx.shadowBlur = 18; ctx.fillStyle = COLORS[n.lane];
       ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.restore();
       ctx.fillStyle = '#ffffffaa'; ctx.beginPath(); ctx.arc(x - r * 0.3, y - r * 0.3, r * 0.25, 0, 7); ctx.fill();
+      if (window.wqSkin) { ctx.font = `${Math.round(r * 1.25)}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('❄️', x, y + r * 0.05); ctx.textBaseline = 'alphabetic'; }
     }
     for (const p of parts) { ctx.globalAlpha = Math.max(0, p.life); ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, 2 + p.life * 3, 0, 7); ctx.fill(); }
     ctx.globalAlpha = 1;
@@ -262,6 +265,14 @@
   document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
   addEventListener('resize', resize);
   resize(); reset(); showBests();
+  FreasyWinter({ game: 'ritm', corner: 'tl', style: 'top:60px;left:12px', steps: [
+    { id: 'perfect', goal: 150, ru: 'Попади «Точно!» 150 раз', en: 'Hit 150 “Perfect” notes',
+      reward: { type: 'rain', icon: '🎵', fx: ['🎵', '🎶', '❄️'], ru: 'Нотный снегопад', en: 'Note Snowfall' } },
+    { id: 'combo', goal: 50, mode: 'max', ru: 'Набери серию 50 нот', en: 'Hit a 50-note streak',
+      reward: { type: 'burst', icon: '🥁', fx: ['🥁', '🎸', '✨'], ru: 'Барабанная дробь', en: 'Drum Roll' } },
+    { id: 'score', goal: 60000, mode: 'max', ru: 'Набери 60 000 очков за песню', en: 'Score 60,000 in one song',
+      reward: { type: 'skin', icon: '🎼', ru: 'Снежные ноты', en: 'Snowflake Notes', ruDesc: 'падающие ноты становятся снежинками', enDesc: 'falling notes become snowflakes' } },
+  ] });
   // For automated checks only (?test=1): the test plays the notes itself.
   if (new URLSearchParams(location.search).get('test') === '1') window.__ritm = { get: () => ({ state, notes, t: state === 'play' ? now() : 0, score, combo, maxCombo, hits, energy, bpm }), hitLane };
   requestAnimationFrame(frame);

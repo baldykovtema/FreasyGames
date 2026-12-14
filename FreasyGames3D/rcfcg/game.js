@@ -291,7 +291,7 @@ function createCube() {
     // Один материал на все 6 граней — грани одинаковые
     const mat = new THREE.MeshLambertMaterial({ map: data.texture });
     data.mesh = new THREE.Mesh(cubeGeo, mat);
-    data.mesh.add(new THREE.LineSegments(edgeGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22 })));
+    data.mesh.add(new THREE.LineSegments(edgeGeo, new THREE.LineBasicMaterial({ color: window.wqSkin ? 0x7fdcff : 0xffffff, transparent: true, opacity: window.wqSkin ? 0.9 : 0.22 })));
     data.mesh.quaternion.setFromEuler(START_TILT);
     data.mesh.visible = false;
     scene.add(data.mesh);
@@ -375,6 +375,7 @@ function completeCube(data) {
   stats.cubesCompleted++;
   const dominant = getDominantColor(data.colors);
   const percentage = Math.round(dominant.count / LINE_COUNT * 100);
+  wq.add('cubes'); wq.max('pct', percentage);
   data.percentage.textContent = percentage + '%';
   data.percentage.style.color = dominant.css;
   data.percentage.style.display = 'block';
@@ -554,6 +555,7 @@ function createDonutSpawner(id, timerId, interval, golden) {
     clearTimeout(hideTimer);
     element.style.display = 'none';
     if (golden) goldenDonutBoostActive = true; else donutBoostActive = true;
+    wq.add('donut');
     if (window.FX) { FX.on(golden ? 'big' : 'coin'); if (golden) FX.confetti(60); }
     updateBoostInfo();
     clearTimeout(boostTimer);
@@ -751,3 +753,15 @@ requestAnimationFrame(frame);
   }
   showAuth();
 })();
+
+// Зимний квест · часть 2 (shared/winter.js)
+FreasyWinter({ game: '3d-rcfcg', corner: 'bl', style: 'bottom:12px;right:12px', steps: [
+  { id: 'cubes', goal: 150, ru: 'Заполни 150 кубов', en: 'Fill 150 cubes',
+    reward: { type: 'rain', icon: '🧊', fx: ['🟥', '🟦', '🟩', '❄️'], ru: 'Цветная вьюга', en: 'Colour Blizzard' } },
+  { id: 'donut', goal: 3, ru: 'Поймай 3 пончика', en: 'Catch 3 donuts',
+    reward: { type: 'burst', icon: '🍩', fx: ['🍩', '✨', '🌈'], ru: 'Пончиковый салют', en: 'Donut Fireworks' } },
+  { id: 'pct', goal: 25, mode: 'max', ru: 'Получи куб, где 25% одного цвета', en: 'Get a cube that is 25% one colour',
+    reward: { type: 'skin', icon: '💠', ru: 'Ледяные грани', en: 'Frost Edges', ruDesc: 'рёбра кубов светятся голубым', enDesc: 'cube edges glow ice-blue' } },
+], onSkin: (on) => {
+  for (const d of cubes) if (d.mesh) d.mesh.children.forEach((c) => { if (c.isLineSegments) { c.material.color.set(on ? 0x7fdcff : 0xffffff); c.material.opacity = on ? 0.9 : 0.22; } });
+} });

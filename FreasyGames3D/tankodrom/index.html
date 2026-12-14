@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/winter.js?v=1"></script>
 <script src="../../shared/guard.js?v=1"></script>
 <script src="../../shared/i18n.js?v=3" data-game="3d-tankodrom"></script>
 <script src="../../shared/fx.js" data-mute="tankodrom-muted"></script>
@@ -166,7 +167,7 @@
     nextWave();
   }
   function nextWave() {
-    wave++; buildMap(); enemies = []; shots = []; bonuses = [];
+    wave++; wq.max('wave', wave - 1); buildMap(); enemies = []; shots = []; bonuses = [];
     me.x = AW / 2; me.y = AH - 60;
     toSpawn = 3 + Math.floor(wave * 1.6); spawnT = 1.6; banner = 2; waveIdle = 0;
     if (wave > 1) { me.hp = Math.min(me.max, me.hp + 1); sfx.wave(); }
@@ -205,7 +206,7 @@
     if (me.hp <= 0) { boom(me.x, me.y, 30); state = 'dying'; setTimeout(gameOver, 900); }
   }
   function killEnemy(e) {
-    e.dead = true; kills++; waveIdle = 0; const pts = e.t.pts + (wave - 1) * 10; score += pts;
+    e.dead = true; kills++; waveIdle = 0; wq.add('kills'); if (e.k === 'heavy') wq.add('heavy'); const pts = e.t.pts + (wave - 1) * 10; score += pts;
     boom(e.x, e.y, e.k === 'heavy' ? 30 : 20); popup(e.x, e.y - 20, '+' + pts, '#ffd23f');
     if (Math.random() < (e.k === 'heavy' ? 0.6 : 0.18)) dropBonus(e.x, e.y);
   }
@@ -421,7 +422,7 @@
     for (const m of marks) markAt(m);
     for (const b of bonuses) bonusAt(b);
     for (const e of enemies) tankAt(e, e.t.col, false);
-    if (state !== 'over' && me.hp > 0) tankAt(me, '#5df2a5', true);
+    if (state !== 'over' && me.hp > 0) tankAt(me, window.wqSkin ? '#eef8ff' : '#5df2a5', true);
     for (const s of shots) shotAt(s);
     for (let i = tUsed; i < tankPool.length; i++) tankPool[i].grp.visible = false;
     for (let i = sUsed; i < shotPool.length; i++) shotPool[i].visible = false;
@@ -546,6 +547,14 @@
   $('sound').addEventListener('click', () => { muted = !muted; store.set('tankodrom-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
 
   // For automated checks only (?test=1).
+  FreasyWinter({ game: '3d-tankodrom', corner: 'bl', steps: [
+    { id: 'kills', goal: 80, ru: 'Подбей 80 вражеских танков', en: 'Destroy 80 enemy tanks',
+      reward: { type: 'rain', icon: '🪖', fx: ['🪖', '💥', '❄️'], ru: 'Боевой снегопад', en: 'Battle Snowfall' } },
+    { id: 'heavy', goal: 10, ru: 'Подбей 10 тяжёлых танков', en: 'Destroy 10 heavy tanks',
+      reward: { type: 'burst', icon: '💥', fx: ['💥', '🔥', '💨'], ru: 'Взрывные искры', en: 'Blast Sparks' } },
+    { id: 'wave', goal: 10, mode: 'max', ru: 'Пройди 10 волн', en: 'Clear 10 waves',
+      reward: { type: 'skin', icon: '❄️', ru: 'Зимний камуфляж', en: 'Winter Camo', ruDesc: 'твой танк в белой зимней раскраске', enDesc: 'your tank in white winter paint' } },
+  ] });
   if (new URLSearchParams(location.search).get('test') === '1') window.__tank = { screenOf: (x, y) => screenOf(x, y, 0), get: () => ({ state, wave, score, kills, hp: me.hp, enemies: enemies.length, toSpawn, me: { x: me.x, y: me.y } }), start, keys, me: () => me, kill: () => enemies.forEach(killEnemy), hurt: (n) => hurtMe(n), shots: () => shots.length, step: (dt) => step(dt), dbg: () => ({ enemies: enemies.map((e) => ({ k: e.k, x: Math.round(e.x), y: Math.round(e.y), c: Math.floor(e.x / T), r: Math.floor(e.y / T), spawn: e.spawn })), map: map.map((row) => row.map((t) => '.#c'[t.k]).join('')).join('\n'), flow: flow && flow.map((r) => r.map((v) => v > 999 ? 'X' : v % 10).join('')).join('\n') }) };
 
   addEventListener('resize', resize);

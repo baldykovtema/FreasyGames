@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/winter.js?v=1"></script>
 <script src="../../shared/guard.js?v=1"></script>
 <script src="../../shared/i18n.js?v=3" data-game="3d-kirpichiki"></script>
 <script src="../../shared/fx.js" data-mute="kirpichiki-muted"></script>
@@ -153,7 +154,7 @@
     const pts = 10 * Math.min(5, combo);
     score += pts;
     if (br.hp > 0) { sfx.hard(); return; }
-    sfx.brick(combo); bricksBroken++; burst(br.x + br.w / 2, br.y + br.h / 2, HP_COL[br.max - 1], 14);
+    sfx.brick(combo); bricksBroken++; wq.add('bricks'); burst(br.x + br.w / 2, br.y + br.h / 2, HP_COL[br.max - 1], 14);
     if (combo >= 3) popup(br.x + br.w / 2, br.y, '×' + Math.min(5, combo), '#ffd23f');
     if (br.bonus) { const kinds = ['wide', 'multi', 'slow', 'life']; drops.push({ x: br.x + br.w / 2, y: br.y + br.h / 2, kind: kinds[(bricksBroken + level) % kinds.length] }); }
   }
@@ -202,7 +203,7 @@
     for (const d of drops) {
       d.y += 170 * dt;
       if (d.y > paddle.y - 14 && d.y < paddle.y + 14 && Math.abs(d.x - paddle.x) < paddle.w / 2 + 14) {
-        d.got = true; sfx.power();
+        d.got = true; sfx.power(); wq.add('bonus');
         if (d.kind === 'wide') { wideT = 12; popup(d.x, d.y - 20, 'Шире!', '#7cc4ff'); }
         if (d.kind === 'slow') { slowT = 9; popup(d.x, d.y - 20, 'Медленнее', '#5df2a5'); }
         if (d.kind === 'life') { lives = Math.min(5, lives + 1); popup(d.x, d.y - 20, '+1 жизнь', '#ff9ec2'); }
@@ -218,7 +219,7 @@
     drops = drops.filter((d) => !d.got && d.y < FH + 20);
     if (!bricks.some((br) => br.hp > 0)) {
       score += 100 * level; popup(FW / 2, FH / 2, `Уровень ${level} пройден! +${100 * level}`, '#5df2a5');
-      level++; sfx.clear(); buildLevel(); balls = [newBall(true)]; drops = []; banner = 1.6; combo = 0;
+      level++; wq.max('level', level); sfx.clear(); buildLevel(); balls = [newBall(true)]; drops = []; banner = 1.6; combo = 0;
     }
   }
 
@@ -489,6 +490,14 @@
   addEventListener('resize', resize);
   shapeField(); resize(); reset(); showBests();
   // #preview: a game in progress, for the catalog.
+  FreasyWinter({ game: '3d-kirpichiki', corner: 'bl', steps: [
+    { id: 'bricks', goal: 250, ru: 'Разбей 250 кирпичей', en: 'Break 250 bricks',
+      reward: { type: 'rain', icon: '🧱', fx: ['🧱', '❄️', '✨'], ru: 'Кирпичная вьюга', en: 'Brick Blizzard' } },
+    { id: 'bonus', goal: 12, ru: 'Поймай 12 бонусов ракеткой', en: 'Catch 12 power-ups',
+      reward: { type: 'burst', icon: '💊', fx: ['💊', '⚡', '💥'], ru: 'Бонусный взрыв', en: 'Power-up Pop' } },
+    { id: 'level', goal: 6, mode: 'max', ru: 'Дойди до 6 уровня', en: 'Reach level 6',
+      reward: { type: 'skin', icon: '⚪', ru: 'Снежок вместо мяча', en: 'Snowball Ball', ruDesc: 'мячик — светящийся голубой снежок', enDesc: 'the ball becomes a glowing blue snowball' } },
+  ], onSkin: (on) => { ballMat.color.set(on ? '#dff6ff' : '#ffffff'); ballMat.emissive.set(on ? '#5ab8ff' : '#ffffff'); ballMat.roughness = on ? 0.8 : 0.2; } });
   if (location.hash === '#preview') { $('start').hidden = true; level = 3; buildLevel(); state = 'play'; launch(); for (let i = 0; i < 160; i++) { pointerX = balls[0] ? balls[0].x : FW / 2; step(1 / 60); } bricks.slice(0, 18).forEach((b) => { b.hp = 0; }); score = 1840; combo = 3; banner = 0; }
   requestAnimationFrame(frame);
   // Живая комната: игроки в одной комнате видят счёт друг друга (кнопка 👥)

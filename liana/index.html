@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="../shared/session.js?v=3"></script>
+<script src="../shared/winter.js?v=1"></script>
 <script src="../shared/guard.js?v=1"></script>
 <script src="../shared/i18n.js?v=3" data-game="liana"></script>
 <script src="../shared/fx.js" data-mute="liana-muted"></script>
@@ -139,7 +140,7 @@
     if (!h) { whiff = 0.3; sound('miss'); return; }
     rope = { hook: h, len: Math.max(70, Math.hypot(h.x - p.x, h.y - p.y)) };
     lastGrab = h;
-    if (!h.used) { h.used = true; hookCount++; burst(h.x, h.y, '#ffd23f', 10); }
+    if (!h.used) { h.used = true; hookCount++; burst(h.x, h.y, '#ffd23f', 10); wq.add('hooks'); wq.max('combo', hookCount); }
     sound('grab');
   }
 
@@ -167,6 +168,7 @@
     saved = { hooks: hooks.slice(), hookCount, maxX, startX, lastHookX, hook: lastGrab || hooks[0] };
     for (let i = 0; i < 26; i++) splash.push({ x: p.x, y: WATER, vx: (Math.random() - 0.5) * 380, vy: -150 - Math.random() * 320, life: 1 });
     const m = metres(), record = m > best;
+    wq.max('dist', m);
     if (record && m) setTimeout(() => FX.record(), 700);
     if (record) { best = m; store.set('liana-best', best); }
     if (hookCount > bestHooks) { bestHooks = hookCount; store.set('liana-best-hooks', bestHooks); }
@@ -253,12 +255,18 @@
       const vx = p.x - p.px, vy = p.y - p.py, x = X(p.x), y = Y(p.y), r = 17 * k;
       ctx.save(); ctx.translate(x, y); ctx.rotate(Math.max(-0.6, Math.min(0.6, vx * 0.04)));
       const bg = ctx.createRadialGradient(-r * 0.3, -r * 0.4, r * 0.1, 0, 0, r);
-      bg.addColorStop(0, '#e6dcff'); bg.addColorStop(0.6, '#a382ff'); bg.addColorStop(1, '#6a4bd8');
+      const wsk = window.wqSkin;
+      bg.addColorStop(0, wsk ? '#ffffff' : '#e6dcff'); bg.addColorStop(0.6, wsk ? '#bfe9ff' : '#a382ff'); bg.addColorStop(1, wsk ? '#5aa6e8' : '#6a4bd8');
       ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.fill();
       const look = Math.sign(vx) || 1;
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(look * r * 0.32, -r * 0.18, r * 0.27, 0, 7); ctx.arc(look * r * 0.72, -r * 0.18, r * 0.2, 0, 7); ctx.fill();
       ctx.fillStyle = '#1b1637'; ctx.beginPath(); ctx.arc(look * r * 0.38 + vx * 0.02, -r * 0.16 + vy * 0.02, r * 0.12, 0, 7); ctx.arc(look * r * 0.76, -r * 0.16, r * 0.09, 0, 7); ctx.fill();
       ctx.strokeStyle = '#1b1637'; ctx.lineWidth = 2 * k; ctx.beginPath(); ctx.arc(look * r * 0.45, r * 0.25, r * 0.22, 0.2, Math.PI - 0.2); ctx.stroke();
+      if (wsk) { // снежный облик: шапка с помпоном и шарф
+        ctx.fillStyle = '#e63946'; ctx.beginPath(); ctx.arc(0, -r * 0.55, r * 0.78, Math.PI * 1.08, Math.PI * 1.92); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.fillRect(-r * 0.78, -r * 0.62, r * 1.56, r * 0.2); ctx.beginPath(); ctx.arc(0, -r * 1.3, r * 0.2, 0, 7); ctx.fill();
+        ctx.fillStyle = '#2a9d5c'; ctx.fillRect(-r * 0.85, r * 0.62, r * 1.7, r * 0.24); ctx.fillRect(-look * r * 0.55, r * 0.7, r * 0.24, r * 0.6);
+      }
       ctx.restore();
     }
 
@@ -318,6 +326,14 @@
   $('sound').addEventListener('click', () => { muted = !muted; store.set('liana-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; });
   addEventListener('resize', resize);
   resize(); reset(); showBests();
+  FreasyWinter({ game: 'liana', corner: 'bl', steps: [
+    { id: 'hooks', goal: 100, ru: 'Зацепись за 100 крюков', en: 'Grab 100 hooks',
+      reward: { type: 'rain', icon: '🌿', fx: ['🌿', '🍃', '❄️'], ru: 'Листопад со снегом', en: 'Leaves and Snow' } },
+    { id: 'combo', goal: 25, mode: 'max', ru: 'Пролети 25 крюков за один заход', en: 'Swing past 25 hooks in one run',
+      reward: { type: 'burst', icon: '🐒', fx: ['🐒', '🍌', '💨'], ru: 'Обезьянья радость', en: 'Monkey Joy' } },
+    { id: 'dist', goal: 500, mode: 'max', ru: 'Улети на 500 м за один заход', en: 'Fly 500 m in one run',
+      reward: { type: 'skin', icon: '🧣', ru: 'Шапка и шарф', en: 'Hat and Scarf', ruDesc: 'снежный шарик в шапке с помпоном', enDesc: 'a snowy ball in a bobble hat' } },
+  ] });
   if (best > 0 && lb.signedIn()) lb.submit({ new_distance: best, new_hooks: bestHooks });
   requestAnimationFrame(frame);
 })();
