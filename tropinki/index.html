@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="tropinki"></script>
+<script src="../shared/fx.js" data-mute="tropinki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Тропинки — FreasyGames</title>
+<meta name="description" content="Тропинки на FreasyGames: головоломка про заснеженную деревню. Протопчи тропинки между домиками — число на крыше говорит, сколько тропинок от него идёт. Тропинки бегут только прямо, не пересекаются, между двумя домиками их не больше двух, а вся деревня должна стать связанной. У каждого уровня одно решение.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 460px) { .bar { gap: 5px; } .bar button { padding: 11px 9px; font-size: 13px; min-width: 40px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button" aria-label="Заново">⟲</button>
+  <button id="undo" type="button">↶ Назад</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🏠 Новая игра</div>
+    <h1><span>Тропинки</span></h1>
+    <p>Ночью деревню замело по самые окна. Протопчи тропинки между домиками: число на крыше говорит, сколько тропинок от него должно идти. Когда их ровно столько, в окнах загорается свет.</p>
+    <p>Тропинки бегут только прямо — по рядам и столбцам, — не пересекаются друг с другом, а между двумя домиками их не больше двух. В конце вся деревня должна быть связана: из любого домика можно дойти до любого. У каждого уровня одно решение.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Топтать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Проведи пальцем или мышкой от домика к соседнему — тропинка, ещё раз — двойная, ещё раз — убрать · нажми на тропинку, чтобы поменять её · Z — назад · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const sizeFor = (lv) => lv <= 1 ? 5 : lv <= 3 ? 6 : lv <= 6 ? 7 : lv <= 10 ? 8 : lv <= 15 ? 9 : 10;
+  const housesFor = (n) => Math.round(n * n * 0.29);
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('tropinki-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('tropinki-level', 1) || 1);
+  let muted = store.get('tropinki-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1, cs = 50, gx = 0, gy = 0;
+  // isl: the houses {r, c, n}; edges: the places a path can run {a, b, h, cross: [edge ids]}; sol / path: how many paths (0–2)
+  let state = 'start', N = 5, isl = [], edges = [], sol = [], path = [], nbr = [], at = new Map();
+  let time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, drag = null, undo = [], lit = [], glowT = [], shake = null;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function crunch(n) {
+    // footsteps in deep snow
+    if (muted || !ac || state === 'start') return;
+    for (let k = 0; k < n; k++) {
+      const d = 0.07, b = ac.createBuffer(1, ac.sampleRate * d, ac.sampleRate), a = b.getChannelData(0);
+      for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 3);
+      const s = ac.createBufferSource(), f = ac.createBiquadFilter(), gn = ac.createGain(); f.type = 'bandpass'; f.frequency.value = 1400 + Math.random() * 900; f.Q.value = 0.9; gn.gain.value = 0.18;
+      s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + k * 0.09);
+    }
+  }
+  const sfx = {
+    step: (n) => crunch(n),
+    off: () => tone(300, 0.08, 'sine', 0.03, 0.7),
+    bad: () => tone(170, 0.16, 'square', 0.03, 0.8),
+    light: (k) => [0, 7].forEach((s, i) => tone(880 * Math.pow(2, (s + (k % 5) * 2) / 12), 0.09, 'sine', 0.03, 1, i * 0.05)),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => [0, 4, 7, 12, 9, 12, 16, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.05, 1, 0.05 + i * 0.08)),
+  };
+
+  // ——— Levels: a village grown house by house along straight paths, kept only when it has exactly one answer ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  const DIRS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+  // the paths that could run between houses that see each other along a row or a column
+  function buildEdges(list) {
+    const map = new Map(); list.forEach((h, k) => map.set(h.r * N + h.c, k));
+    const E = [], nb = list.map(() => [-1, -1, -1, -1]);
+    list.forEach((h, a) => {
+      for (const d of [0, 1]) {
+        const [dr, dc] = DIRS[d]; let r = h.r + dr, c = h.c + dc;
+        while (r < N && c < N && !map.has(r * N + c)) { r += dr; c += dc; }
+        if (r >= N || c >= N) continue;
+        const b = map.get(r * N + c), e = E.length;
+        E.push({ a, b, h: d === 0, r0: h.r, c0: h.c, r1: r, c1: c, cross: [] });
+        nb[a][d] = e; nb[b][d + 2] = e;
+      }
+    });
+    // a row path and a column path cross when they meet strictly between their ends
+    for (const p of E) if (p.h) for (const q of E) if (!q.h && q.c0 > p.c0 && q.c0 < p.c1 && p.r0 > q.r0 && p.r0 < q.r1) { p.cross.push(E.indexOf(q)); q.cross.push(E.indexOf(p)); }
+    return { E, nb, map };
+  }
+  // counts the answers (up to 2): every path 0–2, the numbers met, nothing crossing, the whole village connected
+  function countSolutions(list, E, limit = 2) {
+    const n = list.length, inc = list.map(() => []);
+    E.forEach((e, k) => { inc[e.a].push(k); inc[e.b].push(k); });
+    let found = 0, nodes = 0, first = null;
+    function connected(v) {
+      const seen = new Uint8Array(n), st = [0]; seen[0] = 1; let cnt = 1;
+      while (st.length) { const a = st.pop(); for (const k of inc[a]) if (v[k] > 0) { const b = E[k].a === a ? E[k].b : E[k].a; if (!seen[b]) { seen[b] = 1; cnt++; st.push(b); } } }
+      return cnt === n;
+    }
+    // narrows every path to what the numbers and the crossings still allow; false when something can't work
+    function narrow(lo, hi) {
+      let ch = true;
+      while (ch) {
+        ch = false;
+        for (let a = 0; a < n; a++) {
+          let mn = 0, mx = 0; for (const k of inc[a]) { mn += lo[k]; mx += hi[k]; }
+          const need = list[a].n; if (mn > need || mx < need) return false;
+          for (const k of inc[a]) {
+            const nh = Math.min(hi[k], need - (mn - lo[k])), nl = Math.max(lo[k], need - (mx - hi[k]));
+            if (nh !== hi[k] || nl !== lo[k]) { if (nl > nh) return false; mn += nl - lo[k]; mx += nh - hi[k]; lo[k] = nl; hi[k] = nh; ch = true; }
+          }
+        }
+        for (let k = 0; k < E.length; k++) if (lo[k] > 0) for (const q of E[k].cross) { if (lo[q] > 0) return false; if (hi[q] > 0) { hi[q] = 0; ch = true; } }
+      }
+      // a group of houses that is already full but cut off from the rest can never join it
+      if (n > 1) {
+        const seen = new Uint8Array(n);
+        for (let s = 0; s < n; s++) {
+          if (seen[s]) continue; const st = [s], grp = []; seen[s] = 1;
+          while (st.length) { const a = st.pop(); grp.push(a); for (const k of inc[a]) { if (hi[k] > 0) { const b = E[k].a === a ? E[k].b : E[k].a; if (!seen[b]) { seen[b] = 1; st.push(b); } } } }
+          // even with every possible path these houses can't reach the rest
+          if (grp.length < n) return false;
+        }
+      }
+      return true;
+    }
+    function rec(lo, hi) {
+      if (found >= limit || ++nodes > NODE_CAP) return;
+      if (!narrow(lo, hi)) return;
+      let best = -1, bw = 9;
+      for (let k = 0; k < E.length; k++) { const w = hi[k] - lo[k]; if (w > 0 && w < bw) { bw = w; best = k; if (w === 1) break; } }
+      if (best < 0) { if (connected(lo)) { found++; if (!first) first = Array.from(lo); } return; }
+      for (let v = hi[best]; v >= lo[best]; v--) { const l2 = lo.slice(), h2 = hi.slice(); l2[best] = h2[best] = v; rec(l2, h2); if (found >= limit) return; }
+    }
+    rec(new Int8Array(E.length), new Int8Array(E.length).fill(2));
+    return { found: nodes > NODE_CAP ? limit : found, first, nodes };
+  }
+  let NODE_CAP = 20000, LOOP_P = 0.22, DOUBLE_P = 0.38; const genStats = { tries: 0, nodes: 0 };
+  function generate(seed, want) {
+    genStats.tries = 0; genStats.nodes = 0;
+    const R = rng(seed);
+    for (let tries = 0; tries < 400; tries++) {
+      const list = [], occ = new Int16Array(N * N).fill(-1), used = new Uint8Array(N * N), bridges = [];
+      // used: 1 — a row path runs here, 2 — a column path, 4 — a house
+      const free = (r, c) => r >= 0 && c >= 0 && r < N && c < N && !used[r * N + c];
+      const lonely = (r, c) => { for (const [dr, dc] of DIRS) { const rr = r + dr, cc = c + dc; if (rr >= 0 && cc >= 0 && rr < N && cc < N && (used[rr * N + cc] & 4)) return false; } return true; };
+      const add = (r, c) => { occ[r * N + c] = list.length; used[r * N + c] = 4; list.push({ r, c, n: 0 }); };
+      add(Math.floor(R() * N), Math.floor(R() * N));
+      while (list.length < want) {
+        // every free spot a straight path can reach from a house, without crossing a path or touching another house
+        const cands = [];
+        list.forEach((h, a) => { for (const [dr, dc] of DIRS) for (let L = 1; L < N; L++) { const r = h.r + dr * L, c = h.c + dc * L; if (!free(r, c)) break; if (L >= 2 && lonely(r, c)) cands.push([a, dr, dc, L]); } });
+        if (!cands.length) break;
+        const [a, dr, dc, L] = cands[Math.floor(R() * cands.length)], h = list[a];
+        add(h.r + dr * L, h.c + dc * L); for (let s = 1; s < L; s++) used[(h.r + dr * s) * N + h.c + dc * s] = dr ? 2 : 1;
+        bridges.push([a, list.length - 1, R() < DOUBLE_P ? 2 : 1]);
+      }
+      if (list.length < want) continue;
+      const { E } = buildEdges(list), v = new Int8Array(E.length);
+      for (const [a, b, w] of bridges) { const k = E.findIndex((e) => (e.a === a && e.b === b) || (e.a === b && e.b === a)); if (k < 0) { v.fill(-1); break; } v[k] = w; }
+      if (v[0] === -1) continue;
+      // a few extra paths make loops, so the village isn't just a tree
+      E.forEach((e, k) => { if (!v[k] && R() < LOOP_P && !e.cross.some((q) => v[q])) v[k] = R() < 0.3 ? 2 : 1; });
+      list.forEach((hh) => (hh.n = 0)); E.forEach((e, k) => { list[e.a].n += v[k]; list[e.b].n += v[k]; });
+      const res = countSolutions(list, E, 2);
+      genStats.tries = tries + 1; genStats.nodes += res.nodes;
+      if (res.found === 1) return { list, E, sol: res.first };
+    }
+    return null;
+  }
+  function load(lv) {
+    cur = lv; store.set('tropinki-level', lv); N = sizeFor(lv);
+    let lvl = null; for (let k = 0; !lvl && k < 20; k++) lvl = generate(lv * 7919 + 101 + k * 31, housesFor(N));
+    const b = buildEdges(lvl.list);
+    isl = lvl.list; edges = b.E; nbr = b.nb; at = b.map; sol = lvl.sol;
+    path = new Array(edges.length).fill(0); lit = isl.map(() => false); glowT = isl.map(() => 0);
+    undo = []; hints = 0; played = 0; won = 0; parts = []; drag = null; shake = null;
+    state = 'play'; $('win').hidden = true; layout(); updateBar();
+    if (lv === 1) say('Протопчи тропинки', '#ffffff', 'проведи от домика к соседу');
+    else if (sizeFor(lv) !== sizeFor(lv - 1)) say('Деревня выросла', '#ffd23f', `${N}×${N}`);
+    else msg = null;
+  }
+  function layout() {
+    const top = W < 560 ? 130 : 86, bottom = 80;
+    cs = Math.max(24, Math.min(68, (W - 28) / N, (H - top - bottom) / N));
+    gx = (W - cs * N) / 2; gy = top + Math.max(0, (H - top - bottom - cs * N) / 2);
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  const deg = (a) => { let s = 0; for (const k of nbr[a]) if (k >= 0) s += path[k]; return s; };
+  const blocked = (k) => edges[k].cross.find((q) => path[q] > 0);
+  function connectedAll() {
+    const seen = new Uint8Array(isl.length), st = [0]; seen[0] = 1; let cnt = 1;
+    while (st.length) { const a = st.pop(); for (const k of nbr[a]) if (k >= 0 && path[k] > 0) { const b = edges[k].a === a ? edges[k].b : edges[k].a; if (!seen[b]) { seen[b] = 1; cnt++; st.push(b); } } }
+    return cnt === isl.length;
+  }
+  // sets a path to 0–2; quiet for hints and undo
+  function setPath(k, v, quiet, noUndo) {
+    if (state !== 'play' || path[k] === v) return;
+    if (v > 0) { const q = blocked(k); if (q !== undefined) { if (!quiet) { sfx.bad(); shake = { k: q, t: 0 }; say('Тропинки не пересекаются', '#ff9a9a'); } return; } }
+    if (!noUndo) undo.push([k, path[k]]);
+    const before = lit.slice(); path[k] = v;
+    const e = edges[k];
+    if (v > 0) { const steps = 10; for (let s = 0; s < steps; s++) { const t = s / steps; parts.push({ x: gx + (e.c0 + 0.5 + (e.c1 - e.c0) * t) * cs, y: gy + (e.r0 + 0.5 + (e.r1 - e.r0) * t) * cs, vx: (Math.random() - 0.5) * 50, vy: -Math.random() * 50, t: 0, life: 0.5 }); } }
+    isl.forEach((h, a) => { lit[a] = deg(a) === h.n; if (lit[a] && !before[a]) glowT[a] = 1; });
+    if (!quiet) { if (v === 0) sfx.off(); else sfx.step(v + 1); const on = isl.findIndex((h, a) => lit[a] && !before[a]); if (on >= 0) sfx.light(on); }
+    updateBar();
+    if (lit.every(Boolean) && connectedAll()) win();
+    else if (lit.every(Boolean) && !quiet) say('Не вся деревня связана', '#ffd23f', 'из каждого домика должно быть видно все');
+  }
+  const cycle = (k) => setPath(k, (path[k] + 1) % 3);
+  function undoMove() { const u = undo.pop(); if (!u) return; setPath(u[0], u[1], true, true); sfx.off(); }
+  function hint() {
+    if (state !== 'play') return;
+    // first take back a wrong path, else lay one the answer needs
+    let k = path.findIndex((v, i) => v > sol[i]);
+    if (k < 0) {
+      // prefer a path next to a house that is already partly done
+      const todo = path.map((v, i) => i).filter((i) => path[i] < sol[i]);
+      todo.sort((p, q) => (deg(edges[q].a) + deg(edges[q].b)) - (deg(edges[p].a) + deg(edges[p].b)));
+      k = todo[0];
+    }
+    if (k === undefined || k < 0) return;
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    // a wrong path that blocks the right one goes first
+    for (const q of edges[k].cross) if (path[q] > 0 && sol[k] > 0) setPath(q, 0, true);
+    setPath(k, sol[k], true); flashes.push({ k, t: 0 }); updateBar();
+  }
+  const flashes = [];
+  const par = () => [Math.round(isl.length * 5 + 15), Math.round(isl.length * 13 + 45)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; drag = null;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('tropinki-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — вся деревня в гостях!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 1800);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    if (state === 'play' && path.some(Boolean)) played += dt;
+    if (state === 'won') won += dt;
+    for (let a = 0; a < glowT.length; a++) glowT[a] = Math.max(0, glowT[a] - dt * 2);
+    if (shake) { shake.t += dt; if (shake.t > 0.6) shake = null; }
+    for (const f of flashes) f.t += dt; while (flashes.length && flashes[0].t > 1.2) flashes.shift();
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 110 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— Drawing ———
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const cx = (c) => gx + (c + 0.5) * cs, cy = (r) => gy + (r + 0.5) * cs;
+  function fir(x, y, s, k) {
+    g.fillStyle = '#1e4a44'; g.beginPath(); g.moveTo(x, y - s); g.lineTo(x - s * 0.42, y); g.lineTo(x + s * 0.42, y); g.fill();
+    g.fillStyle = '#ffffffd0'; g.beginPath(); g.moveTo(x, y - s); g.lineTo(x - s * 0.16, y - s * 0.62); g.lineTo(x + s * 0.12, y - s * 0.66); g.fill();
+    g.beginPath(); g.moveTo(x - s * 0.36, y - s * 0.12); g.lineTo(x - s * 0.1, y - s * 0.3); g.lineTo(x + s * 0.3, y - s * 0.1); g.fill();
+  }
+  // a trodden path: a blue trough in the snow with footprints, one lane or two
+  function drawPath(k, v, alpha = 1, color) {
+    const e = edges[k], x0 = cx(e.c0), y0 = cy(e.r0), x1 = cx(e.c1), y1 = cy(e.r1), len = Math.hypot(x1 - x0, y1 - y0);
+    const ux = (x1 - x0) / len, uy = (y1 - y0) / len, nx = -uy, ny = ux, off = v === 2 ? cs * 0.13 : 0, sh = shake && shake.k === k ? Math.sin(shake.t * 40) * 3 * (1 - shake.t / 0.6) : 0;
+    g.globalAlpha = alpha; g.lineCap = 'round';
+    for (const s of v === 2 ? [-1, 1] : [0]) {
+      const ox = nx * (off * s + sh), oy = ny * (off * s + sh);
+      g.strokeStyle = color || '#8fa6d6'; g.lineWidth = cs * 0.17; g.beginPath(); g.moveTo(x0 + ox, y0 + oy); g.lineTo(x1 + ox, y1 + oy); g.stroke();
+      g.strokeStyle = color ? '#ffffff88' : '#b9c9ee'; g.lineWidth = cs * 0.09; g.beginPath(); g.moveTo(x0 + ox, y0 + oy); g.lineTo(x1 + ox, y1 + oy); g.stroke();
+      if (!color) { g.fillStyle = '#7086be'; const n = Math.floor(len / (cs * 0.22)); for (let i = 2; i < n - 1; i++) { const t = i * cs * 0.22, side = i % 2 ? 1 : -1; g.beginPath(); g.ellipse(x0 + ux * t + ox + nx * side * cs * 0.025, y0 + uy * t + oy + ny * side * cs * 0.025, cs * 0.028, cs * 0.018, Math.atan2(uy, ux), 0, 7); g.fill(); } }
+    }
+    g.globalAlpha = 1; g.lineCap = 'butt';
+  }
+  function house(a) {
+    const h = isl[a], x = cx(h.c), y = cy(h.r), s = cs * 0.4, d = deg(a), over = d > h.n, on = lit[a] || state === 'won', pop = 1 + glowT[a] * 0.12;
+    g.save(); g.translate(x, y); g.scale(pop, pop);
+    if (on) { const gl = g.createRadialGradient(0, 0, s * 0.4, 0, 0, s * 2.1); gl.addColorStop(0, '#ffd27a66'); gl.addColorStop(1, '#ffd27a00'); g.fillStyle = gl; g.beginPath(); g.arc(0, 0, s * 2.1, 0, 7); g.fill(); }
+    // the walls seen from above and a little from the front, the snowy roof, the chimney
+    g.fillStyle = '#00000033'; g.beginPath(); g.ellipse(s * 0.1, s * 0.95, s * 1.05, s * 0.28, 0, 0, 7); g.fill();
+    g.fillStyle = '#6b3f26'; rr(-s * 0.9, -s * 0.1, s * 1.8, s * 1.0, s * 0.12); g.fill();
+    g.fillStyle = on ? '#ffd27a' : '#2a2f55'; for (const wx of [-0.5, 0.5]) { rr(s * wx - s * 0.2, s * 0.2, s * 0.4, s * 0.38, s * 0.06); g.fill(); }
+    if (on) { g.fillStyle = '#ffffff99'; for (const wx of [-0.5, 0.5]) g.fillRect(s * wx - s * 0.015, s * 0.2, s * 0.03, s * 0.38); }
+    g.fillStyle = '#7a4630'; g.fillRect(s * 0.42, -s * 1.05, s * 0.26, s * 0.5);
+    g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(-s * 1.1, 0); g.lineTo(0, -s * 0.95); g.lineTo(s * 1.1, 0); g.quadraticCurveTo(0, s * 0.12, -s * 1.1, 0); g.fill();
+    g.strokeStyle = '#c7d6f2'; g.lineWidth = Math.max(1, s * 0.06); g.stroke();
+    // the number on a round sign on the roof
+    g.fillStyle = over ? '#e0303f' : on ? '#ffd23f' : '#1d2a55'; g.beginPath(); g.arc(0, -s * 0.34, s * 0.42, 0, 7); g.fill();
+    g.fillStyle = on && !over ? '#3a2418' : '#ffffff'; g.font = `800 ${Math.round(s * 0.62)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(h.n, 0, -s * 0.31);
+    g.restore();
+    // smoke from the chimney once the house is warm
+    if (on) for (let k = 0; k < 3; k++) { const t = (time * 0.6 + k / 3 + hash(a)) % 1; g.globalAlpha = 0.45 * (1 - t); g.fillStyle = '#e6ecff'; g.beginPath(); g.arc(x + s * 0.55 + Math.sin(t * 5 + a) * s * 0.2, y - s * 1.1 - t * s * 1.6, s * (0.12 + t * 0.22), 0, 7); g.fill(); }
+    g.globalAlpha = 1;
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // a snowy night: deep blue snow, little firs round the edges, flakes falling
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#16204a'); bg.addColorStop(1, '#2b3c78'); g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 40; i++) { const x = hash(i * 3) * W, y = hash(i * 7) * H; g.fillStyle = '#ffffff09'; g.beginPath(); g.ellipse(x, y, 60 + hash(i) * 80, 20 + hash(i * 5) * 20, 0, 0, 7); g.fill(); }
+    if (state !== 'start') {
+      const gw = N * cs;
+      // the snow field of the village
+      g.fillStyle = '#00000040'; rr(gx - 12, gy - 8, gw + 24, gw + 24, 22); g.fill();
+      const sn = g.createLinearGradient(0, gy, 0, gy + gw); sn.addColorStop(0, '#e9f0ff'); sn.addColorStop(1, '#cfdcf7'); g.fillStyle = sn; rr(gx - 10, gy - 10, gw + 20, gw + 20, 20); g.fill();
+      g.fillStyle = '#b9c8ec'; for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (!at.has(r * N + c)) { g.beginPath(); g.arc(cx(c), cy(r), Math.max(1.5, cs * 0.035), 0, 7); g.fill(); }
+      // firs along both sides of the field
+      for (let k = 0; k < N * 4; k++) {
+        const side = k % 4, t = (Math.floor(k / 4) + 0.5 + (hash(k) - 0.5) * 0.6) / N, s = cs * (0.45 + hash(k * 3) * 0.25);
+        const x = side === 0 ? gx + t * gw : side === 1 ? gx + gw + 18 + hash(k * 5) * 10 : side === 2 ? gx + t * gw : gx - 18 - hash(k * 5) * 10;
+        const y = side === 0 ? gy - 14 - hash(k * 5) * 8 : side === 1 ? gy + t * gw + s * 0.5 : side === 2 ? gy + gw + 18 + s * 0.6 : gy + t * gw + s * 0.5;
+        if (side === 0 || side === 2 || x < 8 || x > W - 8) continue;
+        if (hash(k * 9) < 0.35) continue;
+        fir(x, y, s, k);
+      }
+      for (let k = 0; k < edges.length; k++) if (path[k]) drawPath(k, path[k]);
+      // the path being drawn right now
+      if (drag && drag.to !== undefined && drag.to >= 0) { const k = drag.edge, nv = (path[k] + 1) % 3, bad = nv > 0 && blocked(k) !== undefined; drawPath(k, nv || path[k], 0.55, bad ? '#ff6b78' : nv ? '#ffd23f' : '#ff9a9a'); }
+      for (const f of flashes) { const e = edges[f.k]; g.strokeStyle = `rgba(255, 210, 63, ${1 - f.t / 1.2})`; g.lineWidth = cs * 0.34; g.lineCap = 'round'; g.beginPath(); g.moveTo(cx(e.c0), cy(e.r0)); g.lineTo(cx(e.c1), cy(e.r1)); g.stroke(); g.lineCap = 'butt'; }
+      for (let a = 0; a < isl.length; a++) house(a);
+      if (drag) { const h = isl[drag.from]; g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.beginPath(); g.arc(cx(h.c), cy(h.r), cs * 0.5, 0, 7); g.stroke(); }
+      g.fillStyle = '#ffffff'; for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.beginPath(); g.arc(p.x, p.y, 2, 0, 7); g.fill(); } g.globalAlpha = 1;
+    }
+    // falling snow over everything
+    g.fillStyle = '#ffffffb0'; for (let i = 0; i < 70; i++) { const x = hash(i) * W, y = (hash(i * 3) * H + time * (16 + (i % 5) * 7)) % H; g.beginPath(); g.arc(x + Math.sin(time * 0.8 + i) * 8, y, 1 + (i % 3) * 0.6, 0, 7); g.fill(); }
+    if (state === 'start') return;
+    if (state === 'won') { g.font = '18px system-ui'; g.textAlign = 'center'; for (let i = 0; i < 20; i++) { const x = (i * 97) % W, y = ((i * 53 + won * (60 + (i % 4) * 20)) % (H + 40)) - 20; g.globalAlpha = Math.min(1, won); g.fillStyle = ['#ffd23f', '#ff8a8a', '#a8d8ff', '#5df2a5'][i % 4]; g.fillText(['✦', '❄', '★'][i % 3], x + Math.sin(won + i) * 12, y); } g.globalAlpha = 1; }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '';
+    g.fillText(`🏠 ${lit.filter(Boolean).length} из ${isl.length} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.4) {
+      const a = Math.min(1, (2.4 - msg.t) * 3); g.globalAlpha = a; g.font = '800 24px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = Math.min(H - 110, gy + N * cs + 46);
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 14px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 21); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 21); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; layout(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; $('undo').disabled = state !== 'play' || !undo.length; }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'tropinki',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🏠 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: drag from a house towards a neighbour; a tap on a path changes it ———
+  function houseAt(x, y) {
+    const c = Math.floor((x - gx) / cs), r = Math.floor((y - gy) / cs);
+    if (c < 0 || r < 0 || c >= N || r >= N) return -1;
+    const a = at.get(r * N + c); if (a === undefined) return -1;
+    return Math.hypot(x - cx(c), y - cy(r)) < cs * 0.55 ? a : -1;
+  }
+  function pathAt(x, y) {
+    let best = -1, bd = cs * 0.32;
+    edges.forEach((e, k) => {
+      const x0 = cx(e.c0), y0 = cy(e.r0), x1 = cx(e.c1), y1 = cy(e.r1);
+      const d = e.h ? (x > x0 + cs * 0.3 && x < x1 - cs * 0.3 ? Math.abs(y - y0) : 1e9) : (y > y0 + cs * 0.3 && y < y1 - cs * 0.3 ? Math.abs(x - x0) : 1e9);
+      if (d < bd && (path[k] > 0 || d < cs * 0.22)) { bd = d; best = k; }
+    });
+    return best;
+  }
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const a = houseAt(e.clientX, e.clientY);
+    if (a >= 0) { drag = { id: e.pointerId, from: a, x: e.clientX, y: e.clientY, edge: -1, to: -1 }; try { cv.setPointerCapture(e.pointerId); } catch {} return; }
+    const k = pathAt(e.clientX, e.clientY); if (k >= 0) cycle(k);
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.hypot(dx, dy) < cs * 0.35) { drag.edge = -1; drag.to = -1; return; }
+    const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3), k = nbr[drag.from][d];
+    drag.edge = k; drag.to = k >= 0 ? (edges[k].a === drag.from ? edges[k].b : edges[k].a) : -1;
+  });
+  cv.addEventListener('pointerup', (e) => { if (!drag || e.pointerId !== drag.id) return; const k = drag.edge; drag = null; if (k >= 0) cycle(k); });
+  cv.addEventListener('pointercancel', () => { drag = null; });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play' && e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    if (state === 'play' && e.code === 'KeyZ') { e.preventDefault(); undoMove(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('undo').addEventListener('click', (e) => { undoMove(); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('tropinki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // #preview: an 8×8 village with most paths trodden and most windows lit, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(8); msg = null;
+    sol.forEach((v, k) => { if (v && k % 5 !== 2) path[k] = v; });
+    isl.forEach((h, a) => { lit[a] = deg(a) === h.n; }); played = 52;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__tropinki = { get state() { return state; }, get N() { return N; }, get isl() { return isl; }, get edges() { return edges; }, get sol() { return sol; }, get path() { return path; }, get cell() { return [gx, gy, cs]; }, setPath, cycle, hint, load, begin, undoMove, generate: (seed, n, want) => { N = n; return generate(seed, want); }, genStats, setP: (a, b, c) => { NODE_CAP = a; LOOP_P = b; DOUBLE_P = c; }, countSolutions, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

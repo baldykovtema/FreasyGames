@@ -997,5 +997,14 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже шестьдесят девять игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Sixty-nine games already, with more to come.",
 "Узоры 3D": "Frost Patterns 3D",
 "Объёмное зимнее окно в тёплой деревянной комнате: свеча и мандарины на подоконнике, мигающая гирлянда, записки с числами, а за стеклом снег над ночным городком. Те же уровни и звёзды, что в 2D.": "A 3D winter window in a warm wooden room: a candle and tangerines on the sill, a twinkling garland, notes with numbers, and snow over a night town outside the glass. The same levels and stars as in 2D.",
-"Играть: Узоры 3D": "Play: Frost Patterns 3D"
+"Играть: Узоры 3D": "Play: Frost Patterns 3D",
+"84 бесплатные игры": "84 free games",
+"Тропинки": "Snow Paths",
+"Скриншот Тропинок: заснеженная деревня ночью сверху, домики с числами на крышах соединены протоптанными тропинками, в окнах горит свет": "Snow Paths screenshot: a snowy village at night seen from above, houses with numbers on their roofs joined by trodden paths, lights in the windows",
+"Протопчи тропинки между домиками заснеженной деревни: число на крыше — сколько тропинок от него идёт. Тропинки бегут прямо, не пересекаются, а вся деревня должна стать связанной.": "Tread paths between the houses of a snowy village: the number on a roof is how many paths lead from it. Paths run straight, never cross, and the whole village must end up connected.",
+"Открыть Тропинки в новой вкладке": "Open Snow Paths in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy games already, with more to come.",
+"Трамплин 3D": "Ski Jump 3D",
+"Объёмный большой трамплин в вечерних горах: стальная эстакада разгона, склон с разметкой и K-точкой, прожекторы, судейская вышка и болельщики внизу. Те же правила и рекорды, что в 2D.": "A big 3D ski jump in the evening mountains: a steel inrun tower, a landing slope with distance lines and the K-point, floodlights, the judges' tower and fans at the bottom. The same rules and records as in 2D.",
+"Играть: Трамплин 3D": "Play: Ski Jump 3D"
 });
