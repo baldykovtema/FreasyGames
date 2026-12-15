@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="samovar"></script>
+<script src="../shared/fx.js" data-mute="samovar-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Самовар — FreasyGames</title>
+<meta name="description" content="Самовар на FreasyGames: зимний вечер в избушке, к столу приходят Мишка, Лиса, Заяц и другие гости. Зажми — чай льётся из краника, отпусти ровно у черты. Струя ещё летит, когда кран закрыт, стаканы ездят на подносе, фарфор непрозрачный, а самовар кипит и плюётся. Таблицы лидеров по очкам и по чашкам.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">☕ Новая игра</div>
+    <h1><span>Самовар</span></h1>
+    <p>Зимний вечер в избушке, на столе пыхтит самовар, а к нему один за другим приходят гости: Мишка, Лиса, Заяц, Сова… Каждый просит налить чаю ровно до черты на чашке.</p>
+    <p>Зажми — краник открыт и чай льётся, отпусти — закрыт. Но струя ещё летит вниз, так что отпускай чуть раньше! Дальше стаканы поедут на подносе, фарфор окажется непрозрачным — слушай, как звенит чай, — а самовар закипит и начнёт плеваться. Перелил, недолил или заставил ждать — минус сердечко.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · больше всего чашек: <b id="cupsStart">0</b></p>
+    <button class="play" id="go" type="button">Ставить самовар ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Зажми палец, мышку или пробел — чай льётся · отпусти у черты</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow">Чаепитие окончено</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Налито чашек: <b id="cupsOver">0</b> · идеально: <b id="perfOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · больше всего чашек: <b id="cupsBestOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё чаю ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  const cupsWord = (n) => plural(n, 'чашка', 'чашки', 'чашек');
+  // The cups: half-widths of the bottom and the rim and the height, in cup units (CU px). glass — tea seen through it.
+  const SHAPES = {
+    glass: { wb: 0.5, wt: 0.6, h: 1.45, see: true, holder: true, min: 0.42 },
+    cup: { wb: 0.46, wt: 0.78, h: 0.92, see: false, handle: true, min: 0.35 },
+    bowl: { wb: 0.4, wt: 1.05, h: 0.7, see: false, min: 0.35 },
+    mug: { wb: 0.62, wt: 0.62, h: 1.15, see: false, handle: true, min: 0.35 },
+    jar: { wb: 0.58, wt: 0.52, h: 1.25, see: true, min: 0.25 },
+  };
+  const GUESTS = [
+    { e: '🐻', n: 'Мишка' }, { e: '🦊', n: 'Лиса' }, { e: '🐰', n: 'Заяц' }, { e: '🦉', n: 'Сова' }, { e: '🐺', n: 'Волк' },
+    { e: '🦔', n: 'Ёжик' }, { e: '🐿️', n: 'Белка' }, { e: '🐧', n: 'Пингвин' }, { e: '🦌', n: 'Олень' }, { e: '🐱', n: 'Кот' },
+  ];
+  const PERFECT = 0.035, GOOD = 0.075, OK = 0.13;
+
+  let best = +store.get('samovar-best', 0) || 0, bestCups = +store.get('samovar-best-cups', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('samovar-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('samovar-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, U = 1, CU = 70;
+  // state: start → play → over; phase of one cup: enter → ready → pour → fall → judge
+  let state = 'start', phase = 'enter', time = 0, pt = 0, score = 0, served = 0, perfects = 0, combo = 0, hearts = 3;
+  let cup = null, guest = null, drops = [], splash = [], pops = [], steam = [], msg = null, res = null, flash = 0, shake = 0, lastGuest = -1, overT = 0;
+  let L = {}; // the layout, set in resize()
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  const quiet = () => muted || !ac || state === 'start';
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (quiet()) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (quiet()) return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  // the sound of tea running into the cup: it rings higher as the cup fills, like a real one
+  let pour = null;
+  function setPour(v, f) {
+    if (!ac) return;
+    if (!pour) {
+      const b = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), a = b.getChannelData(0); for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1;
+      const s = ac.createBufferSource(); s.buffer = b; s.loop = true; const fl = ac.createBiquadFilter(); fl.type = 'bandpass'; fl.Q.value = 6; const gn = ac.createGain(); gn.gain.value = 0;
+      s.connect(fl).connect(gn).connect(ac.destination); s.start(); pour = { fl, gn };
+    }
+    const on = !(muted || state !== 'play');
+    pour.gn.gain.setTargetAtTime(on ? v : 0, ac.currentTime, 0.04); pour.fl.frequency.setTargetAtTime(f, ac.currentTime, 0.05);
+  }
+  const sfx = {
+    open: () => tone(900, 0.05, 'square', 0.025, 0.7),
+    close: () => tone(700, 0.05, 'square', 0.025, 1.3),
+    perfect: (c) => [0, 4, 7, 12].forEach((s, i) => tone(660 * Math.pow(2, (s + Math.min(c, 6)) / 12), 0.14, 'triangle', 0.05, 1, i * 0.06)),
+    good: () => [0, 4, 7].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.12, 'triangle', 0.045, 1, i * 0.06)),
+    ok: () => tone(523, 0.14, 'triangle', 0.04),
+    bad: () => { tone(330, 0.2, 'sawtooth', 0.04, 0.6); tone(247, 0.3, 'sawtooth', 0.035, 0.6, 0.12); },
+    spill: () => { noise(0.6, 0.4, 1400, 'bandpass'); tone(300, 0.3, 'sawtooth', 0.04, 0.5); },
+    drip: () => tone(rnd(1200, 1800), 0.05, 'sine', 0.025, 0.6),
+    heart: () => [0, 7, 12].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.12, 'triangle', 0.045, 1, i * 0.07)),
+    over: () => [7, 4, 0, -5].forEach((s, i) => tone(392 * Math.pow(2, s / 12), 0.24, 'triangle', 0.05, 1, i * 0.13)),
+  };
+
+  // ——— The cup: volume ↔ height of the tea ———
+  // area of the tea up to height y in a cup whose half-width grows linearly from wb to wt (2D: volume = area)
+  const areaAt = (s, y) => 2 * (s.wb * y + (s.wt - s.wb) * y * y / (2 * s.h));
+  const fullArea = (s) => s.h * (s.wb + s.wt);
+  function heightOf(s, v) {
+    const a = (s.wt - s.wb) / s.h;
+    if (Math.abs(a) < 1e-6) return v / (2 * s.wb);
+    return (-2 * s.wb + Math.sqrt(4 * s.wb * s.wb + 4 * a * v)) / (2 * a);
+  }
+  const level = (extra = 0) => (cup ? heightOf(cup.s, (cup.v + extra) / (CU * CU)) / cup.s.h : 0);
+  const halfAt = (s, y) => s.wb + (s.wt - s.wb) * y / s.h;
+
+  // ——— One guest and one cup ———
+  function nextCup() {
+    const n = served;
+    // the twists come one by one: shapes, a moving tray, porcelain you can't see through, a boiling samovar
+    const key = pick(n < 3 ? ['glass'] : n < 10 ? ['glass', 'jar', 'glass'] : ['glass', 'jar', 'cup', 'bowl', 'mug', 'cup']);
+    const s = SHAPES[key], opaque = !s.see;
+    let gi; do { gi = Math.floor(Math.random() * GUESTS.length); } while (gi === lastGuest); lastGuest = gi;
+    guest = { ...GUESTS[gi], t: 0, mood: 0 };
+    const lo = Math.max(s.min, opaque ? 0.55 : 0.3), hi = 0.9;
+    const target = n < 2 ? [0.6, 0.8][n] : Math.round(rnd(lo, hi) * 100) / 100;
+    const moving = n >= 6 && Math.random() < Math.min(0.75, 0.35 + (n - 6) * 0.03);
+    cup = {
+      key, s, v: 0, target, opaque,
+      x: L.spX, x0: L.spX, amp: moving ? s.wt * CU * rnd(0.9, 1.6) : 0, w: rnd(1.6, 2.4 + Math.min(1.2, n * 0.03)), ph: rnd(0, 6.28),
+      slide: 1, color: pick(['#d9364a', '#2f6fd6', '#1f9a6a', '#c9862a', '#8a4fd0']),
+      fill: clamp(2.5 - n * 0.045, 1.05, 2.5) * rnd(0.9, 1.1),
+      boil: n >= 15 ? Math.min(0.55, 0.3 + (n - 15) * 0.02) : 0,
+    };
+    guest.patience = clamp(8 - n * 0.12, 4.5, 8) + (cup.amp ? 1.2 : 0);
+    phase = 'enter'; pt = 0; drops = []; res = null;
+    say(n === 0 ? 'Налей до черты!' : n === 3 ? 'Новая посуда!' : n === 6 && cup.amp ? 'Поднос поехал!' : n === 10 && cup.opaque ? 'Фарфор — слушай чай!' : n === 15 ? 'Самовар закипел!' : null, '#ffd23f');
+  }
+  function say(text, color, sub) { if (text) msg = { text, color, sub, t: 0 }; }
+  function reset() {
+    state = 'play'; time = 0; score = 0; served = 0; perfects = 0; combo = 0; hearts = 3; drops = []; splash = []; pops = []; msg = null; flash = 0; shake = 0; overT = 0; lastGuest = -1;
+    nextCup();
+  }
+  function press() {
+    if (state !== 'play' || phase !== 'ready') return;
+    phase = 'pour'; pt = 0; sfx.open();
+  }
+  function release() {
+    if (state !== 'play' || phase !== 'pour') return;
+    phase = 'fall'; pt = 0; sfx.close();
+  }
+  function judge(kind) {
+    phase = 'judge'; pt = 0; setPour(0, 600);
+    const lv = level(), d = lv - cup.target, ad = Math.abs(d);
+    let pts = 0, text = '', color = '#fff', sub = '', lose = false;
+    if (kind === 'spill') { text = 'Перелил!'; color = '#ff6b78'; sub = 'чай на скатерти'; lose = true; sfx.spill(); shake = 1; }
+    else if (kind === 'wait') { text = 'Не дождался…'; color = '#ff6b78'; sub = `${guest.n} ушёл без чая`; lose = true; sfx.bad(); }
+    else if (ad <= PERFECT) { combo++; perfects++; pts = 100 + (combo - 1) * 25; text = combo > 1 ? `Идеально ×${combo}!` : 'Идеально!'; color = '#5df2a5'; sfx.perfect(combo); }
+    else if (ad <= GOOD) { combo = 0; pts = 60; text = 'Хорошо!'; color = '#ffd23f'; sfx.good(); }
+    else if (ad <= OK) { combo = 0; pts = 30; text = 'Сойдёт'; color = '#ffffff'; sfx.ok(); }
+    else { combo = 0; text = d < 0 ? 'Маловато!' : 'Многовато!'; color = '#ff6b78'; sub = `${Math.round(lv * 100)}% вместо ${Math.round(cup.target * 100)}%`; lose = true; sfx.bad(); }
+    if (kind !== 'wait') sub = sub || `${Math.round(lv * 100)}% · черта ${Math.round(cup.target * 100)}%`;
+    guest.mood = lose ? -1 : 1;
+    res = { text, color, sub, pts };
+    if (lose) { hearts--; flash = 1; }
+    else {
+      served++; score += pts; pops.push({ x: L.gx, y: L.gy - L.gs * 0.9, text: `+${pts}`, t: 0, c: color });
+      // every tenth cup brings a heart back
+      if (served % 10 === 0 && hearts < 3) { hearts++; setTimeout(() => { if (state === 'play') { sfx.heart(); say('+❤', '#ff8fa0', 'за десять чашек'); } }, 500); }
+    }
+    if (hearts <= 0) setTimeout(end, 900);
+  }
+  function end() {
+    if (state !== 'play') return;
+    state = 'over'; overT = 0; setPour(0, 600); sfx.over();
+    const run = { new_score: score, new_cups: served }, record = score > best;
+    if (record) { best = score; store.set('samovar-best', best); runs.score = run; setTimeout(() => FX.record(), 400); }
+    if (served > bestCups) { bestCups = served; store.set('samovar-best-cups', bestCups); runs.cups = run; }
+    store.set('samovar-runs', JSON.stringify(runs));
+    lb.submit(run);
+    $('final').textContent = score;
+    $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('cupsOver').textContent = served; $('perfOver').textContent = perfects;
+    showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 700);
+  }
+
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    for (const p of splash) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 1600 * U * dt; } splash = splash.filter((p) => p.t < p.life);
+    for (const p of steam) { p.t += dt; p.y -= 30 * U * dt; p.x += Math.sin(time * 2 + p.k) * 10 * U * dt; } steam = steam.filter((p) => p.t < 2.4);
+    if (Math.random() < dt * 5) steam.push({ x: L.chX + rnd(-6, 6) * U, y: L.chY, t: 0, k: rnd(0, 6) });
+    flash = Math.max(0, flash - dt * 2); shake = Math.max(0, shake - dt * 3);
+    if (state !== 'play' || !cup) { setPour(0, 600); return; }
+    pt += dt; guest.t += dt;
+    // the tray swings the cup under the tap
+    if (cup.amp) cup.x = cup.x0 + Math.sin(time * cup.w + cup.ph) * cup.amp;
+    if (phase === 'enter') { cup.slide = Math.max(0, 1 - pt / 0.45); if (pt >= 0.45) { phase = 'ready'; pt = 0; } }
+    else if (phase === 'ready') { if (pt > guest.patience) judge('wait'); }
+    // the tap pours little packets of tea that fall freely: the stream keeps landing after the tap is shut
+    const A = fullArea(cup.s) * CU * CU, Q = A / cup.fill * (cup.boil ? 1 + cup.boil * Math.sin(time * 6.5) * Math.sin(time * 2.3 + 1) * 1.6 : 1);
+    if (phase === 'pour') drops.push({ x: L.spX, y: L.spY, vy: 40 * U, q: Math.max(0, Q) * dt, rate: Math.max(0, Q), born: time, inside: null });
+    const rimY = L.cupY - cup.s.h * CU, lv = level();
+    let landing = 0;
+    for (const p of drops) {
+      p.vy += 2200 * U * dt; p.y += p.vy * dt;
+      // crossing the rim: in the cup or past it?
+      if (p.inside === null && p.y >= rimY) p.inside = Math.abs(p.x - cup.x) < cup.s.wt * CU * 0.9;
+      if (p.inside) {
+        const surf = L.cupY - heightOf(cup.s, cup.v / (CU * CU)) * CU;
+        if (p.y >= surf) { cup.v += p.q; p.done = true; landing += p.q; if (Math.random() < 0.3) splash.push({ x: p.x + rnd(-4, 4) * U, y: surf, vx: rnd(-60, 60) * U, vy: rnd(-200, -80) * U, t: 0, life: 0.25, tea: true }); }
+      } else if (p.inside === false && p.y >= L.tableY) { p.done = true; if (Math.random() < 0.5) splash.push({ x: p.x, y: L.tableY, vx: rnd(-90, 90) * U, vy: rnd(-260, -100) * U, t: 0, life: 0.4, tea: true }); if (Math.random() < 0.1) sfx.drip(); }
+    }
+    drops = drops.filter((p) => !p.done);
+    if (cup.v >= A) {
+      // over the rim
+      for (let k = 0; k < 30; k++) splash.push({ x: cup.x + rnd(-1, 1) * cup.s.wt * CU, y: rimY, vx: rnd(-160, 160) * U, vy: rnd(-200, 0) * U, t: 0, life: rnd(0.4, 0.8), tea: true });
+      drops = []; if (phase === 'pour' || phase === 'fall') return judge('spill');
+    }
+    setPour(landing > 0 ? 0.08 : 0, 380 + lv * 1500);
+    if (phase === 'fall' && !drops.length && pt > 0.05) { if (pt > 0.3) judge('done'); }
+    if (phase === 'judge') { cup.slide = -Math.min(1, Math.max(0, pt - 0.55) / 0.45); if (pt > 1.15 && state === 'play' && hearts > 0) nextCup(); }
+  }
+
+  // ——— Drawing ———
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function room() {
+    // log walls
+    const wall = g.createLinearGradient(0, 0, 0, L.tableY); wall.addColorStop(0, '#3a2416'); wall.addColorStop(1, '#5a3820'); g.fillStyle = wall; g.fillRect(0, 0, W, L.tableY);
+    const lh = 46 * U;
+    for (let y = 0, k = 0; y < L.tableY; y += lh, k++) {
+      const gr = g.createLinearGradient(0, y, 0, y + lh); gr.addColorStop(0, '#6b4426'); gr.addColorStop(0.5, '#875832'); gr.addColorStop(1, '#4f311b');
+      g.fillStyle = gr; g.fillRect(0, y + 2, W, lh - 4);
+      g.fillStyle = '#00000022'; for (let i = 0; i < 4; i++) { const x = hash(k * 9 + i) * W; g.beginPath(); g.ellipse(x, y + lh / 2, 9 * U, 5 * U, 0, 0, 7); g.fill(); }
+    }
+    // the window: a snowy night, the moon, falling snow
+    const wx = L.winX, wy = L.winY, ww = L.winW, wh = L.winH;
+    g.fillStyle = '#2b1a0e'; rr(wx - 12 * U, wy - 12 * U, ww + 24 * U, wh + 24 * U, 8 * U); g.fill();
+    const sky = g.createLinearGradient(0, wy, 0, wy + wh); sky.addColorStop(0, '#0d1638'); sky.addColorStop(1, '#2b3c7a'); g.fillStyle = sky; g.fillRect(wx, wy, ww, wh);
+    g.save(); g.beginPath(); g.rect(wx, wy, ww, wh); g.clip();
+    g.fillStyle = '#fff6d0'; g.beginPath(); g.arc(wx + ww * 0.75, wy + wh * 0.25, 14 * U, 0, 7); g.fill();
+    g.fillStyle = '#e8f0ff'; g.beginPath(); g.moveTo(wx, wy + wh); for (let x = 0; x <= ww; x += 8) g.lineTo(wx + x, wy + wh * 0.78 + Math.sin(x * 0.05) * 6 * U); g.lineTo(wx + ww, wy + wh); g.fill();
+    g.fillStyle = '#1b3a2c'; for (let k = 0; k < 4; k++) { const fx = wx + ww * (0.12 + k * 0.25), fy = wy + wh * 0.82, fs = (18 + hash(k) * 12) * U; g.beginPath(); g.moveTo(fx, fy - fs * 2); g.lineTo(fx - fs * 0.7, fy); g.lineTo(fx + fs * 0.7, fy); g.fill(); }
+    g.fillStyle = '#ffffff'; for (let k = 0; k < 30; k++) { const x = wx + ((hash(k) * ww + Math.sin(time + k) * 8) % ww), y = wy + ((hash(k * 7) * wh + time * (20 + hash(k * 3) * 25) * U) % wh); g.fillRect(x, y, 2 * U, 2 * U); }
+    g.restore();
+    g.strokeStyle = '#2b1a0e'; g.lineWidth = 6 * U; g.beginPath(); g.moveTo(wx + ww / 2, wy); g.lineTo(wx + ww / 2, wy + wh); g.moveTo(wx, wy + wh / 2); g.lineTo(wx + ww, wy + wh / 2); g.stroke();
+    g.fillStyle = '#f4f8ff'; rr(wx - 16 * U, wy + wh + 6 * U, ww + 32 * U, 8 * U, 4 * U); g.fill();
+    // a garland over the window
+    for (let k = 0; k <= 10; k++) { const x = wx - 6 * U + (ww + 12 * U) * k / 10, y = wy - 14 * U + Math.sin(k / 10 * Math.PI) * 12 * U; const on = Math.floor(time * 2 + k) % 3; g.fillStyle = ['#ff5a6e', '#ffd23f', '#5df2a5'][(k + on) % 3]; g.beginPath(); g.arc(x, y, 4 * U, 0, 7); g.fill(); }
+    // the table with a checked cloth
+    g.fillStyle = '#e9e1d2'; g.fillRect(0, L.tableY, W, H - L.tableY);
+    const cell = 26 * U;
+    g.fillStyle = '#c8344a55';
+    for (let x = 0; x < W; x += cell * 2) g.fillRect(x, L.tableY, cell, H - L.tableY);
+    for (let y = L.tableY; y < H; y += cell * 2) g.fillRect(0, y, W, cell);
+    g.fillStyle = '#00000022'; g.fillRect(0, L.tableY, W, 4 * U);
+  }
+  function samovar() {
+    const x = L.smX, base = L.smBase, R = L.smR;
+    // a wooden stand lifts it so the cup fits under the tap
+    g.fillStyle = '#00000033'; g.beginPath(); g.ellipse(x, L.tableY + 4 * U, R * 1.2, R * 0.16, 0, 0, 7); g.fill();
+    g.fillStyle = '#6b3f1e'; g.fillRect(x - R * 0.85, base + 8 * U, 12 * U, L.tableY - base - 8 * U); g.fillRect(x + R * 0.85 - 12 * U, base + 8 * U, 12 * U, L.tableY - base - 8 * U);
+    g.fillStyle = '#8a5530'; rr(x - R * 1.0, base, R * 2.0, 14 * U, 4 * U); g.fill(); g.fillStyle = '#a86a3c'; g.fillRect(x - R * 1.0, base, R * 2.0, 3 * U);
+    g.fillStyle = '#5a3418'; g.fillRect(x - R * 0.85, (base + L.tableY) / 2, R * 1.7, 6 * U);
+    const brass = (x0, x1) => { const gr = g.createLinearGradient(x0, 0, x1, 0); gr.addColorStop(0, '#7a4a12'); gr.addColorStop(0.3, '#f6c35a'); gr.addColorStop(0.45, '#fff0b8'); gr.addColorStop(0.7, '#d89a2c'); gr.addColorStop(1, '#6a3e0e'); return gr; };
+    // the feet and the pedestal
+    g.fillStyle = brass(x - R * 0.7, x + R * 0.7);
+    g.beginPath(); g.moveTo(x - R * 0.7, base); g.lineTo(x - R * 0.35, base - R * 0.45); g.lineTo(x + R * 0.35, base - R * 0.45); g.lineTo(x + R * 0.7, base); g.closePath(); g.fill();
+    rr(x - R * 0.8, base - 10 * U, R * 1.6, 10 * U, 4 * U); g.fill();
+    // the body: a big rounded urn
+    g.fillStyle = brass(x - R, x + R);
+    g.beginPath(); g.moveTo(x - R * 0.4, base - R * 0.45);
+    g.bezierCurveTo(x - R * 1.25, base - R * 0.7, x - R * 1.15, base - R * 2.0, x - R * 0.6, base - R * 2.15);
+    g.lineTo(x + R * 0.6, base - R * 2.15);
+    g.bezierCurveTo(x + R * 1.15, base - R * 2.0, x + R * 1.25, base - R * 0.7, x + R * 0.4, base - R * 0.45); g.closePath(); g.fill();
+    g.strokeStyle = '#6a3e0e'; g.lineWidth = 2 * U; g.stroke();
+    // rings and medals stamped on it
+    g.strokeStyle = '#8a5a1a'; g.lineWidth = 3 * U; g.beginPath(); g.ellipse(x, base - R * 1.25, R * 1.02, R * 0.12, 0, 0, Math.PI); g.stroke();
+    for (let k = -1; k <= 1; k++) { g.fillStyle = '#ffe9a0'; g.beginPath(); g.arc(x + k * R * 0.42, base - R * 1.55, 7 * U, 0, 7); g.fill(); g.strokeStyle = '#a8701e'; g.lineWidth = 1.5 * U; g.stroke(); }
+    // the handles
+    g.strokeStyle = '#3a2410'; g.lineWidth = 7 * U; g.lineCap = 'round';
+    g.beginPath(); g.arc(x - R * 1.08, base - R * 1.8, R * 0.22, Math.PI * 0.5, Math.PI * 1.5); g.stroke();
+    g.beginPath(); g.arc(x + R * 1.08, base - R * 1.8, R * 0.22, -Math.PI * 0.5, Math.PI * 0.5); g.stroke();
+    // the neck, the crown and the teapot on top
+    g.fillStyle = brass(x - R * 0.5, x + R * 0.5); rr(x - R * 0.5, base - R * 2.35, R, R * 0.22, 6 * U); g.fill();
+    const tpY = base - R * 2.35, tr = R * 0.45;
+    g.fillStyle = '#f6f8ff'; g.beginPath(); g.ellipse(x, tpY - tr * 0.75, tr, tr * 0.75, 0, 0, 7); g.fill();
+    g.strokeStyle = '#2f5fc0'; g.lineWidth = 2 * U; g.beginPath(); g.ellipse(x, tpY - tr * 0.75, tr * 0.98, tr * 0.2, 0, 0, 7); g.stroke();
+    for (let k = -1; k <= 1; k += 2) { g.fillStyle = '#2f5fc0'; g.beginPath(); g.arc(x + k * tr * 0.45, tpY - tr * 0.95, 4 * U, 0, 7); g.fill(); }
+    g.fillStyle = '#f6f8ff'; g.beginPath(); g.moveTo(x - tr * 0.9, tpY - tr * 0.8); g.quadraticCurveTo(x - tr * 1.5, tpY - tr * 0.9, x - tr * 1.6, tpY - tr * 1.4); g.lineTo(x - tr * 1.45, tpY - tr * 1.4); g.quadraticCurveTo(x - tr * 1.3, tpY - tr * 1.0, x - tr * 0.85, tpY - tr * 0.5); g.fill();
+    g.fillStyle = '#2f5fc0'; g.beginPath(); g.arc(x, tpY - tr * 1.55, 5 * U, 0, 7); g.fill();
+    // the chimney behind the teapot
+    // the tap: a pipe to the right with a key that turns when it's open
+    const open = phase === 'pour';
+    g.fillStyle = brass(L.spX - 10 * U, L.spX + 10 * U);
+    g.beginPath(); g.moveTo(x + R * 0.9, L.spY - 30 * U); g.lineTo(L.spX + 6 * U, L.spY - 22 * U); g.lineTo(L.spX + 6 * U, L.spY - 10 * U); g.lineTo(L.spX + 4 * U, L.spY); g.lineTo(L.spX - 4 * U, L.spY); g.lineTo(L.spX - 6 * U, L.spY - 12 * U); g.lineTo(x + R * 0.9, L.spY - 16 * U); g.closePath(); g.fill();
+    g.strokeStyle = '#6a3e0e'; g.lineWidth = 1.5 * U; g.stroke();
+    g.save(); g.translate(L.spX - 10 * U, L.spY - 30 * U); g.rotate(open ? -Math.PI / 2 : 0);
+    g.fillStyle = '#2b1a0e'; rr(-16 * U, -5 * U, 32 * U, 10 * U, 5 * U); g.fill(); g.fillStyle = '#d89a2c'; g.beginPath(); g.arc(0, 0, 5 * U, 0, 7); g.fill(); g.restore();
+  }
+  function cupPath(cx, by, s) {
+    const hb = s.wb * CU, ht = s.wt * CU, h = s.h * CU;
+    g.beginPath(); g.moveTo(cx - ht, by - h); g.lineTo(cx - hb, by); g.lineTo(cx + hb, by); g.lineTo(cx + ht, by - h);
+  }
+  function drawCup() {
+    if (!cup) return;
+    const s = cup.s, cx = cup.x + Math.abs(cup.slide) * W * 0.6, by = L.cupY, h = s.h * CU, ht = s.wt * CU, hb = s.wb * CU;
+    // the saucer (a tray when it moves)
+    if (cup.amp) { g.fillStyle = '#b0b8c8'; rr(cx - ht * 1.6, by + 4 * U, ht * 3.2, 7 * U, 4 * U); g.fill(); g.fillStyle = '#7a8296'; g.fillRect(cx - ht * 1.5, by + 11 * U, ht * 3, 2 * U); }
+    g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(cx, by + 5 * U, Math.max(ht, hb) * 1.35, 7 * U, 0, 0, 7); g.fill(); g.strokeStyle = cup.color; g.lineWidth = 2 * U; g.stroke();
+    const lv = heightOf(s, cup.v / (CU * CU)), ty = by - lv * CU;
+    // the handle
+    if (s.handle || s.holder) {
+      g.strokeStyle = s.holder ? '#9aa3b5' : cup.opaque ? '#ffffff' : '#ffffffaa'; g.lineWidth = 6 * U; g.beginPath();
+      g.arc(cx + halfAt(s, s.h * 0.55) * CU + 6 * U, by - h * 0.55, h * 0.22, -Math.PI * 0.5, Math.PI * 0.5); g.stroke();
+    }
+    if (!cup.opaque) {
+      // glass: the tea inside shows through
+      g.save(); cupPath(cx, by, s); g.closePath(); g.clip();
+      g.fillStyle = '#ffffff22'; g.fillRect(cx - ht - 2, by - h - 2, ht * 2 + 4, h + 4);
+      if (lv > 0) {
+        const gr = g.createLinearGradient(0, ty, 0, by); gr.addColorStop(0, '#d97a24ee'); gr.addColorStop(1, '#7a3008ee');
+        g.fillStyle = gr; g.fillRect(cx - ht - 2, ty, ht * 2 + 4, by - ty + 2);
+        g.fillStyle = '#ffb45a'; g.beginPath(); g.ellipse(cx, ty, halfAt(s, lv) * CU, 3 * U, 0, 0, 7); g.fill();
+      }
+      g.restore();
+      g.strokeStyle = '#ffffffcc'; g.lineWidth = 2 * U; cupPath(cx, by, s); g.stroke();
+      g.strokeStyle = '#ffffff66'; g.lineWidth = 3 * U; g.beginPath(); g.moveTo(cx - ht * 0.7, by - h * 0.9); g.lineTo(cx - hb * 0.7, by - h * 0.15); g.stroke();
+      // the metal holder of a tea glass hides the bottom
+      if (s.holder) {
+        const hh = h * 0.3;
+        g.fillStyle = '#b6bfd0'; g.beginPath(); g.moveTo(cx - halfAt(s, hh / CU) * CU - 3 * U, by - hh); g.lineTo(cx - hb - 3 * U, by); g.lineTo(cx + hb + 3 * U, by); g.lineTo(cx + halfAt(s, hh / CU) * CU + 3 * U, by - hh); g.closePath(); g.fill();
+        g.strokeStyle = '#7a8296'; g.lineWidth = 1.5 * U; g.stroke();
+        g.strokeStyle = '#8a93a8'; for (let k = -2; k <= 2; k++) { g.beginPath(); g.arc(cx + k * hb * 0.4, by - hh * 0.5, 4 * U, 0, 7); g.stroke(); }
+      }
+    } else {
+      // porcelain: white, painted, you can't see in — only the top of the tea once it comes near the rim
+      const gr = g.createLinearGradient(cx - ht, 0, cx + ht, 0); gr.addColorStop(0, '#d8dceb'); gr.addColorStop(0.35, '#ffffff'); gr.addColorStop(1, '#c4c9da');
+      g.fillStyle = gr; cupPath(cx, by, s); g.closePath(); g.fill();
+      g.strokeStyle = '#8a92aa'; g.lineWidth = 1.5 * U; g.stroke();
+      g.fillStyle = cup.color; for (let k = 0; k < 5; k++) { const yy = by - h * 0.5, xx = cx + (k - 2) * ht * 0.36; g.beginPath(); g.arc(xx, yy, 4 * U, 0, 7); g.fill(); g.beginPath(); g.arc(xx, yy - 7 * U, 2.5 * U, 0, 7); g.fill(); }
+      // the opening, seen a little from above
+      g.fillStyle = '#4a2a12'; g.beginPath(); g.ellipse(cx, by - h, ht, 5 * U, 0, 0, 7); g.fill();
+      const near = clamp((lv / s.h - 0.72) / 0.2, 0, 1);
+      if (near > 0) { g.globalAlpha = near; g.fillStyle = '#d97a24'; g.beginPath(); g.ellipse(cx, by - h + (1 - near) * 3 * U, ht * (0.6 + 0.4 * near), 4 * U * (0.5 + 0.5 * near), 0, 0, 7); g.fill(); g.globalAlpha = 1; }
+      g.strokeStyle = cup.color; g.lineWidth = 2 * U; g.beginPath(); g.ellipse(cx, by - h, ht, 5 * U, 0, 0, 7); g.stroke();
+    }
+    // the line to pour up to
+    const tyT = by - cup.target * h, hw = halfAt(s, cup.target * s.h) * CU;
+    g.setLineDash([6 * U, 5 * U]); g.strokeStyle = cup.opaque ? '#d4a017' : '#ffe14a'; g.lineWidth = 3 * U; g.beginPath(); g.moveTo(cx - hw - 6 * U, tyT); g.lineTo(cx + hw + 6 * U, tyT); g.stroke(); g.setLineDash([]);
+    g.fillStyle = cup.opaque ? '#d4a017' : '#ffe14a'; g.beginPath(); g.moveTo(cx - hw - 16 * U, tyT - 6 * U); g.lineTo(cx - hw - 6 * U, tyT); g.lineTo(cx - hw - 16 * U, tyT + 6 * U); g.fill();
+  }
+  function drawStream() {
+    if (drops.length < 1) return;
+    g.lineCap = 'round';
+    for (let k = 1; k < drops.length; k++) {
+      const a = drops[k - 1], b = drops[k];
+      if (b.born - a.born > 0.06) continue;
+      const w = clamp(Math.sqrt(a.rate) * 0.16, 4 * U, 12 * U);
+      g.strokeStyle = '#c86a1ce6'; g.lineWidth = w; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+      g.strokeStyle = '#ffc07a88'; g.lineWidth = w * 0.3; g.beginPath(); g.moveTo(a.x - w * 0.2, a.y); g.lineTo(b.x - w * 0.2, b.y); g.stroke();
+    }
+    if (drops.length === 1) { g.fillStyle = '#c86a1c'; g.beginPath(); g.arc(drops[0].x, drops[0].y, 3 * U, 0, 7); g.fill(); }
+  }
+  function drawGuest() {
+    if (!guest) return;
+    const gx = L.gx, gy = L.gy, gs = L.gs;
+    const leave = phase === 'judge' && guest.mood < 0 ? clamp((pt - 0.4) / 0.6, 0, 1) : 0;
+    const enter = phase === 'enter' ? 1 - clamp(pt / 0.45, 0, 1) : 0;
+    const bob = guest.mood > 0 && phase === 'judge' ? Math.abs(Math.sin(pt * 12)) * 8 * U : Math.sin(time * 2) * 2 * U;
+    g.save(); g.beginPath(); g.rect(0, 0, W, L.tableY); g.clip(); g.globalAlpha = 1 - leave; g.translate(gx + (enter + leave) * W * 0.3, gy - bob);
+    // the body behind the table, the face on top
+    g.fillStyle = '#3c2a48'; rr(-gs * 0.55, gs * 0.2, gs * 1.1, gs * 1.2, gs * 0.35); g.fill();
+    g.fillStyle = '#ffffff22'; rr(-gs * 0.35, gs * 0.35, gs * 0.7, gs * 0.12, gs * 0.06); g.fill();
+    g.font = `${Math.round(gs)}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#000';
+    g.fillText(guest.e, 0, 0);
+    if (phase === 'judge') { g.font = `${Math.round(gs * 0.45)}px system-ui`; g.fillText(guest.mood > 0 ? (res && res.pts >= 100 ? '😍' : '😊') : '😤', gs * 0.45, -gs * 0.45); }
+    g.restore();
+    // the bubble: what they want and how long they'll wait
+    if (phase === 'ready' || phase === 'enter' || phase === 'pour' || phase === 'fall') {
+      const words = cup.target >= 0.86 ? 'Полную, пожалуйста!' : cup.target >= 0.68 ? 'Почти полную' : cup.target >= 0.48 ? 'Половинку' : 'Чуть-чуть';
+      const bw = Math.min(220 * U, W * 0.44), bh = 56 * U, bx = clamp(gx - bw / 2, 8, W - bw - 8), byy = gy - gs * 0.6 - bh - 18 * U;
+      g.fillStyle = '#ffffffee'; rr(bx, byy, bw, bh, 14 * U); g.fill();
+      g.beginPath(); g.moveTo(gx - 10 * U, byy + bh); g.lineTo(gx, byy + bh + 14 * U); g.lineTo(gx + 10 * U, byy + bh); g.fill();
+      g.fillStyle = '#3a2416'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+      g.font = `800 ${Math.round(12 * U)}px Manrope, system-ui`; g.fillText(guest.n, bx + bw / 2, byy + 18 * U);
+      g.font = `800 ${Math.round(15 * U)}px Manrope, system-ui`; g.fillText(words, bx + bw / 2, byy + 37 * U);
+      if (phase === 'ready' || phase === 'enter') {
+        const left = phase === 'ready' ? 1 - pt / guest.patience : 1;
+        g.fillStyle = '#00000018'; rr(bx + 12 * U, byy + bh - 12 * U, bw - 24 * U, 6 * U, 3 * U); g.fill();
+        g.fillStyle = left > 0.5 ? '#3fbf7f' : left > 0.25 ? '#e0a020' : '#e04050'; rr(bx + 12 * U, byy + bh - 12 * U, (bw - 24 * U) * clamp(left, 0, 1), 6 * U, 3 * U); g.fill();
+      }
+    }
+  }
+  function table() {
+    // a plate of bread rings and a jar of jam at the front
+    const px = L.plX, py = L.tableY + (H - L.tableY) * 0.45;
+    g.fillStyle = '#00000022'; g.beginPath(); g.ellipse(px, py + 6 * U, 58 * U, 14 * U, 0, 0, 7); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(px, py, 56 * U, 14 * U, 0, 0, 7); g.fill(); g.strokeStyle = '#2f5fc0'; g.lineWidth = 2 * U; g.stroke();
+    for (let k = 0; k < 5; k++) { const x = px + (k - 2) * 18 * U, y = py - 6 * U - (k % 2) * 6 * U; g.strokeStyle = '#c07a2a'; g.lineWidth = 7 * U; g.beginPath(); g.ellipse(x, y, 11 * U, 6 * U, 0, 0, 7); g.stroke(); g.strokeStyle = '#e8a85a'; g.lineWidth = 2 * U; g.beginPath(); g.ellipse(x, y - 1 * U, 11 * U, 6 * U, 0, Math.PI, 2 * Math.PI); g.stroke(); }
+    const jx = L.jamX, jy = py + 4 * U;
+    g.fillStyle = '#a0182c'; rr(jx - 16 * U, jy - 34 * U, 32 * U, 34 * U, 6 * U); g.fill(); g.fillStyle = '#ffffff55'; g.fillRect(jx - 10 * U, jy - 28 * U, 4 * U, 20 * U);
+    g.fillStyle = '#e04050'; rr(jx - 18 * U, jy - 40 * U, 36 * U, 8 * U, 3 * U); g.fill();
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(jx, jy - 40 * U, 10 * U, Math.PI, 0); g.fill();
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const kx = shake ? (Math.random() - 0.5) * 8 * shake : 0, ky = shake ? (Math.random() - 0.5) * 8 * shake : 0;
+    g.translate(kx, ky);
+    room();
+    // the steam from the chimney
+    for (const p of steam) { g.globalAlpha = 0.25 * (1 - p.t / 2.4); g.fillStyle = '#ffffff'; g.beginPath(); g.arc(p.x, p.y, (6 + p.t * 10) * U, 0, 7); g.fill(); } g.globalAlpha = 1;
+    drawGuest();
+    samovar();
+    drawCup();
+    drawStream();
+    for (const p of splash) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.tea ? '#c86a1c' : '#ffffff'; g.beginPath(); g.arc(p.x, p.y, 2.5 * U, 0, 7); g.fill(); } g.globalAlpha = 1;
+    table();
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (flash > 0) { g.fillStyle = `rgba(255, 70, 90, ${flash * 0.25})`; g.fillRect(0, 0, W, H); }
+    if (state === 'start') return;
+    // score, hearts, cups
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    const ty = W < 560 ? 96 : 44;
+    g.font = '800 30px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d1430'; g.strokeText(String(score), W / 2, ty); g.fillStyle = '#fff'; g.fillText(String(score), W / 2, ty);
+    const line = `${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · ☕ ${served}${combo > 1 ? ` · ×${combo}` : ''}`;
+    g.font = '800 15px Manrope, system-ui'; g.lineWidth = 4; g.strokeText(line, W / 2, ty + 22); g.fillStyle = '#ffb4c0'; g.fillText(line, W / 2, ty + 22);
+    for (const p of pops) { g.globalAlpha = 1 - p.t / 1.2; g.font = '800 22px Manrope, system-ui'; g.lineWidth = 5; g.strokeStyle = '#1d1430'; g.strokeText(p.text, p.x, p.y - p.t * 40); g.fillStyle = p.c; g.fillText(p.text, p.x, p.y - p.t * 40); } g.globalAlpha = 1;
+    const my = L.msgY;
+    if (phase === 'judge' && res) {
+      const a = Math.min(1, (1.15 - pt) * 4); g.globalAlpha = clamp(a, 0, 1);
+      g.font = '800 30px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d1430'; g.strokeText(res.text, W / 2, my); g.fillStyle = res.color; g.fillText(res.text, W / 2, my);
+      if (res.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(res.sub, W / 2, my + 24); g.fillStyle = '#fff'; g.fillText(res.sub, W / 2, my + 24); }
+      g.globalAlpha = 1;
+    } else if (msg && msg.t < 2.2) {
+      const a = Math.min(1, (2.2 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 22); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 22); }
+      g.globalAlpha = 1;
+    }
+    if (state === 'play' && phase === 'ready' && served < 2 && Math.floor(time * 2) % 2 === 0) {
+      g.font = '800 17px Manrope, system-ui'; g.lineWidth = 5; g.strokeStyle = '#1d1430'; g.strokeText('Зажми — чай польётся', W / 2, my + 30); g.fillStyle = '#ffd23f'; g.fillText('Зажми — чай польётся', W / 2, my + 30);
+    }
+    if (state === 'play' && phase === 'pour' && served < 2) {
+      g.font = '800 17px Manrope, system-ui'; g.lineWidth = 5; g.strokeStyle = '#1d1430'; g.strokeText('Отпусти чуть раньше черты', W / 2, my + 30); g.fillStyle = '#5df2a5'; g.fillText('Отпусти чуть раньше черты', W / 2, my + 30);
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.033, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr;
+    U = clamp(Math.min(W / 400, H / 640), 0.62, 1.4); CU = 66 * U;
+    const phone = W < 560;
+    const tableY = Math.round(H * (phone ? 0.68 : 0.7)), smR = 74 * U, smX = phone ? W * 0.27 : W * 0.33;
+    const smBase = tableY - 84 * U, spX = smX + smR * 1.55, spY = smBase - smR * 0.95;
+    L = {
+      tableY, smR, smX, smBase, spX, spY, cupY: tableY - 4 * U, chX: smX, chY: smBase - smR * 2.35 - smR * 0.45 * 1.6,
+      gx: phone ? W * 0.8 : Math.min(W * 0.72, spX + 280 * U), gy: tableY - 96 * U, gs: 84 * U,
+      winX: phone ? W * 0.55 : W * 0.6, winY: phone ? 140 : 76, winW: Math.min(220 * U, W * 0.36), winH: Math.min(128 * U, (tableY - 200) * 0.5),
+      plX: W * (phone ? 0.22 : 0.18), jamX: W * (phone ? 0.78 : 0.82), msgY: phone ? H * 0.34 : H * 0.3,
+    };
+    if (L.winH < 40) L.winH = 40;
+    if (cup) { cup.x0 = L.spX; if (!cup.amp) cup.x = L.spX; }
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('cupsStart').textContent = $('cupsBestOver').textContent = bestCups; }
+
+  const lb = FreasyLeaderboard({
+    key: 'samovar',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одно чаепитие: идеальные чашки подряд дают всё больше.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'cups', title: 'Чашки', column: 'best_cups', order: 'desc', note: 'Больше всего налитых чашек за одно чаепитие.', format: (v) => `${v} ${cupsWord(v)}` },
+    ],
+    bests: () => [runs.score, runs.cups].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: hold to pour ———
+  let held = false;
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (lb.isOpen()) return; held = true; press(); });
+  const up = () => { if (held) { held = false; release(); } };
+  addEventListener('pointerup', up); addEventListener('pointercancel', up); addEventListener('blur', up);
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (e.code !== 'Space' && e.code !== 'Enter' && e.code !== 'ArrowDown') return;
+    e.preventDefault(); if (e.repeat) return;
+    if (!$('start').hidden || !$('over').hidden) { begin(); return; }
+    unlockAudio(); held = true; press();
+  });
+  addEventListener('keyup', (e) => { if (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowDown') up(); });
+  function begin() { unlockAudio(); $('start').hidden = true; $('over').hidden = true; reset(); }
+  $('go').addEventListener('click', begin);
+  $('again').addEventListener('click', begin);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('samovar-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; if (muted) setPour(0, 600); $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // #preview: tea running into a glass for the bear, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; reset(); msg = null; served = 12; score = 2475; combo = 3; hearts = 2;
+    lastGuest = 0; guest = { ...GUESTS[0], t: 3, mood: 0, patience: 9 };
+    cup.slide = 0; phase = 'pour'; pt = 0; cup.target = 0.78;
+    const A = fullArea(cup.s) * CU * CU; cup.v = A * 0.52;
+    for (let k = 0; k < 40; k++) { time += 1 / 60; update(1 / 60); }
+    for (let k = 0; k < 14; k++) steam.push({ x: L.chX + rnd(-8, 8) * U, y: L.chY - k * 9 * U, t: k * 0.15, k });
+    update = (dt) => { time += dt; for (const p of steam) { p.t = (p.t + dt) % 2.4; p.y = L.chY - p.t * 30 * U; } };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__samovar = { get state() { return state; }, get phase() { return phase; }, get cup() { return cup; }, get guest() { return guest; }, get score() { return score; }, get served() { return served; }, get hearts() { return hearts; }, set hearts(v) { hearts = v; }, get drops() { return drops; }, get res() { return res; }, get combo() { return combo; }, level, get time() { return time; }, press, release, begin, end, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

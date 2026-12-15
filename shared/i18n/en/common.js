@@ -1006,5 +1006,14 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy games already, with more to come.",
 "Трамплин 3D": "Ski Jump 3D",
 "Объёмный большой трамплин в вечерних горах: стальная эстакада разгона, склон с разметкой и K-точкой, прожекторы, судейская вышка и болельщики внизу. Те же правила и рекорды, что в 2D.": "A big 3D ski jump in the evening mountains: a steel inrun tower, a landing slope with distance lines and the K-point, floodlights, the judges' tower and fans at the bottom. The same rules and records as in 2D.",
-"Играть: Трамплин 3D": "Play: Ski Jump 3D"
+"Играть: Трамплин 3D": "Play: Ski Jump 3D",
+"85 бесплатных игр": "85 free games",
+"Самовар": "Samovar",
+"Скриншот Самовара: в бревенчатой избушке медный самовар наливает чай в стакан в подстаканнике, за столом сидит Мишка и просит почти полную, за окном зимняя ночь": "Samovar screenshot: in a log cabin a brass samovar pours tea into a glass in a metal holder, Bear sits at the table asking for an almost full one, a winter night outside the window",
+"Наливай чай лесным гостям ровно до черты: зажми — чай льётся, отпусти чуть раньше, ведь струя ещё летит. Потом поднос поедет, фарфор окажется непрозрачным, а самовар закипит.": "Pour tea for forest guests exactly up to the line: hold — the tea runs; let go a little early, because the stream is still falling. Then the tray starts moving, the porcelain turns out opaque and the samovar boils.",
+"Открыть Самовар в новой вкладке": "Open Samovar in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят одна игра, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-one games already, with more to come.",
+"Снежный ком 3D": "Snowball Roll 3D",
+"Объёмный снежный ком катится с бесконечной горы между ёлок: налипшие мандарины, подарки, снеговики и санки крутятся вместе с ним, а впереди ждут машины, дома, церкви и замки. Те же правила и рекорды, что в 2D.": "A 3D snowball rolls down an endless hill between fir trees: the tangerines, presents, snowmen and sleds stuck on it spin along, and cars, houses, churches and castles wait ahead. The same rules and records as in 2D.",
+"Играть: Снежный ком 3D": "Play: Snowball Roll 3D"
 });

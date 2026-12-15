@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-kom"></script>
+<script src="../../shared/fx.js" data-mute="kom-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Снежный ком 3D — FreasyGames 3D</title>
+<meta name="description" content="Снежный ком 3D на FreasyGames: объёмный снежный ком катится с бесконечной горы среди ёлок и тает на проталинах. Налипают мандарины, подарки, снеговики, санки, машины, дома, церкви и замки — а потом горы и даже луна. Общие рекорды с обычной игрой Снежный ком.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Снежный ком <span>3D</span></h1>
+    <p>Объёмный снежок катится с бесконечной горы между ёлок. На свежем снегу он растёт, а всё, что меньше него, налипает на бока и крутится вместе с ним: мандарины, варежки, подарки, снеговики, санки — а там машины, дома, церкви, замки, горы и даже луна.</p>
+    <p>Под тем, что можно подобрать, синий круг, под тем, что крупнее, — красный: об него и об серые камни ком разбивается, а на бурых проталинах тает. Рекорды общие с обычной игрой Снежный ком.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · самый большой ком: <b id="sizeStart">—</b></p>
+    <button class="play" id="go" type="button">Катить ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Веди пальцем или мышкой — ком катится туда · ← → или A D на клавиатуре</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Ком рассыпался</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Ком дорос до <b id="sizeOver">—</b> · налипло: <b id="itemsOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · самый большой ком: <b id="sizeBestOver">—</b></p>
+    <button class="play" id="again" type="button">Катить снова ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c');
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const EN = window.FreasyI18n && FreasyI18n.lang === 'en';
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  // the size of the snowball: world units are centimetres of radius, shown as the diameter
+  const sizeText = (d) => (d < 100 ? `${Math.round(d)} ${EN ? 'cm' : 'см'}` : `${(Math.round(d / 10) / 10).toFixed(d < 1000 ? 1 : 0).replace('.', EN ? '.' : ',')} ${EN ? 'm' : 'м'}`);
+  // the things on the hill, smallest to biggest: s — radius in cm, pts — points for rolling it up
+  const KINDS = [
+    { e: '🍬', s: 3 }, { e: '🍊', s: 4 }, { e: '🧤', s: 5 }, { e: '🥕', s: 6 }, { e: '🧣', s: 8 }, { e: '🎁', s: 10 },
+    { e: '⛄', s: 16 }, { e: '🛷', s: 22 }, { e: '🎄', s: 34 }, { e: '⛺', s: 50 }, { e: '🚗', s: 72 }, { e: '🏠', s: 120 },
+    { e: '🌲', s: 170 }, { e: '🚌', s: 240 }, { e: '⛪', s: 330 }, { e: '🏰', s: 470 }, { e: '🗻', s: 700 }, { e: '🌋', s: 1000 }, { e: '🏔', s: 1500 }, { e: '🌕', s: 2400 },
+  ].map((k, i) => ({ ...k, i, pts: Math.round(5 + k.s * 0.8) }));
+  const START_R = 14, MIN_R = 6, EAT = 0.8;
+
+  let best = +store.get('kom-best', 0) || 0, bestSize = +store.get('kom-best-size', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('kom-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('kom-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, U = 1;
+  // state: start → play → over
+  let state = 'start', time = 0, t = 0, bx = 0, by = 0, r = START_R, maxR = START_R, zoom = 1, roll = 0, targetX = null, steer = 0;
+  let objs = [], patches = [], stuck = [], trail = [], parts = [], pops = [], msg = null, nextY = 0, score = 0, items = 0, dist = 0;
+  let hurt = 0, shake = 0, melting = 0, milestone = 0, why = '', overT = 0;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const tt = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, tt); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, tt + d);
+    gn.gain.setValueAtTime(v, tt); gn.gain.exponentialRampToValueAtTime(0.0001, tt + d); o.connect(gn).connect(ac.destination); o.start(tt); o.stop(tt + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  // the crunch of the snow under the ball, lower as it grows
+  let crunch = null;
+  function setCrunch(v, f) {
+    if (!ac) return;
+    if (!crunch) {
+      const b = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), a = b.getChannelData(0); for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1;
+      const s = ac.createBufferSource(); s.buffer = b; s.loop = true; const fl = ac.createBiquadFilter(); fl.type = 'lowpass'; fl.Q.value = 0.7; const gn = ac.createGain(); gn.gain.value = 0;
+      s.connect(fl).connect(gn).connect(ac.destination); s.start(); crunch = { fl, gn };
+    }
+    const on = !(muted || state !== 'play');
+    crunch.gn.gain.setTargetAtTime(on ? v : 0, ac.currentTime, 0.1); crunch.fl.frequency.setTargetAtTime(f, ac.currentTime, 0.2);
+  }
+  const sfx = {
+    eat: (k) => tone(523 * Math.pow(2, (k % 12) / 12), 0.09, 'triangle', 0.045, 1.25),
+    big: () => [0, 4, 7].forEach((s, i) => tone(392 * Math.pow(2, s / 12), 0.12, 'triangle', 0.05, 1, i * 0.05)),
+    hit: () => { noise(0.4, 0.5, 500); tone(120, 0.3, 'sawtooth', 0.05, 0.5); },
+    melt: () => tone(300, 0.08, 'sine', 0.02, 0.7),
+    mile: () => [0, 4, 7, 12, 16].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.16, 'triangle', 0.05, 1, i * 0.07)),
+    over: () => { noise(0.9, 0.5, 400); [7, 4, 0, -5].forEach((s, i) => tone(392 * Math.pow(2, s / 12), 0.22, 'triangle', 0.05, 1, 0.1 + i * 0.12)); },
+  };
+
+  // ——— The hill ———
+  // the camera zooms out as the ball grows, so it stays about the same on screen while everything else shrinks
+  const zoomFor = (rad) => U * 14 / Math.pow(rad, 0.75);
+  const halfW = () => W / 2 / zoom;
+  // in 3D the hill is seen far ahead: things appear behind the fog and go once they're behind the camera
+  // the size of the view: on a tall phone the camera stands as far back as on a wide screen
+  const viewL = () => Math.max(W / 2, H * 0.45) / zoom;
+  const AHEAD = () => viewL() * 4.2;
+  const ballY = () => H * 0.32;
+  // pick something for the hill: most of it a bit smaller than the ball, some of it bigger
+  function pickKind(big) {
+    const want = r * Math.exp(big ? rnd(0.1, 0.9) : rnd(-1.7, -0.25));
+    let bestK = KINDS[0], d = 1e9;
+    for (const k of KINDS) { const e = Math.abs(Math.log(k.s / want)); if (e < d) { d = e; bestK = k; } }
+    return bestK;
+  }
+  function spawnRow(y) {
+    const hw = halfW() * 1.15, hard = clamp(t / 90, 0, 2), calm = t < 6;
+    const n = 1 + (Math.random() < 0.55 ? 1 : 0) + (Math.random() < 0.25 ? 1 : 0);
+    for (let k = 0; k < n; k++) {
+      const big = !calm && Math.random() < 0.16 + hard * 0.14, kind = pickKind(big);
+      // a whole cluster of little things together, like a picnic in the snow
+      const many = !big && kind.s < r * 0.5 && Math.random() < 0.4 ? 3 + Math.floor(Math.random() * 4) : 1;
+      const x0 = rnd(-hw, hw);
+      for (let m = 0; m < many; m++) objs.push({ k: kind, x: x0 + (m ? rnd(-1, 1) * kind.s * 4 : 0), y: y + (m ? rnd(-1, 1) * kind.s * 3 : 0), s: kind.s * rnd(0.9, 1.1), hit: false, rot: rnd(-0.15, 0.15) });
+    }
+    // grey rocks are always too big to roll up
+    if (!calm && Math.random() < 0.12 + hard * 0.14) objs.push({ k: null, x: rnd(-hw, hw), y: y + rnd(0, 60) / zoom, s: r * rnd(1.05, 1.7), hit: false, rot: rnd(0, 6) });
+    // thawed patches where the snow is gone and the ball melts
+    if (!calm && Math.random() < 0.05 + hard * 0.07) patches.push({ x: rnd(-hw, hw), y: y + r * 2, w: r * rnd(2.2, 4.5), h: r * rnd(1.6, 3), seed: Math.random() * 99 });
+  }
+  function reset() {
+    state = 'play'; t = 0; bx = 0; by = 0; r = START_R; maxR = r; roll = 0; targetX = null; steer = 0;
+    objs = []; patches = []; stuck = []; trail = []; parts = []; pops = []; score = 0; items = 0; dist = 0; hurt = 0; shake = 0; melting = 0; milestone = 0; overT = 0;
+    zoom = zoomFor(r); nextY = by + 160 / zoom;
+    say('Кати ком!', '#ffffff', 'подбирай всё, что меньше него');
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  const MILES = [50, 100, 200, 500, 1000, 2000];
+  function grow(nr) {
+    r = nr; if (r > maxR) maxR = r;
+    while (milestone < MILES.length && r * 2 >= MILES[milestone]) { say(`Ком ${sizeText(MILES[milestone])}!`, '#ffd23f', milestone < 2 ? 'теперь можно катить вещи покрупнее' : 'гора становится всё меньше'); sfx.mile(); milestone++; }
+  }
+  function eat(o) {
+    o.hit = true; o.gone = true; items++;
+    const pts = o.k.pts; score += pts;
+    grow(Math.sqrt(r * r + o.s * o.s * 0.5));
+    // it sticks on the ball where it touched it
+    stuck.push({ e: o.k.e, k: o.k.i, s: o.s, u: clamp((o.x - bx) / r, -0.9, 0.9), a: -roll + Math.PI * 0.5 + rnd(-0.3, 0.3) });
+    if (stuck.length > 60) stuck.shift();
+    pops.push({ x: o.x, y: o.y, text: `+${pts}`, t: 0, c: o.s > r * 0.55 ? '#ffd23f' : '#ffffff' });
+    if (o.s > r * 0.55) sfx.big(); else sfx.eat(items);
+  }
+  function hit(o) {
+    o.hit = true; hurt = 1; shake = 1;
+    const lost = r * 0.3;
+    for (let k = 0; k < 18; k++) { const a = rnd(0, 6.28); parts.push({ x: bx + Math.cos(a) * r, y: by + Math.sin(a) * r, vx: Math.cos(a) * rnd(40, 160) / zoom, vy: Math.sin(a) * rnd(40, 160) / zoom - 60 / zoom, t: 0, life: rnd(0.5, 0.9), sz: rnd(2, 5) }); }
+    // the things stuck on that side fall off
+    stuck = stuck.filter(() => Math.random() < 0.6);
+    r -= lost; sfx.hit();
+    // bounce off sideways
+    targetX = null; steer = 0; bx += (bx < o.x ? -1 : 1) * (r + o.s) * 0.35;
+    if (r < MIN_R) return end('broke');
+    say('Бум!', '#ff6b78', `−${sizeText(lost * 2)}`);
+  }
+  function end(kind) {
+    if (state !== 'play') return;
+    state = 'over'; overT = 0; why = kind; setCrunch(0, 300);
+    const size = Math.round(maxR * 2), run = { new_score: score, new_size: size }, record = score > best;
+    if (record) { best = score; store.set('kom-best', best); runs.score = run; setTimeout(() => FX.record(), 400); }
+    if (size > bestSize) { bestSize = size; store.set('kom-best-size', bestSize); runs.size = run; }
+    store.set('kom-runs', JSON.stringify(runs));
+    lb.submit(run); sfx.over();
+    for (let k = 0; k < 40; k++) { const a = rnd(0, 6.28); parts.push({ x: bx + Math.cos(a) * r * 0.6, y: by + Math.sin(a) * r * 0.6, vx: Math.cos(a) * rnd(60, 220) / zoom, vy: Math.sin(a) * rnd(60, 220) / zoom, t: 0, life: rnd(0.6, 1.2), sz: rnd(2, 6) }); }
+    $('final').textContent = score;
+    $('overWhy').textContent = kind === 'melt' ? 'Ком растаял' : 'Ком рассыпался';
+    $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('sizeOver').textContent = sizeText(size); $('itemsOver').textContent = items;
+    showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 1100);
+  }
+
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 / zoom * dt; } parts = parts.filter((p) => p.t < p.life);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1);
+    shake = Math.max(0, shake - dt * 3); hurt = Math.max(0, hurt - dt * 1.3);
+    if (state === 'over') { overT += dt; return; }
+    if (state !== 'play') return;
+    t += dt;
+    // the zoom follows the size of the ball smoothly
+    zoom += (zoomFor(r) - zoom) * Math.min(1, dt * 2.5);
+    // the ball keeps the same speed on screen, faster and faster as time goes
+    const sv = (230 + Math.min(230, t * 3.2)) * U, ds = sv / zoom * dt;
+    by += ds; roll += ds / r; dist += ds;
+    // steering: to the finger, or by the keys
+    const hw = halfW(), maxV = sv * 1.25 / zoom;
+    if (steer) targetX = clamp((targetX ?? bx) + steer * maxV * dt, -hw, hw);
+    if (targetX !== null) { const d = targetX - bx; bx += clamp(d * 8 * dt, -maxV * dt, maxV * dt); }
+    bx = clamp(bx, -hw + r, hw - r);
+    // fresh snow makes it grow, thawed ground melts it
+    const onPatch = patches.some((p) => ((bx - p.x) / p.w) ** 2 + ((by - p.y) / p.h) ** 2 < 1);
+    if (onPatch) { r -= ds * 0.03; melting += dt; if (melting > 0.15) { melting = 0; sfx.melt(); parts.push({ x: bx + rnd(-r, r), y: by, vx: 0, vy: -40 / zoom, t: 0, life: 0.5, sz: 3, water: true }); } if (r < MIN_R) return end('melt'); }
+    else grow(r * (1 + 0.024 * dt * sv / (230 * U)));
+    setCrunch(onPatch ? 0.03 : 0.06, clamp(1600 - r * 4, 250, 1600));
+    // the track left in the snow
+    trail.push([bx, by, r]); if (trail.length > 400) trail.shift();
+    // new rows of things below the screen; old ones go away above it
+    const bottom = by + AHEAD();
+    while (nextY < bottom + 120 / zoom) { spawnRow(nextY); nextY += rnd(70, 140) * U / zoom; }
+    const top = by - viewL() * 1.0;
+    objs = objs.filter((o) => !o.gone && o.y + o.s * 2 > top);
+    patches = patches.filter((p) => p.y + p.h > top);
+    // touching things: roll them up or crash into them
+    for (const o of objs) {
+      if (o.hit) continue;
+      const d = Math.hypot(o.x - bx, o.y - by);
+      if (d > r + o.s * 0.7) continue;
+      if (o.k && o.s <= r * EAT) eat(o);
+      else if (!hurt) { hit(o); if (state !== 'play') return; }
+    }
+  }
+
+  // ——— 3D ———
+  // The hill is a group tilted down the slope. Inside it x runs across (cm), z runs downhill and y is up.
+  // Everything is placed relative to the ball (z = y − by), so the numbers stay small however far it rolls.
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const ov = $('ov'), og = ov.getContext('2d');
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Покатай ком в обычной игре.</p><a class="play" style="text-decoration:none;display:block" href="../../kom/">Обычный Снежный ком ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  // a bright winter afternoon: pale blue sky, the fog the colour of the far snow
+  scene.background = canvasTex(16, 256, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#5b8fe0'); gr.addColorStop(0.55, '#a9c8f4'); gr.addColorStop(1, '#e6f0ff'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  scene.fog = new THREE.Fog('#dfeafc', 100, 1000);
+  const camera = new THREE.PerspectiveCamera(58, 1, 1, 10000);
+  scene.add(new THREE.HemisphereLight('#f4f8ff', '#9db4dc', 0.72));
+  const sunL = new THREE.DirectionalLight('#fff4e0', 0.62); sunL.castShadow = true; sunL.shadow.mapSize.set(2048, 2048); sunL.shadow.bias = -0.0008;
+  scene.add(sunL); scene.add(sunL.target);
+  const hill = new THREE.Group(); hill.rotation.x = 0.2; scene.add(hill);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const sphG = new THREE.SphereGeometry(1, 16, 12), boxG = new THREE.BoxGeometry(1, 1, 1), cylG = new THREE.CylinderGeometry(1, 1, 1, 14), coneG = new THREE.ConeGeometry(1, 1, 14), torG = new THREE.TorusGeometry(1, 0.32, 8, 18);
+  const pyrG = new THREE.ConeGeometry(1, 1, 4), dodG = new THREE.DodecahedronGeometry(1, 0), discG = new THREE.CircleGeometry(1, 24); discG.rotateX(-Math.PI / 2);
+  const roofG = (() => { const s = new THREE.Shape(); s.moveTo(-0.5, 0); s.lineTo(0.5, 0); s.lineTo(0, 0.5); s.closePath(); const geo = new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false }); geo.translate(0, 0, -0.5); return geo; })();
+  const C = {
+    white: M('#ffffff'), snow: M('#f4f8ff'), red: M('#e0303f'), orange: M('#ff8a1f'), yellow: M('#ffd23f'), green: M('#2e8b4a'), dark: M('#1f5e3a'),
+    brown: M('#7a4a26'), wood: M('#a8692e'), black: M('#1d1e2a'), blue: M('#3a6bff'), grey: M('#8d95a8'), stone: M('#6d7386'), gold: M('#f2b630'),
+    glass: M('#bfe6ff'), win: new THREE.MeshBasicMaterial({ color: '#ffe08a' }), lava: new THREE.MeshBasicMaterial({ color: '#ff5a1f' }), moon: M('#f1e6b8'), crater: M('#cfc39a'), purple: M('#8a4fd0'), pink: M('#ff7aa8'),
+  };
+  const P = (g0, m, sx, sy, sz, x, y, z, rx = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(g0, m); o.scale.set(sx, sy, sz); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.castShadow = true; o.receiveShadow = true; return o; };
+  // the things on the hill, one little model each, about 1 unit in radius standing on y = 0
+  const MAKE = [
+    (g0) => { g0.add(P(cylG, C.red, 0.32, 1.1, 0.32, 0, 0.34, 0, 0, 0, Math.PI / 2), P(coneG, C.white, 0.3, 0.45, 0.3, 0.75, 0.34, 0, 0, 0, Math.PI / 2), P(coneG, C.white, 0.3, 0.45, 0.3, -0.75, 0.34, 0, 0, 0, -Math.PI / 2), P(cylG, C.white, 0.33, 0.18, 0.33, 0.2, 0.34, 0, 0, 0, Math.PI / 2), P(cylG, C.white, 0.33, 0.18, 0.33, -0.2, 0.34, 0, 0, 0, Math.PI / 2)); },
+    (g0) => { g0.add(P(sphG, C.orange, 0.95, 0.85, 0.95, 0, 0.85, 0), P(sphG, C.green, 0.3, 0.08, 0.16, 0.15, 1.7, 0, 0, 0, 0.4), P(cylG, C.brown, 0.05, 0.15, 0.05, 0, 1.72, 0)); },
+    (g0) => { g0.add(P(boxG, C.red, 0.9, 0.35, 1.4, 0, 0.18, 0.1), P(sphG, C.red, 0.45, 0.18, 0.7, 0, 0.18, 0.75), P(boxG, C.red, 0.3, 0.33, 0.6, 0.62, 0.17, 0.05, 0, -0.5, 0), P(boxG, C.white, 1.0, 0.4, 0.3, 0, 0.2, -0.6)); },
+    (g0) => { g0.add(P(coneG, C.orange, 0.32, 1.8, 0.32, 0, 0.3, 0, Math.PI / 2, 0, 0), P(coneG, C.green, 0.15, 0.6, 0.15, 0, 0.3, -1.1, -Math.PI / 2, 0, 0), P(coneG, C.green, 0.12, 0.5, 0.12, 0.12, 0.38, -1.0, -Math.PI / 2.4, 0, 0)); },
+    (g0) => { g0.add(P(torG, C.blue, 0.72, 0.72, 0.72, 0, 0.24, 0, Math.PI / 2, 0, 0), P(boxG, C.blue, 0.32, 0.14, 1.0, 0.6, 0.08, 0.7, 0, 0.3, 0), P(boxG, C.red, 0.34, 0.15, 0.12, 0.66, 0.09, 1.1, 0, 0.3, 0)); },
+    (g0) => { g0.add(P(boxG, C.red, 1.35, 1.35, 1.35, 0, 0.68, 0), P(boxG, C.yellow, 1.4, 1.4, 0.24, 0, 0.68, 0), P(boxG, C.yellow, 0.24, 1.4, 1.4, 0, 0.68, 0), P(torG, C.yellow, 0.25, 0.25, 0.25, 0.2, 1.45, 0, 0, 0, 0.6), P(torG, C.yellow, 0.25, 0.25, 0.25, -0.2, 1.45, 0, 0, 0, -0.6)); },
+    (g0) => { g0.add(P(sphG, C.snow, 0.85, 0.8, 0.85, 0, 0.75, 0), P(sphG, C.snow, 0.62, 0.6, 0.62, 0, 1.85, 0), P(sphG, C.snow, 0.44, 0.44, 0.44, 0, 2.7, 0), P(coneG, C.orange, 0.09, 0.45, 0.09, 0, 2.7, -0.6, -Math.PI / 2, 0, 0), P(sphG, C.black, 0.07, 0.07, 0.07, 0.17, 2.85, -0.38), P(sphG, C.black, 0.07, 0.07, 0.07, -0.17, 2.85, -0.38), P(cylG, C.black, 0.32, 0.45, 0.32, 0, 3.25, 0), P(cylG, C.black, 0.5, 0.05, 0.5, 0, 3.04, 0), P(torG, C.red, 0.5, 0.5, 0.5, 0, 2.3, 0, Math.PI / 2, 0, 0), P(sphG, C.black, 0.07, 0.07, 0.07, 0, 2.0, -0.6), P(sphG, C.black, 0.07, 0.07, 0.07, 0, 1.75, -0.62)); },
+    (g0) => { g0.add(P(boxG, C.wood, 0.12, 0.12, 2.0, 0.45, 0.08, 0), P(boxG, C.wood, 0.12, 0.12, 2.0, -0.45, 0.08, 0), P(cylG, C.wood, 0.12, 0.12, 0.12, 0.45, 0.25, -1.0, Math.PI / 2, 0, 0), P(cylG, C.wood, 0.12, 0.12, 0.12, -0.45, 0.25, -1.0, Math.PI / 2, 0, 0), P(boxG, C.red, 1.05, 0.1, 1.5, 0, 0.45, 0.1), P(boxG, C.wood, 0.08, 0.3, 0.08, 0.45, 0.28, 0.5), P(boxG, C.wood, 0.08, 0.3, 0.08, -0.45, 0.28, 0.5), P(boxG, C.wood, 0.08, 0.3, 0.08, 0.45, 0.28, -0.4), P(boxG, C.wood, 0.08, 0.3, 0.08, -0.45, 0.28, -0.4)); },
+    (g0) => { g0.add(P(cylG, C.brown, 0.15, 0.6, 0.15, 0, 0.3, 0), P(coneG, C.green, 1.0, 1.3, 1.0, 0, 1.2, 0), P(coneG, C.green, 0.8, 1.1, 0.8, 0, 1.9, 0), P(coneG, C.green, 0.55, 0.9, 0.55, 0, 2.55, 0), P(sphG, C.yellow, 0.16, 0.16, 0.16, 0, 3.05, 0)); for (let k = 0; k < 7; k++) { const a = k * 2.4, h = 1.0 + (k % 3) * 0.6; g0.add(P(sphG, [C.red, C.blue, C.gold][k % 3], 0.1, 0.1, 0.1, Math.cos(a) * (0.85 - h * 0.22), h, Math.sin(a) * (0.85 - h * 0.22))); } },
+    (g0) => { g0.add(P(pyrG, C.orange, 1.25, 1.6, 1.25, 0, 0.8, 0, 0, Math.PI / 4, 0), P(pyrG, C.black, 0.4, 0.75, 0.1, 0, 0.37, -0.62, -0.42, Math.PI / 4, 0)); },
+    (g0) => { g0.add(P(boxG, C.red, 1.0, 0.55, 2.0, 0, 0.45, 0), P(boxG, C.red, 0.9, 0.5, 1.0, 0, 0.95, 0.15), P(boxG, C.glass, 0.92, 0.36, 0.9, 0, 0.98, 0.15), P(boxG, C.snow, 0.92, 0.1, 1.02, 0, 1.24, 0.15)); for (const [x, z] of [[0.5, 0.65], [-0.5, 0.65], [0.5, -0.65], [-0.5, -0.65]]) g0.add(P(cylG, C.black, 0.24, 0.16, 0.24, x, 0.24, z, 0, 0, Math.PI / 2)); g0.add(P(sphG, C.yellow, 0.1, 0.1, 0.05, 0.32, 0.5, -1.0), P(sphG, C.yellow, 0.1, 0.1, 0.05, -0.32, 0.5, -1.0)); },
+    (g0) => { g0.add(P(boxG, C.wood, 1.5, 1.05, 1.3, 0, 0.53, 0), P(roofG, C.red, 1.8, 1.6, 1.5, 0, 1.05, 0), P(roofG, C.snow, 1.82, 1.62, 1.2, 0, 1.08, 0), P(boxG, C.brown, 0.3, 0.6, 0.05, 0, 0.3, -0.66), P(boxG, C.win, 0.3, 0.3, 0.04, -0.45, 0.62, -0.66), P(boxG, C.win, 0.3, 0.3, 0.04, 0.45, 0.62, -0.66), P(boxG, C.stone, 0.22, 0.6, 0.22, 0.45, 1.5, 0.3), P(boxG, C.snow, 1.55, 0.12, 1.35, 0, 0.02, 0)); },
+    (g0) => { g0.add(P(cylG, C.brown, 0.13, 0.5, 0.13, 0, 0.25, 0), P(coneG, C.dark, 0.85, 1.6, 0.85, 0, 1.3, 0), P(coneG, C.dark, 0.65, 1.4, 0.65, 0, 2.1, 0), P(coneG, C.dark, 0.42, 1.2, 0.42, 0, 2.8, 0), P(coneG, C.snow, 0.3, 0.5, 0.3, 0, 3.3, 0)); },
+    (g0) => { g0.add(P(boxG, C.yellow, 0.95, 0.85, 2.0, 0, 0.62, 0), P(boxG, C.glass, 0.97, 0.3, 1.7, 0, 0.82, 0.1), P(boxG, C.glass, 0.8, 0.32, 0.04, 0, 0.8, -1.0), P(boxG, C.snow, 0.96, 0.1, 2.0, 0, 1.08, 0)); for (const [x, z] of [[0.48, 0.65], [-0.48, 0.65], [0.48, -0.65], [-0.48, -0.65]]) g0.add(P(cylG, C.black, 0.22, 0.14, 0.22, x, 0.22, z, 0, 0, Math.PI / 2)); },
+    (g0) => { g0.add(P(boxG, C.white, 1.3, 1.1, 1.6, 0, 0.55, 0.2), P(roofG, C.green, 1.5, 0.9, 1.8, 0, 1.1, 0.2), P(boxG, C.white, 0.6, 1.9, 0.6, 0, 0.95, -0.7), P(cylG, C.white, 0.22, 0.5, 0.22, 0, 2.1, -0.7), P(sphG, C.gold, 0.32, 0.38, 0.32, 0, 2.5, -0.7), P(coneG, C.gold, 0.18, 0.4, 0.18, 0, 2.95, -0.7), P(boxG, C.win, 0.2, 0.36, 0.04, 0, 1.3, -1.01), P(boxG, C.brown, 0.3, 0.5, 0.04, 0, 0.25, -1.01)); },
+    (g0) => { g0.add(P(boxG, C.grey, 1.4, 0.9, 1.4, 0, 0.45, 0)); for (const [x, z] of [[0.75, 0.75], [-0.75, 0.75], [0.75, -0.75], [-0.75, -0.75]]) g0.add(P(cylG, C.grey, 0.28, 1.4, 0.28, x, 0.7, z), P(coneG, C.blue, 0.34, 0.55, 0.34, x, 1.68, z)); g0.add(P(boxG, C.stone, 0.6, 1.5, 0.6, 0, 1.0, 0), P(coneG, C.red, 0.45, 0.7, 0.45, 0, 2.1, 0), P(boxG, C.brown, 0.35, 0.5, 0.04, 0, 0.25, -0.71)); },
+    (g0) => { g0.add(P(coneG, C.stone, 1.0, 1.8, 1.0, 0, 0.9, 0), P(coneG, C.snow, 0.5, 0.92, 0.5, 0, 1.35, 0)); },
+    (g0) => { g0.add(P(new THREE.CylinderGeometry(0.3, 1, 1, 14), C.brown, 1, 1.3, 1, 0, 0.65, 0), P(cylG, C.lava, 0.26, 0.04, 0.26, 0, 1.31, 0), P(sphG, C.grey, 0.25, 0.2, 0.25, 0.1, 1.6, 0), P(sphG, C.grey, 0.18, 0.15, 0.18, -0.1, 1.85, 0.1)); },
+    (g0) => { g0.add(P(coneG, C.stone, 0.75, 1.7, 0.75, 0, 0.85, 0), P(coneG, C.snow, 0.37, 0.85, 0.37, 0, 1.28, 0), P(coneG, C.stone, 0.55, 1.2, 0.55, 0.55, 0.6, 0.3), P(coneG, C.snow, 0.27, 0.6, 0.27, 0.55, 0.9, 0.3), P(coneG, C.stone, 0.5, 1.0, 0.5, -0.5, 0.5, 0.25), P(coneG, C.snow, 0.25, 0.5, 0.25, -0.5, 0.75, 0.25)); },
+    (g0) => { g0.add(P(sphG, C.moon, 1, 1, 1, 0, 1, 0), P(sphG, C.crater, 0.25, 0.25, 0.08, 0.3, 1.3, -0.93), P(sphG, C.crater, 0.18, 0.18, 0.08, -0.35, 0.8, -0.92), P(sphG, C.crater, 0.14, 0.14, 0.08, 0.1, 0.6, -0.96)); },
+  ];
+  // a red or blue ring under each thing: can it be rolled up yet?
+  const okRing = new THREE.MeshBasicMaterial({ color: '#3a6bff', transparent: true, opacity: 0.28, depthWrite: false }), noRing = new THREE.MeshBasicMaterial({ color: '#e0303f', transparent: true, opacity: 0.3, depthWrite: false });
+  function model(i, ring) {
+    const g0 = new THREE.Group(); MAKE[i](g0);
+    if (ring) { const r0 = new THREE.Mesh(discG, okRing); r0.position.y = 0.04; r0.scale.setScalar(1.15); r0.renderOrder = 1; g0.add(r0); g0.userData.ring = r0; }
+    return g0;
+  }
+  function rockModel(seed) {
+    const g0 = new THREE.Group(), m = P(dodG, C.stone, 1, 0.75, 0.95, 0, 0.55, 0, seed, seed * 2, 0);
+    g0.add(m, P(sphG, C.snow, 0.62, 0.22, 0.55, -0.1, 1.08, 0.05));
+    return g0;
+  }
+  // the snow: a wide sheet under the ball with a soft texture that slides as the ball rolls
+  const snowTex = canvasTex(256, 256, (c, w, h) => {
+    c.fillStyle = '#f2f7ff'; c.fillRect(0, 0, w, h);
+    for (let k = 0; k < 4; k++) { c.strokeStyle = '#d7e3f6'; c.lineWidth = 6; c.beginPath(); for (let x = 0; x <= w; x += 8) c.lineTo(x, k * 64 + 30 + Math.sin(x / w * Math.PI * 2 * 2 + k) * 8); c.stroke(); }
+    for (let k = 0; k < 160; k++) { c.fillStyle = k % 3 ? '#ffffff' : '#c9d8f0'; c.fillRect(hash(k) * w, hash(k * 7) * h, 2, 2); }
+  });
+  snowTex.wrapS = snowTex.wrapT = THREE.RepeatWrapping;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshLambertMaterial({ map: snowTex })); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; hill.add(ground);
+  // the ball, with the things stuck on it in the same rolling group
+  const ballTex = canvasTex(256, 128, (c, w, h) => {
+    c.fillStyle = '#f6faff'; c.fillRect(0, 0, w, h);
+    for (let k = 0; k < 70; k++) { c.fillStyle = k % 2 ? '#d5e2f6' : '#e6eefb'; c.beginPath(); c.ellipse(hash(k) * w, hash(k * 3) * h, 6 + hash(k * 5) * 10, 4 + hash(k * 9) * 7, hash(k) * 3, 0, 7); c.fill(); }
+  });
+  const ballMat = new THREE.MeshLambertMaterial({ map: ballTex, emissive: '#000000' });
+  const ballG = new THREE.Group(); hill.add(ballG);
+  const ballM = new THREE.Mesh(new THREE.SphereGeometry(1, 36, 24), ballMat); ballM.castShadow = true; ballG.add(ballM);
+  // the thawed patches and the track
+  const patchM = new THREE.MeshLambertMaterial({ color: '#8a6a48', polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const puddleM = new THREE.MeshLambertMaterial({ color: '#7cc4ff', polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  const grassM = M('#6e8a4a');
+  const trailGeo = new THREE.BufferGeometry(), TMAX = 400, trailPos = new Float32Array(TMAX * 2 * 3);
+  { const idx = []; for (let k = 0; k < TMAX - 1; k++) { const a = k * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } trailGeo.setIndex(idx); }
+  trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
+  const trail3 = new THREE.Mesh(trailGeo, new THREE.MeshBasicMaterial({ color: '#c6d5ee', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })); trail3.frustumCulled = false; hill.add(trail3);
+  // flying snow from crashes, water from melting
+  const PMAX = 200, pPos = new Float32Array(PMAX * 3), pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+  const pMat = new THREE.PointsMaterial({ color: '#ffffff', size: 4 }); const pts3 = new THREE.Points(pGeo, pMat); pts3.frustumCulled = false; hill.add(pts3);
+  const wPos = new Float32Array(PMAX * 3), wGeo = new THREE.BufferGeometry(); wGeo.setAttribute('position', new THREE.BufferAttribute(wPos, 3));
+  const wMat = new THREE.PointsMaterial({ color: '#5ab0ff', size: 4 }); const wpts = new THREE.Points(wGeo, wMat); wpts.frustumCulled = false; hill.add(wpts);
+  // falling snow around the camera
+  const NF = 500, fPos = new Float32Array(NF * 3), fGeo = new THREE.BufferGeometry();
+  for (let k = 0; k < NF; k++) { fPos[k * 3] = hash(k) * 2 - 1; fPos[k * 3 + 1] = hash(k * 3); fPos[k * 3 + 2] = hash(k * 7) * 2 - 1; }
+  fGeo.setAttribute('position', new THREE.BufferAttribute(fPos, 3));
+  const flakes = new THREE.Points(fGeo, new THREE.PointsMaterial({ color: '#ffffff', size: 0.012, transparent: true, opacity: 0.9 })); flakes.frustumCulled = false; scene.add(flakes);
+  // the forest along both sides of the run, sized to the view, only for the look
+  let deco = [], decoNext = 0;
+
+  // only things near the ball and big enough to see cast shadows: far fewer draw calls on phones
+  const setShadow = (v, on) => { if (v.userData.sh === on) return; v.userData.sh = on; v.traverse((m) => { if (m.isMesh) m.castShadow = on; }); };
+  const views = new Map(), stuckViews = new Map(), patchViews = new Map();
+  const Lb = viewL;
+  const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), V = new THREE.Vector3();
+  let snapped = false, viewX = 0;
+  function sync() {
+    const L0 = Lb(), seen = new Set();
+    // things on the hill
+    for (const o of objs) {
+      if (o.gone) continue;
+      let v = views.get(o);
+      if (!v) { v = o.k ? model(o.k.i, true) : rockModel(o.rot); v.rotation.y = o.k ? o.rot * 6 + hash(o.x) * 6 : o.rot; hill.add(v); views.set(o, v); }
+      v.position.set(o.x, 0, o.y - by); v.scale.setScalar(o.s);
+      setShadow(v, o.s > L0 * 0.012 && o.y - by < L0 * 1.6);
+      if (v.userData.ring) { const can = o.s <= r * EAT; v.userData.ring.material = can ? okRing : noRing; v.userData.ring.visible = state !== 'over'; }
+      seen.add(o);
+    }
+    for (const [o, v] of views) if (!seen.has(o)) { hill.remove(v); views.delete(o); }
+    // the thawed patches: brown earth, a few tufts of grass and a puddle
+    const seenP = new Set();
+    for (const p of patches) {
+      let v = patchViews.get(p);
+      if (!v) {
+        v = new THREE.Group(); const e = new THREE.Mesh(discG, patchM); e.receiveShadow = true; v.add(e);
+        const w = new THREE.Mesh(discG, puddleM); w.position.set(0.2, 0.002, -0.1); w.scale.set(0.3, 1, 0.2); v.add(w);
+        for (let k = 0; k < 7; k++) { const t0 = new THREE.Mesh(coneG, grassM); t0.position.set((hash(p.seed * 3 + k) - 0.5) * 1.3, 0, (hash(p.seed * 5 + k) - 0.5) * 1.2); t0.scale.set(0.03, 0.12, 0.03); v.add(t0); }
+        hill.add(v); patchViews.set(p, v);
+      }
+      v.position.set(p.x, 0.15, p.y - by); v.scale.set(p.w, Math.min(p.w, p.h), p.h); seenP.add(p);
+    }
+    for (const [p, v] of patchViews) if (!seenP.has(p)) { hill.remove(v); patchViews.delete(p); }
+    // the ball and what sticks to it
+    const R = r;
+    ballG.position.set(bx, R, 0); ballG.rotation.x = roll; ballM.scale.setScalar(R);
+    ballG.visible = !(state === 'over' && overT > 0.05);
+    ballMat.emissive.setRGB(hurt * 0.5, 0, 0);
+    const seenS = new Set();
+    for (const s of stuck) {
+      let v = stuckViews.get(s);
+      if (!v) { v = model(s.k ?? 1, false); const u = s.u, c = Math.sqrt(1 - u * u); v.userData.dir = new THREE.Vector3(u, c * Math.sin(-s.a), c * Math.cos(-s.a)).normalize(); v.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.userData.dir); v.rotateY(hash(s.s + u) * 6); ballG.add(v); stuckViews.set(s, v); }
+      v.position.copy(v.userData.dir).multiplyScalar(R * 0.88); v.scale.setScalar(Math.min(s.s * 0.75, R * 0.32)); seenS.add(s);
+    }
+    for (const [s, v] of stuckViews) if (!seenS.has(s)) { ballG.remove(v); stuckViews.delete(s); }
+    // the track
+    const n = Math.min(TMAX, trail.length), lift = Math.max(0.3, r * 0.01);
+    for (let k = 0; k < TMAX; k++) {
+      const i = Math.max(0, Math.min(n - 1, k - (TMAX - n))), t = trail[i] || [bx, by, r], t2 = trail[Math.min(n - 1, i + 1)] || t;
+      let dx = t2[0] - t[0], dz = t2[1] - t[1]; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
+      const w = t[2] * 0.62;
+      trailPos.set([t[0] - dz * w, lift, t[1] - by + dx * w, t[0] + dz * w, lift, t[1] - by - dx * w], k * 6);
+    }
+    trailGeo.attributes.position.needsUpdate = true; trail3.visible = n > 1;
+    // particles
+    let pc = 0, wc = 0;
+    for (const p of parts) {
+      const h = r * 0.6 * Math.sin(Math.PI * Math.min(1, p.t / p.life)) + 0.5;
+      if (p.water) { if (wc < PMAX) wPos.set([p.x, h * 0.3 + r * 0.3, p.y - by], 3 * wc++); }
+      else if (pc < PMAX) pPos.set([p.x, h, p.y - by], 3 * pc++);
+    }
+    pGeo.setDrawRange(0, pc); pGeo.attributes.position.needsUpdate = true; pMat.size = Math.max(2, r * 0.18);
+    wGeo.setDrawRange(0, wc); wGeo.attributes.position.needsUpdate = true; wMat.size = Math.max(2, r * 0.12);
+    // the forest on both sides, out of reach of the ball
+    if (decoNext < by - L0 * 2) decoNext = by - L0 * 2;
+    while (decoNext < by + L0 * 4) {
+      for (const sd of [-1, 1]) if (Math.random() < 0.75) {
+        const big = L0 * rnd(0.05, 0.13), g0 = model(Math.random() < 0.6 ? 12 : 8, false);
+        g0.rotation.y = rnd(0, 6); setShadow(g0, false); hill.add(g0); deco.push({ x: sd * L0 * rnd(1.3, 2.6), y: decoNext + rnd(-1, 1) * L0 * 0.1, s: big, v: g0 });
+      }
+      decoNext += L0 * rnd(0.1, 0.22);
+    }
+    deco = deco.filter((d) => { if (d.y < by - L0 * 1.2) { hill.remove(d.v); return false; } d.v.position.set(d.x, 0, d.y - by); d.v.scale.setScalar(d.s); return true; });
+    // the snow under it all, its pattern tiled in a size that fits the view
+    const T = Math.pow(2, Math.round(Math.log2(L0 * 0.5))), S0 = L0 * 14, cx = viewX, cz = L0 * 3;
+    ground.scale.set(S0, S0, 1); ground.position.set(cx, 0, cz);
+    snowTex.repeat.set(S0 / T, S0 / T);
+    const fr = (v) => v - Math.floor(v);
+    snowTex.offset.set(fr(cx / T - S0 / T / 2), fr(-(by + cz) / T - S0 / T / 2));
+    return L0;
+  }
+  function aimCamera(dt, L0) {
+    const k = snapped ? 1 - Math.exp(-dt * 5) : 1; snapped = true;
+    viewX += (bx * 0.85 - viewX) * k;
+    hill.updateMatrixWorld();
+    const pos = hill.localToWorld(V.set(viewX, r * 1.3 + L0 * 0.36, -L0 * 0.58)).clone();
+    const look = hill.localToWorld(V.set(viewX + (bx - viewX) * 0.4, r * 0.8, L0 * 0.5)).clone();
+    camPos.copy(pos); camLook.copy(look);
+    camera.position.copy(camPos); camera.lookAt(camLook);
+    camera.near = Math.max(0.5, L0 * 0.02); camera.far = L0 * 10; camera.updateProjectionMatrix();
+    scene.fog.near = L0 * 1.6; scene.fog.far = L0 * 4.6;
+    // the sun's shadows cover the view near the ball
+    const sc = sunL.shadow.camera, ext = L0 * 1.5;
+    sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = L0 * 0.1; sc.far = L0 * 8; sc.updateProjectionMatrix();
+    const tgt = hill.localToWorld(V.set(viewX, 0, L0 * 0.6)).clone();
+    sunL.target.position.copy(tgt); sunL.position.copy(tgt).add(new THREE.Vector3(-L0 * 1.2, L0 * 3, -L0 * 1.6));
+    flakes.position.copy(camPos); flakes.scale.set(L0 * 1.6, L0 * 1.2, L0 * 1.6);
+    const fm = flakes.material; fm.size = L0 * 0.006;
+  }
+  // world point on the hill → screen pixels
+  const scr = (x, y, z) => { V.set(x, y, z - by); hill.localToWorld(V); V.project(camera); return [(V.x + 1) / 2 * W, (1 - V.y) / 2 * H]; };
+  function draw() {
+    const dt = Math.min(0.05, Math.max(0, time - (draw.t ?? time))); draw.t = time;
+    const L0 = sync();
+    aimCamera(dt, L0);
+    // the snow keeps falling
+    for (let k = 0; k < NF; k++) { let y = fPos[k * 3 + 1] - dt * (0.05 + (k % 4) * 0.015); if (y < 0) y += 1; fPos[k * 3 + 1] = y; }
+    fGeo.attributes.position.needsUpdate = true;
+    renderer.render(scene, camera);
+    // the overlay: the HUD and the words (as in 2D)
+    const g = og;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (shake) { g.fillStyle = `rgba(255, 80, 90, ${shake * 0.18})`; g.fillRect(0, 0, W, H); }
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+    g.font = '800 18px Manrope, system-ui';
+    for (const p of pops) { const [x, y] = scr(p.x, r * 1.4, p.y); g.globalAlpha = 1 - p.t; g.lineWidth = 4; g.strokeStyle = '#1d2a55'; g.strokeText(p.text, x, y - 20 - p.t * 30); g.fillStyle = p.c; g.fillText(p.text, x, y - 20 - p.t * 30); }
+    g.globalAlpha = 1;
+    if (state === 'start') return;
+    g.textBaseline = 'alphabetic';
+    const ty = W < 560 ? 96 : 44;
+    g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.font = '800 30px Manrope, system-ui';
+    g.strokeText(sizeText(r * 2), W / 2, ty); g.fillStyle = '#ffffff'; g.fillText(sizeText(r * 2), W / 2, ty);
+    g.font = '800 14px Manrope, system-ui'; g.lineWidth = 4;
+    const line = `★ ${score} · ☃ ${items} · ${Math.round(dist / 100)} ${EN ? 'm' : 'м'}`;
+    g.strokeText(line, W / 2, ty + 22); g.fillStyle = '#ffd98a'; g.fillText(line, W / 2, ty + 22);
+    if (msg && msg.t < 2.2) {
+      const a = Math.min(1, (2.2 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = H * 0.66;
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 22); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 22); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600;
+    renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; camera.aspect = W / H; camera.updateProjectionMatrix();
+    U = clamp(Math.min(W, H) / 700, 0.6, 1.4); if (state === 'start') zoom = zoomFor(r);
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('sizeStart').textContent = $('sizeBestOver').textContent = bestSize ? sizeText(bestSize) : '—'; }
+
+  const lb = FreasyLeaderboard({
+    key: 'kom',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну гору: за каждую налипшую вещь.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'size', title: 'Размер', column: 'best_size', order: 'desc', note: 'Самый большой ком — его поперечник.', format: (v) => sizeText(v) },
+    ],
+    bests: () => [runs.score, runs.size].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: the ball rolls towards the point of the hill under the finger or the mouse ———
+  const ray = new THREE.Raycaster(), plane = new THREE.Plane(), hit3 = new THREE.Vector3(), ndc = new THREE.Vector2();
+  function worldX(px, py) {
+    ndc.set(px / W * 2 - 1, -(py / H) * 2 + 1); ray.setFromCamera(ndc, camera);
+    hill.updateMatrixWorld();
+    const n = new THREE.Vector3(0, 1, 0).applyQuaternion(hill.quaternion), o = hill.localToWorld(new THREE.Vector3(0, 0, 0));
+    plane.setFromNormalAndCoplanarPoint(n, o);
+    if (!ray.ray.intersectPlane(plane, hit3)) return (px - W / 2) / zoom;
+    return hill.worldToLocal(hit3).x;
+  }
+  let pressed = false;
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (lb.isOpen()) return; pressed = true; if (state === 'play') targetX = worldX(e.clientX, e.clientY); try { cv.setPointerCapture(e.pointerId); } catch {} });
+  cv.addEventListener('pointermove', (e) => { if (state !== 'play' || lb.isOpen()) return; if (pressed || e.pointerType === 'mouse') targetX = worldX(e.clientX, e.clientY); });
+  const up = () => { pressed = false; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  const keys = new Set();
+  const readSteer = () => { steer = (keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0); };
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') { keys.add('l'); readSteer(); e.preventDefault(); }
+    else if (e.code === 'ArrowRight' || e.code === 'KeyD') { keys.add('r'); readSteer(); e.preventDefault(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('over').hidden) { e.preventDefault(); begin(); }
+  });
+  addEventListener('keyup', (e) => { if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.delete('l'); if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.delete('r'); readSteer(); });
+  function begin() { unlockAudio(); $('start').hidden = true; $('over').hidden = true; reset(); snapped = false; }
+  $('go').addEventListener('click', begin);
+  $('again').addEventListener('click', begin);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('kom-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; if (muted) setCrunch(0, 300); $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); zoom = zoomFor(r);
+  // #preview: a big ball half a minute down the hill, covered in things, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; reset(); msg = null;
+    r = 46; maxR = r; zoom = zoomFor(r); t = 40; by = 9000; nextY = by - halfW() * 0.9;
+    const em = [1, 2, 5, 3, 6, 4, 0, 5, 7, 6, 1, 8];
+    for (let k = 0; k < 26; k++) stuck.push({ e: '', k: em[k % em.length], s: [4, 5, 10, 6, 16, 8, 3, 10, 22, 16, 4, 30][k % 12], u: Math.sin(k * 2.3) * 0.8, a: k * 0.9 });
+    for (let k = 0; k < 160; k++) trail.push([Math.sin(k / 30) * 40 - 20, by - (160 - k) * 6, r]);
+    bx = trail[trail.length - 1][0]; roll = 2.1;
+    const keep = (o) => o.y > by + 30 || Math.random() < 0.4;
+    while (nextY < by + AHEAD()) { spawnRow(nextY); nextY += 110 / zoom; }
+    objs = objs.filter((o) => keep(o) && Math.hypot(o.x - bx, o.y - by) > r + o.s + 10);
+    patches = patches.filter((p) => Math.abs(p.y - by) > p.h + r * 2);
+    score = 1460; items = 87; dist = 52000;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__kom3d = { scr, camera, scene, renderer, draw, get state() { return state; }, get r() { return r; }, set r(v) { r = v; }, get bx() { return bx; }, get by() { return by; }, get objs() { return objs; }, get patches() { return patches; }, get score() { return score; }, get items() { return items; }, get zoom() { return zoom; }, get t() { return t; }, get stuck() { return stuck; }, views, setTarget: (x) => { targetX = x; }, worldX, begin, end, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
