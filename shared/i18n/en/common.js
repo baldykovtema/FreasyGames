@@ -1015,5 +1015,14 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят одна игра, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-one games already, with more to come.",
 "Снежный ком 3D": "Snowball Roll 3D",
 "Объёмный снежный ком катится с бесконечной горы между ёлок: налипшие мандарины, подарки, снеговики и санки крутятся вместе с ним, а впереди ждут машины, дома, церкви и замки. Те же правила и рекорды, что в 2D.": "A 3D snowball rolls down an endless hill between fir trees: the tangerines, presents, snowmen and sleds stuck on it spin along, and cars, houses, churches and castles wait ahead. The same rules and records as in 2D.",
-"Играть: Снежный ком 3D": "Play: Snowball Roll 3D"
+"Играть: Снежный ком 3D": "Play: Snowball Roll 3D",
+"86 бесплатных игр": "86 free games",
+"Кормушка": "Bird Feeder",
+"Скриншот Кормушки: в зимнем саду на ветке висит деревянная кормушка, на ней сидят синица, снегирь, белка, воробей и свиристель, над каждым облачко с кормом, а по снегу крадётся кот": "Bird Feeder screenshot: in a winter garden a wooden feeder hangs from a branch, a great tit, a bullfinch, a squirrel, a sparrow and a waxwing sit on it with a food bubble above each, and a cat sneaks through the snow",
+"Корми зимних гостей: синицам семечки и сало, снегирям рябину, воробьям хлеб, а белке орехи. Тащи нужный корм из миски на птицу, пока она не улетела, и прогоняй кота.": "Feed the winter guests: seeds and suet for the tits, rowan for the bullfinches, bread for the sparrows and nuts for the squirrel. Drag the right food from a bowl onto the bird before it flies off, and chase away the cat.",
+"Открыть Кормушку в новой вкладке": "Open Bird Feeder in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят две игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-two games already, with more to come.",
+"Тропинки 3D": "Snow Paths 3D",
+"Объёмная деревня ночью среди заснеженного леса: бревенчатые домики под снежными крышами, протоптанные тропинки со следами, а когда число на крыше сходится — в окнах загорается свет и из трубы идёт дым. Те же уровни и звёзды, что в 2D.": "A 3D village at night in a snowy forest: log houses under snowy roofs, trodden paths full of footprints, and when the number on a roof is met, the windows light up and smoke rises from the chimney. The same levels and stars as in 2D.",
+"Играть: Тропинки 3D": "Play: Snow Paths 3D"
 });
