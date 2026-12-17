@@ -1024,5 +1024,14 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят две игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-two games already, with more to come.",
 "Тропинки 3D": "Snow Paths 3D",
 "Объёмная деревня ночью среди заснеженного леса: бревенчатые домики под снежными крышами, протоптанные тропинки со следами, а когда число на крыше сходится — в окнах загорается свет и из трубы идёт дым. Те же уровни и звёзды, что в 2D.": "A 3D village at night in a snowy forest: log houses under snowy roofs, trodden paths full of footprints, and when the number on a roof is met, the windows light up and smoke rises from the chimney. The same levels and stars as in 2D.",
-"Играть: Тропинки 3D": "Play: Snow Paths 3D"
+"Играть: Тропинки 3D": "Play: Snow Paths 3D",
+"87 бесплатных игр": "87 free games",
+"Загон": "Reindeer Pen",
+"Скриншот Загона: заснеженное поле с числами в клетках и столбиками, по которым почти замкнута деревянная изгородь со снегом на перекладинах, вокруг ёлки и вечернее небо": "Reindeer Pen screenshot: a snowy field with numbers in the cells and posts along which a wooden fence with snow on its rails is almost closed, with fir trees around and an evening sky",
+"Поставь для оленей Деда Мороза одну замкнутую изгородь по столбикам на снегу: число в клетке — сколько её сторон огорожено. Без развилок и обрывов, у каждого уровня одно решение.": "Build one closed fence for Grandfather Frost's reindeer along the posts in the snow: the number in a cell is how many of its sides are fenced. No forks and no gaps, and every level has exactly one solution.",
+"Открыть Загон в новой вкладке": "Open Reindeer Pen in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят три игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-three games already, with more to come.",
+"Самовар 3D": "Samovar 3D",
+"Объёмная бревенчатая избушка зимним вечером: медный самовар на подставке, клетчатая скатерть, бублики и варенье, за окном снег и гирлянда. Чай струится в стакан в подстаканнике, а гости ждут за столом. Те же правила и рекорды, что в 2D.": "A 3D log cabin on a winter evening: a brass samovar on its stand, a checked tablecloth, bread rings and jam, snow and a garland outside the window. Tea streams into a glass in its holder while the guests wait at the table. The same rules and records as in 2D.",
+"Играть: Самовар 3D": "Play: Samovar 3D"
 });

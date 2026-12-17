@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-samovar"></script>
+<script src="../../shared/fx.js" data-mute="samovar-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Самовар 3D — FreasyGames 3D</title>
+<meta name="description" content="Самовар 3D на FreasyGames: объёмная бревенчатая избушка зимним вечером, на столе в клетчатой скатерти пыхтит медный самовар, а к столу приходят Мишка, Лиса, Заяц и другие гости. Зажми — чай льётся из краника, отпусти ровно у черты. Струя ещё летит, когда кран закрыт, стаканы ездят на подносе, фарфор непрозрачный, а самовар кипит. Общие рекорды с обычной игрой Самовар.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Самовар <span>3D</span></h1>
+    <p>Зимний вечер в избушке, на столе пыхтит самовар, а к нему один за другим приходят гости: Мишка, Лиса, Заяц, Сова… Каждый просит налить чаю ровно до черты на чашке.</p>
+    <p>Зажми — краник открыт и чай льётся, отпусти — закрыт. Но струя ещё летит вниз, так что отпускай чуть раньше! Дальше стаканы поедут на подносе, фарфор окажется непрозрачным — слушай, как звенит чай, — а самовар закипит и начнёт плеваться. Перелил, недолил или заставил ждать — минус сердечко.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · больше всего чашек: <b id="cupsStart">0</b></p>
+    <button class="play" id="go" type="button">Ставить самовар ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Зажми палец, мышку или пробел — чай льётся · отпусти у черты · рекорды общие с обычным Самоваром</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow">Чаепитие окончено</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Налито чашек: <b id="cupsOver">0</b> · идеально: <b id="perfOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · больше всего чашек: <b id="cupsBestOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё чаю ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  const cupsWord = (n) => plural(n, 'чашка', 'чашки', 'чашек');
+  // The cups: half-widths of the bottom and the rim and the height, in cup units (CU px). glass — tea seen through it.
+  const SHAPES = {
+    glass: { wb: 0.5, wt: 0.6, h: 1.45, see: true, holder: true, min: 0.42 },
+    cup: { wb: 0.46, wt: 0.78, h: 0.92, see: false, handle: true, min: 0.35 },
+    bowl: { wb: 0.4, wt: 1.05, h: 0.7, see: false, min: 0.35 },
+    mug: { wb: 0.62, wt: 0.62, h: 1.15, see: false, handle: true, min: 0.35 },
+    jar: { wb: 0.58, wt: 0.52, h: 1.25, see: true, min: 0.25 },
+  };
+  const GUESTS = [
+    { e: '🐻', n: 'Мишка' }, { e: '🦊', n: 'Лиса' }, { e: '🐰', n: 'Заяц' }, { e: '🦉', n: 'Сова' }, { e: '🐺', n: 'Волк' },
+    { e: '🦔', n: 'Ёжик' }, { e: '🐿️', n: 'Белка' }, { e: '🐧', n: 'Пингвин' }, { e: '🦌', n: 'Олень' }, { e: '🐱', n: 'Кот' },
+  ];
+  const PERFECT = 0.035, GOOD = 0.075, OK = 0.13;
+
+  let best = +store.get('samovar-best', 0) || 0, bestCups = +store.get('samovar-best-cups', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('samovar-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('samovar-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, U = 1, CU = 70;
+  // state: start → play → over; phase of one cup: enter → ready → pour → fall → judge
+  let state = 'start', phase = 'enter', time = 0, pt = 0, score = 0, served = 0, perfects = 0, combo = 0, hearts = 3;
+  let cup = null, guest = null, drops = [], splash = [], pops = [], steam = [], msg = null, res = null, flash = 0, shake = 0, lastGuest = -1, overT = 0;
+  let L = {}; // the layout, set in resize()
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  const quiet = () => muted || !ac || state === 'start';
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (quiet()) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (quiet()) return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  // the sound of tea running into the cup: it rings higher as the cup fills, like a real one
+  let pour = null;
+  function setPour(v, f) {
+    if (!ac) return;
+    if (!pour) {
+      const b = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), a = b.getChannelData(0); for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1;
+      const s = ac.createBufferSource(); s.buffer = b; s.loop = true; const fl = ac.createBiquadFilter(); fl.type = 'bandpass'; fl.Q.value = 6; const gn = ac.createGain(); gn.gain.value = 0;
+      s.connect(fl).connect(gn).connect(ac.destination); s.start(); pour = { fl, gn };
+    }
+    const on = !(muted || state !== 'play');
+    pour.gn.gain.setTargetAtTime(on ? v : 0, ac.currentTime, 0.04); pour.fl.frequency.setTargetAtTime(f, ac.currentTime, 0.05);
+  }
+  const sfx = {
+    open: () => tone(900, 0.05, 'square', 0.025, 0.7),
+    close: () => tone(700, 0.05, 'square', 0.025, 1.3),
+    perfect: (c) => [0, 4, 7, 12].forEach((s, i) => tone(660 * Math.pow(2, (s + Math.min(c, 6)) / 12), 0.14, 'triangle', 0.05, 1, i * 0.06)),
+    good: () => [0, 4, 7].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.12, 'triangle', 0.045, 1, i * 0.06)),
+    ok: () => tone(523, 0.14, 'triangle', 0.04),
+    bad: () => { tone(330, 0.2, 'sawtooth', 0.04, 0.6); tone(247, 0.3, 'sawtooth', 0.035, 0.6, 0.12); },
+    spill: () => { noise(0.6, 0.4, 1400, 'bandpass'); tone(300, 0.3, 'sawtooth', 0.04, 0.5); },
+    drip: () => tone(rnd(1200, 1800), 0.05, 'sine', 0.025, 0.6),
+    heart: () => [0, 7, 12].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.12, 'triangle', 0.045, 1, i * 0.07)),
+    over: () => [7, 4, 0, -5].forEach((s, i) => tone(392 * Math.pow(2, s / 12), 0.24, 'triangle', 0.05, 1, i * 0.13)),
+  };
+
+  // ——— The cup: volume ↔ height of the tea ———
+  // area of the tea up to height y in a cup whose half-width grows linearly from wb to wt (2D: volume = area)
+  const areaAt = (s, y) => 2 * (s.wb * y + (s.wt - s.wb) * y * y / (2 * s.h));
+  const fullArea = (s) => s.h * (s.wb + s.wt);
+  function heightOf(s, v) {
+    const a = (s.wt - s.wb) / s.h;
+    if (Math.abs(a) < 1e-6) return v / (2 * s.wb);
+    return (-2 * s.wb + Math.sqrt(4 * s.wb * s.wb + 4 * a * v)) / (2 * a);
+  }
+  const level = (extra = 0) => (cup ? heightOf(cup.s, (cup.v + extra) / (CU * CU)) / cup.s.h : 0);
+  const halfAt = (s, y) => s.wb + (s.wt - s.wb) * y / s.h;
+
+  // ——— One guest and one cup ———
+  function nextCup() {
+    const n = served;
+    // the twists come one by one: shapes, a moving tray, porcelain you can't see through, a boiling samovar
+    const key = pick(n < 3 ? ['glass'] : n < 10 ? ['glass', 'jar', 'glass'] : ['glass', 'jar', 'cup', 'bowl', 'mug', 'cup']);
+    const s = SHAPES[key], opaque = !s.see;
+    let gi; do { gi = Math.floor(Math.random() * GUESTS.length); } while (gi === lastGuest); lastGuest = gi;
+    guest = { ...GUESTS[gi], t: 0, mood: 0 };
+    const lo = Math.max(s.min, opaque ? 0.55 : 0.3), hi = 0.9;
+    const target = n < 2 ? [0.6, 0.8][n] : Math.round(rnd(lo, hi) * 100) / 100;
+    const moving = n >= 6 && Math.random() < Math.min(0.75, 0.35 + (n - 6) * 0.03);
+    cup = {
+      key, s, v: 0, target, opaque,
+      x: L.spX, x0: L.spX, amp: moving ? s.wt * CU * rnd(0.9, 1.6) : 0, w: rnd(1.6, 2.4 + Math.min(1.2, n * 0.03)), ph: rnd(0, 6.28),
+      slide: 1, color: pick(['#d9364a', '#2f6fd6', '#1f9a6a', '#c9862a', '#8a4fd0']),
+      fill: clamp(2.5 - n * 0.045, 1.05, 2.5) * rnd(0.9, 1.1),
+      boil: n >= 15 ? Math.min(0.55, 0.3 + (n - 15) * 0.02) : 0,
+    };
+    guest.patience = clamp(8 - n * 0.12, 4.5, 8) + (cup.amp ? 1.2 : 0);
+    phase = 'enter'; pt = 0; drops = []; res = null;
+    say(n === 0 ? 'Налей до черты!' : n === 3 ? 'Новая посуда!' : n === 6 && cup.amp ? 'Поднос поехал!' : n === 10 && cup.opaque ? 'Фарфор — слушай чай!' : n === 15 ? 'Самовар закипел!' : null, '#ffd23f');
+  }
+  function say(text, color, sub) { if (text) msg = { text, color, sub, t: 0 }; }
+  function reset() {
+    state = 'play'; time = 0; score = 0; served = 0; perfects = 0; combo = 0; hearts = 3; drops = []; splash = []; pops = []; msg = null; flash = 0; shake = 0; overT = 0; lastGuest = -1;
+    nextCup();
+  }
+  function press() {
+    if (state !== 'play' || phase !== 'ready') return;
+    phase = 'pour'; pt = 0; sfx.open();
+  }
+  function release() {
+    if (state !== 'play' || phase !== 'pour') return;
+    phase = 'fall'; pt = 0; sfx.close();
+  }
+  function judge(kind) {
+    phase = 'judge'; pt = 0; setPour(0, 600);
+    const lv = level(), d = lv - cup.target, ad = Math.abs(d);
+    let pts = 0, text = '', color = '#fff', sub = '', lose = false;
+    if (kind === 'spill') { text = 'Перелил!'; color = '#ff6b78'; sub = 'чай на скатерти'; lose = true; sfx.spill(); shake = 1; }
+    else if (kind === 'wait') { text = 'Не дождался…'; color = '#ff6b78'; sub = `${guest.n} ушёл без чая`; lose = true; sfx.bad(); }
+    else if (ad <= PERFECT) { combo++; perfects++; pts = 100 + (combo - 1) * 25; text = combo > 1 ? `Идеально ×${combo}!` : 'Идеально!'; color = '#5df2a5'; sfx.perfect(combo); }
+    else if (ad <= GOOD) { combo = 0; pts = 60; text = 'Хорошо!'; color = '#ffd23f'; sfx.good(); }
+    else if (ad <= OK) { combo = 0; pts = 30; text = 'Сойдёт'; color = '#ffffff'; sfx.ok(); }
+    else { combo = 0; text = d < 0 ? 'Маловато!' : 'Многовато!'; color = '#ff6b78'; sub = `${Math.round(lv * 100)}% вместо ${Math.round(cup.target * 100)}%`; lose = true; sfx.bad(); }
+    if (kind !== 'wait') sub = sub || `${Math.round(lv * 100)}% · черта ${Math.round(cup.target * 100)}%`;
+    guest.mood = lose ? -1 : 1;
+    res = { text, color, sub, pts };
+    if (lose) { hearts--; flash = 1; }
+    else {
+      served++; score += pts; pops.push({ x: L.gx, y: L.gy - L.gs * 0.9, text: `+${pts}`, t: 0, c: color });
+      // every tenth cup brings a heart back
+      if (served % 10 === 0 && hearts < 3) { hearts++; setTimeout(() => { if (state === 'play') { sfx.heart(); say('+❤', '#ff8fa0', 'за десять чашек'); } }, 500); }
+    }
+    if (hearts <= 0) setTimeout(end, 900);
+  }
+  function end() {
+    if (state !== 'play') return;
+    state = 'over'; overT = 0; setPour(0, 600); sfx.over();
+    const run = { new_score: score, new_cups: served }, record = score > best;
+    if (record) { best = score; store.set('samovar-best', best); runs.score = run; setTimeout(() => FX.record(), 400); }
+    if (served > bestCups) { bestCups = served; store.set('samovar-best-cups', bestCups); runs.cups = run; }
+    store.set('samovar-runs', JSON.stringify(runs));
+    lb.submit(run);
+    $('final').textContent = score;
+    $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('cupsOver').textContent = served; $('perfOver').textContent = perfects;
+    showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 700);
+  }
+
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    for (const p of splash) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 1600 * U * dt; } splash = splash.filter((p) => p.t < p.life);
+    for (const p of steam) { p.t += dt; p.y -= 30 * U * dt; p.x += Math.sin(time * 2 + p.k) * 10 * U * dt; } steam = steam.filter((p) => p.t < 2.4);
+    if (Math.random() < dt * 5) steam.push({ x: L.chX + rnd(-6, 6) * U, y: L.chY, t: 0, k: rnd(0, 6) });
+    flash = Math.max(0, flash - dt * 2); shake = Math.max(0, shake - dt * 3);
+    if (state !== 'play' || !cup) { setPour(0, 600); return; }
+    pt += dt; guest.t += dt;
+    // the tray swings the cup under the tap
+    if (cup.amp) cup.x = cup.x0 + Math.sin(time * cup.w + cup.ph) * cup.amp;
+    if (phase === 'enter') { cup.slide = Math.max(0, 1 - pt / 0.45); if (pt >= 0.45) { phase = 'ready'; pt = 0; } }
+    else if (phase === 'ready') { if (pt > guest.patience) judge('wait'); }
+    // the tap pours little packets of tea that fall freely: the stream keeps landing after the tap is shut
+    const A = fullArea(cup.s) * CU * CU, Q = A / cup.fill * (cup.boil ? 1 + cup.boil * Math.sin(time * 6.5) * Math.sin(time * 2.3 + 1) * 1.6 : 1);
+    if (phase === 'pour') drops.push({ x: L.spX, y: L.spY, vy: 40 * U, q: Math.max(0, Q) * dt, rate: Math.max(0, Q), born: time, inside: null });
+    const rimY = L.cupY - cup.s.h * CU, lv = level();
+    let landing = 0;
+    for (const p of drops) {
+      p.vy += 2200 * U * dt; p.y += p.vy * dt;
+      // crossing the rim: in the cup or past it?
+      if (p.inside === null && p.y >= rimY) p.inside = Math.abs(p.x - cup.x) < cup.s.wt * CU * 0.9;
+      if (p.inside) {
+        const surf = L.cupY - heightOf(cup.s, cup.v / (CU * CU)) * CU;
+        if (p.y >= surf) { cup.v += p.q; p.done = true; landing += p.q; if (Math.random() < 0.3) splash.push({ x: p.x + rnd(-4, 4) * U, y: surf, vx: rnd(-60, 60) * U, vy: rnd(-200, -80) * U, t: 0, life: 0.25, tea: true }); }
+      } else if (p.inside === false && p.y >= L.tableY) { p.done = true; if (Math.random() < 0.5) splash.push({ x: p.x, y: L.tableY, vx: rnd(-90, 90) * U, vy: rnd(-260, -100) * U, t: 0, life: 0.4, tea: true }); if (Math.random() < 0.1) sfx.drip(); }
+    }
+    drops = drops.filter((p) => !p.done);
+    if (cup.v >= A) {
+      // over the rim
+      for (let k = 0; k < 30; k++) splash.push({ x: cup.x + rnd(-1, 1) * cup.s.wt * CU, y: rimY, vx: rnd(-160, 160) * U, vy: rnd(-200, 0) * U, t: 0, life: rnd(0.4, 0.8), tea: true });
+      drops = []; if (phase === 'pour' || phase === 'fall') return judge('spill');
+    }
+    setPour(landing > 0 ? 0.08 : 0, 380 + lv * 1500);
+    if (phase === 'fall' && !drops.length && pt > 0.05) { if (pt > 0.3) judge('done'); }
+    if (phase === 'judge') { cup.slide = -Math.min(1, Math.max(0, pt - 0.55) / 0.45); if (pt > 1.15 && state === 'play' && hearts > 0) nextCup(); }
+  }
+
+  // ——— 3D ———
+  // The game logic above works in the 2D game's pixels at U = 1 on a fixed layout; the 3D scene maps them:
+  // one cup unit (CU px) is one metre-ish world unit, x is measured from the tap, y up from the tablecloth.
+  U = 1; CU = 66;
+  {
+    const tableY = 600, smR = 74, smX = 300, smBase = tableY - 84, spX = smX + smR * 1.55, spY = smBase - smR * 0.95;
+    L = { tableY, smR, smX, smBase, spX, spY, cupY: tableY - 4, chX: smX, chY: smBase - smR * 3.1, gx: spX + 190, gy: tableY - 96, gs: 84 };
+  }
+  const wX = (px) => (px - L.spX) / CU, wY = (py) => (L.tableY - py) / CU;
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Налей чаю в обычной игре.</p><a class="play" style="text-decoration:none;display:block" href="../../samovar/">Обычный Самовар ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene(); scene.background = new THREE.Color('#1a0f08'); scene.fog = new THREE.Fog('#1a0f08', 18, 40);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  scene.add(new THREE.HemisphereLight('#ffe2b8', '#3a2414', 0.55));
+  const lamp = new THREE.PointLight('#ffc27a', 0.7, 18, 1.6); lamp.position.set(-0.5, 6.2, 2.5); scene.add(lamp);
+  const sun = new THREE.DirectionalLight('#ffe8c8', 0.55); sun.position.set(-4, 9, 6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+  { const s = sun.shadow.camera; s.left = -6; s.right = 6; s.top = 7; s.bottom = -3; s.near = 1; s.far = 30; } sun.shadow.bias = -0.0012; scene.add(sun); scene.add(sun.target);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const P = (color, extra) => new THREE.MeshPhongMaterial({ color, ...extra });
+  const sphG = new THREE.SphereGeometry(1, 20, 14), boxG = new THREE.BoxGeometry(1, 1, 1), cylG = new THREE.CylinderGeometry(1, 1, 1, 24);
+  const part = (geo, mat, sx, sy, sz, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; return m; };
+  const lathe = (pts, seg = 40) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(Math.max(0.001, r), y)), seg);
+  const puffTex = canvasTex(64, 64, (c) => { const gr = c.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#ffffffcc'); gr.addColorStop(1, '#ffffff00'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); });
+  const glowTex = canvasTex(64, 64, (c) => { const gr = c.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#ffffffff'); gr.addColorStop(0.3, '#ffffff88'); gr.addColorStop(1, '#ffffff00'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); });
+
+  // ——— The room: log walls, a window onto a snowy night, a garland, the table with a checked cloth ———
+  const logM = [M('#7a4a28'), M('#8a5632'), M('#6b4022')], darkWood = M('#3a2212'), WALL_Z = -3.6;
+  for (let k = 0; k < 18; k++) { const lg = part(cylG, logM[k % 3], 0.24, 18, 0.24, 0, -1.2 + k * 0.46, WALL_Z, false); lg.rotation.z = Math.PI / 2; scene.add(lg); }
+  for (const x of [-7.5, 7.5]) for (let k = 0; k < 18; k++) { const lg = part(cylG, logM[(k + 1) % 3], 0.24, 8, 0.24, x, -1 + k * 0.46, WALL_Z + 3.6, false); lg.rotation.x = Math.PI / 2; scene.add(lg); }
+  const winC = document.createElement('canvas'); winC.width = 320; winC.height = 220; const wg = winC.getContext('2d'); const winTex = new THREE.CanvasTexture(winC);
+  function paintWindow() {
+    const w = 320, h = 220; const sky = wg.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, '#0d1638'); sky.addColorStop(1, '#2b3c7a'); wg.fillStyle = sky; wg.fillRect(0, 0, w, h);
+    wg.fillStyle = '#fff6d0'; wg.beginPath(); wg.arc(w * 0.75, h * 0.24, 18, 0, 7); wg.fill();
+    wg.fillStyle = '#e8f0ff'; wg.beginPath(); wg.moveTo(0, h); for (let x = 0; x <= w; x += 8) wg.lineTo(x, h * 0.78 + Math.sin(x * 0.04) * 8); wg.lineTo(w, h); wg.fill();
+    wg.fillStyle = '#1b3a2c'; for (let k = 0; k < 5; k++) { const fx = w * (0.08 + k * 0.21), fy = h * 0.83, fs = 20 + hash(k) * 16; wg.beginPath(); wg.moveTo(fx, fy - fs * 2); wg.lineTo(fx - fs * 0.7, fy); wg.lineTo(fx + fs * 0.7, fy); wg.fill(); }
+    wg.fillStyle = '#ffffff'; for (let k = 0; k < 50; k++) { const x = (hash(k) * w + Math.sin(time + k) * 8 + w) % w, y = (hash(k * 7) * h + time * (16 + hash(k * 3) * 22)) % h; wg.fillRect(x, y, 2.5, 2.5); }
+    winTex.needsUpdate = true;
+  }
+  paintWindow();
+  const WIN = { x: 1.6, y: 3.9, w: 2.8, h: 1.9 };
+  {
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(WIN.w, WIN.h), new THREE.MeshBasicMaterial({ map: winTex })); glass.position.set(WIN.x, WIN.y, WALL_Z + 0.3); scene.add(glass);
+    const fr = darkWood, t = 0.14;
+    scene.add(part(boxG, fr, WIN.w + t * 2, t, 0.2, WIN.x, WIN.y + WIN.h / 2 + t / 2, WALL_Z + 0.32, false));
+    scene.add(part(boxG, fr, WIN.w + t * 2, t, 0.2, WIN.x, WIN.y - WIN.h / 2 - t / 2, WALL_Z + 0.32, false));
+    scene.add(part(boxG, fr, t, WIN.h, 0.2, WIN.x - WIN.w / 2 - t / 2, WIN.y, WALL_Z + 0.32, false));
+    scene.add(part(boxG, fr, t, WIN.h, 0.2, WIN.x + WIN.w / 2 + t / 2, WIN.y, WALL_Z + 0.32, false));
+    scene.add(part(boxG, fr, 0.08, WIN.h, 0.08, WIN.x, WIN.y, WALL_Z + 0.36, false));
+    scene.add(part(boxG, fr, WIN.w, 0.08, 0.08, WIN.x, WIN.y, WALL_Z + 0.36, false));
+    scene.add(part(boxG, M('#f4f8ff'), WIN.w + 0.5, 0.1, 0.45, WIN.x, WIN.y - WIN.h / 2 - 0.2, WALL_Z + 0.42, false));
+    // a carved board over the window and a shelf with a candle on the left wall
+    scene.add(part(boxG, M('#a8703f'), WIN.w + 0.7, 0.18, 0.08, WIN.x, WIN.y + WIN.h / 2 + 0.3, WALL_Z + 0.34, false));
+  }
+  const bulbs = [];
+  for (let k = 0; k <= 12; k++) {
+    const t = k / 12, x = WIN.x - WIN.w / 2 - 0.2 + (WIN.w + 0.4) * t, y = WIN.y + WIN.h / 2 + 0.15 - Math.sin(t * Math.PI) * 0.35;
+    const m = new THREE.MeshBasicMaterial({ color: '#ffd23f' }), b = part(sphG, m, 0.06, 0.08, 0.06, x, y, WALL_Z + 0.45, false); scene.add(b);
+    const gl = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: '#ffd23f', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.7 })); gl.scale.set(0.45, 0.45, 1); gl.position.set(x, y, WALL_Z + 0.5); scene.add(gl);
+    bulbs.push({ m, gl, k });
+  }
+  // the table and the cloth
+  const clothTex = canvasTex(256, 256, (c) => { c.fillStyle = '#efe7d8'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#c8344a66'; c.fillRect(0, 0, 64, 256); c.fillRect(128, 0, 64, 256); c.fillRect(0, 0, 256, 64); c.fillRect(0, 128, 256, 64); });
+  clothTex.wrapS = clothTex.wrapT = THREE.RepeatWrapping; clothTex.repeat.set(7, 5);
+  const TABLE = { w: 14, d: 7.4, z: 0.15 };
+  { const top = part(boxG, M('#ffffff', { map: clothTex }), TABLE.w, 0.12, TABLE.d, 0, -0.06, TABLE.z, false); scene.add(top);
+    const hang = part(boxG, M('#efe7d8', { map: clothTex }), TABLE.w, 0.7, 0.04, 0, -0.45, TABLE.z + TABLE.d / 2, false); scene.add(hang);
+    scene.add(part(boxG, darkWood, TABLE.w, 3, TABLE.d - 0.4, 0, -1.7, TABLE.z, false)); }
+  // a plate of bread rings and a jar of jam at the front
+  {
+    const PL = { x: -3.6, z: 0.9 };
+    scene.add(part(cylG, P('#ffffff', { shininess: 60 }), 0.95, 0.06, 0.95, PL.x, 0.03, PL.z));
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.03, 8, 40), M('#2f5fc0')); rim.rotation.x = Math.PI / 2; rim.position.set(PL.x, 0.07, PL.z); scene.add(rim);
+    const ringG = new THREE.TorusGeometry(0.2, 0.09, 10, 24), ringM = M('#c07a2a');
+    for (let k = 0; k < 6; k++) { const r = new THREE.Mesh(ringG, ringM); r.rotation.x = Math.PI / 2 + (hash(k) - 0.5) * 0.6; r.rotation.y = (hash(k * 3) - 0.5) * 0.5; const a = k / 6 * Math.PI * 2; r.position.set(PL.x + Math.cos(a) * 0.45 * (k ? 1 : 0), 0.16 + (k ? 0 : 0.14), PL.z + Math.sin(a) * 0.4 * (k ? 1 : 0)); r.castShadow = true; scene.add(r); }
+    const JX = -2.2, JZ = 1.35;
+    scene.add(part(cylG, P('#a0182c', { shininess: 80, transparent: true, opacity: 0.92 }), 0.32, 0.7, 0.32, JX, 0.35, JZ));
+    scene.add(part(cylG, M('#e04050'), 0.34, 0.1, 0.34, JX, 0.74, JZ));
+    scene.add(part(sphG, M('#ffffff'), 0.3, 0.12, 0.3, JX, 0.8, JZ));
+    const spoon = part(boxG, P('#c8ccd6', { shininess: 90 }), 0.06, 0.03, 0.9, JX - 0.9, 0.03, JZ + 0.1); spoon.rotation.y = 0.5; scene.add(spoon);
+  }
+
+  // ——— The samovar: brass urn on a wooden stand, the teapot on top, the tap on the right ———
+  const SM = { x: wX(L.smX), R: L.smR / CU, base: wY(L.smBase) };
+  const brass = P('#c27f26', { shininess: 45, specular: '#8a6a30', emissive: '#2a1602', emissiveIntensity: 0.3 });
+  const brassDark = P('#8a5a1a', { shininess: 50, specular: '#ffd890' });
+  const sam = new THREE.Group(); sam.position.set(SM.x, 0, 0); scene.add(sam);
+  let keyG;
+  {
+    const R = SM.R, b = SM.base;
+    // the wooden stand
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) sam.add(part(boxG, M('#6b3f1e'), 0.16, b, 0.16, sx * R * 0.75, b / 2, sz * R * 0.55));
+    sam.add(part(boxG, M('#8a5530'), R * 2.0, 0.2, R * 1.5, 0, b - 0.1, 0));
+    sam.add(part(boxG, M('#5a3418'), R * 1.7, 0.08, R * 1.3, 0, b * 0.45, 0));
+    // the pedestal and the body
+    const ped = new THREE.Mesh(lathe([[0.78 * R, 0], [0.78 * R, 0.14], [0.6 * R, 0.18], [0.36 * R, 0.45 * R], [0.3 * R, 0.5 * R]]), brass); ped.position.y = b; ped.castShadow = true; sam.add(ped);
+    const body = [[0.3, 0.45], [0.7, 0.55], [0.98, 0.75], [1.1, 1.05], [1.1, 1.4], [1.03, 1.7], [0.86, 1.95], [0.62, 2.13], [0.52, 2.16], [0.52, 2.38], [0.42, 2.4], [0.38, 2.36]].map(([r, y]) => [r * R, y * R]);
+    const bm = new THREE.Mesh(lathe(body, 48), brass); bm.position.y = b; bm.castShadow = true; bm.receiveShadow = true; sam.add(bm);
+    const band = new THREE.Mesh(new THREE.TorusGeometry(1.1 * R, 0.035, 8, 48), brassDark); band.rotation.x = Math.PI / 2; band.position.y = b + 1.25 * R; sam.add(band);
+    // the black handles
+    for (const sx of [-1, 1]) { const h = new THREE.Mesh(new THREE.TorusGeometry(R * 0.22, 0.05, 8, 18, Math.PI), M('#2a1a0c')); h.position.set(sx * R * 1.0, b + 1.85 * R, 0); h.rotation.z = sx > 0 ? -Math.PI / 2 : Math.PI / 2; h.castShadow = true; sam.add(h); }
+    // the teapot on the crown: white porcelain with blue rings
+    const tpY = b + 2.4 * R, tr = 0.45 * R, porc = P('#f6f8ff', { shininess: 80 });
+    sam.add(part(sphG, porc, tr, tr * 0.75, tr, 0, tpY + tr * 0.7, 0));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(tr * 0.99, 0.02, 6, 32), M('#2f5fc0')); ring.rotation.x = Math.PI / 2; ring.position.y = tpY + tr * 0.7; sam.add(ring);
+    sam.add(part(sphG, M('#2f5fc0'), 0.07, 0.07, 0.07, 0, tpY + tr * 1.5, 0));
+    const sp = part(cylG, porc, 0.05, tr * 0.9, 0.05, -tr * 1.15, tpY + tr * 0.95, 0); sp.rotation.z = 0.8; sam.add(sp);
+    // the tap: a brass pipe out to the right, a nozzle down and a key on top
+    const sx = wX(L.spX) - SM.x, sy = wY(L.spY);
+    const pipe = part(cylG, brass, 0.07, sx - R * 0.85, 0.07, (sx + R * 0.85) / 2, sy + 0.42, 0); pipe.rotation.z = Math.PI / 2; sam.add(pipe);
+    sam.add(part(cylG, brass, 0.085, 0.3, 0.085, sx, sy + 0.28, 0));
+    sam.add(part(cylG, brassDark, 0.06, 0.08, 0.06, sx, sy + 0.1, 0));
+    sam.add(part(sphG, brass, 0.1, 0.1, 0.1, sx, sy + 0.42, 0));
+    keyG = new THREE.Group(); keyG.position.set(sx - 0.2, sy + 0.5, 0); sam.add(keyG);
+    keyG.add(part(cylG, brassDark, 0.03, 0.12, 0.03, 0, 0, 0)); keyG.add(part(boxG, M('#2b1a0e'), 0.36, 0.06, 0.1, 0, 0.08, 0));
+  }
+  const steamPuffs = []; for (let k = 0; k < 12; k++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTex, color: '#ffffff', transparent: true, depthWrite: false, opacity: 0 })); scene.add(s); steamPuffs.push(s); }
+  const STEAM = { x: SM.x - 0.45 * SM.R * 1.2, y: SM.base + 2.4 * SM.R + 0.45 * SM.R * 1.3 };
+
+  // ——— The cup: built anew for every guest ———
+  const cupG = new THREE.Group(); scene.add(cupG);
+  const glassM = P('#e8f4ff', { transparent: true, opacity: 0.26, shininess: 120, specular: '#ffffff', side: THREE.DoubleSide, depthWrite: false });
+  const teaSideM = P('#d0701c', { transparent: true, opacity: 0.82, shininess: 60, emissive: '#5a2206' }), teaTopM = P('#f0a04a', { shininess: 90, emissive: '#5a2a08' }), teaBotM = P('#7a3008');
+  const holderM = P('#b6bfd0', { shininess: 90, specular: '#ffffff' });
+  const lineM = new THREE.MeshBasicMaterial({ color: '#ffe14a' }), lineDarkM = new THREE.MeshBasicMaterial({ color: '#d4a017' });
+  let built = null, tea = null, teaLv = -1, nearDisc = null, trayM = null;
+  function dotsTex(color) { return canvasTex(256, 64, (c) => { c.fillStyle = '#ffffff'; c.fillRect(0, 0, 256, 64); c.fillStyle = color; for (let k = 0; k < 8; k++) { const x = 16 + k * 32; c.beginPath(); c.arc(x, 38, 7, 0, 7); c.fill(); c.beginPath(); c.arc(x, 24, 4.5, 0, 7); c.fill(); } c.fillRect(0, 2, 256, 4); }); }
+  function buildCup() {
+    while (cupG.children.length) cupG.remove(cupG.children[0]);
+    if (tea) { tea.geometry.dispose(); tea = null; } teaLv = -1; nearDisc = null;
+    if (!cup) { built = null; return; }
+    built = cup; const s = cup.s, h = s.h, wt = s.wt, wb = s.wb;
+    // the saucer, or a tray when it rides
+    if (cup.amp) { trayM = part(boxG, holderM, wt * 3.4, 0.05, 1.5, 0, 0.025, 0); cupG.add(trayM); }
+    cupG.add(part(cylG, P('#ffffff', { shininess: 70 }), Math.max(wt, wb) * 1.35, 0.04, Math.max(wt, wb) * 1.35, 0, 0.04, 0));
+    const sr = new THREE.Mesh(new THREE.TorusGeometry(Math.max(wt, wb) * 1.33, 0.018, 6, 40), M(cup.color)); sr.rotation.x = Math.PI / 2; sr.position.y = 0.06; cupG.add(sr);
+    const inner = new THREE.Group(); inner.position.y = 0.06; cupG.add(inner); cup.inner = inner;
+    const prof = [[wb * 0.92, 0], [wb, 0.0], [wt, h]];
+    if (!cup.opaque) {
+      const gm = new THREE.Mesh(lathe([[0, 0.01], [wb, 0.0], [wt, h]]), glassM); gm.renderOrder = 2; inner.add(gm);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(wt, 0.012, 6, 40), P('#ffffff', { transparent: true, opacity: 0.6 })); rim.rotation.x = Math.PI / 2; rim.position.y = h; inner.add(rim);
+      if (s.holder) {
+        const hh = h * 0.3, hr = (y) => wb + (wt - wb) * y / h + 0.035;
+        const hm = new THREE.Mesh(lathe([[hr(0) - 0.02, 0], [hr(0), 0.02], [hr(hh), hh], [hr(hh) - 0.02, hh + 0.01]]), holderM); hm.material.side = THREE.DoubleSide; inner.add(hm);
+      }
+    } else {
+      const mat = P('#ffffff', { map: dotsTex(cup.color), shininess: 70 });
+      const om = new THREE.Mesh(lathe(prof), mat); om.castShadow = true; inner.add(om);
+      // the dark opening seen from above, and the tea showing only near the rim
+      inner.add(part(cylG, M('#3a2010'), wt * 0.97, 0.004, wt * 0.97, 0, h - 0.004, 0, false));
+      nearDisc = part(cylG, P('#d97a24', { transparent: true, opacity: 0, shininess: 80 }), wt * 0.9, 0.004, wt * 0.9, 0, h - 0.002, 0, false); inner.add(nearDisc);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(wt, 0.022, 6, 40), M(cup.color)); rim.rotation.x = Math.PI / 2; rim.position.y = h; inner.add(rim);
+    }
+    if (s.handle || s.holder) {
+      const hy = h * 0.55, hx = wb + (wt - wb) * 0.55 + 0.02, hr = h * 0.22;
+      const hd = new THREE.Mesh(new THREE.TorusGeometry(hr, 0.045, 8, 18, Math.PI), s.holder ? holderM : cup.opaque ? P('#ffffff', { shininess: 70 }) : P('#ffffff', { transparent: true, opacity: 0.5 }));
+      hd.rotation.z = -Math.PI / 2; hd.position.set(hx, hy, 0); hd.castShadow = true; inner.add(hd);
+    }
+    // the line to pour up to: a ring round the cup and a little arrow on the left
+    const ty = cup.target * h, tr = wb + (wt - wb) * cup.target + 0.02, lm = cup.opaque ? lineDarkM : lineM;
+    for (let k = 0; k < 14; k++) { const a = k / 14 * Math.PI * 2; const d = new THREE.Mesh(new THREE.TorusGeometry(tr, 0.022, 5, 6, Math.PI * 2 / 14 * 0.55), lm); d.rotation.x = Math.PI / 2; d.rotation.z = a; d.position.y = ty; inner.add(d); }
+    const ar = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.18, 10), lm); ar.rotation.z = -Math.PI / 2; ar.position.set(-tr - 0.14, ty, 0); inner.add(ar);
+  }
+  function syncTea() {
+    if (!cup || cup.opaque) {
+      if (nearDisc) { const lv = heightOf(cup.s, cup.v / (CU * CU)), near = Math.max(0, Math.min(1, (lv / cup.s.h - 0.72) / 0.2)); nearDisc.material.opacity = near; nearDisc.scale.x = nearDisc.scale.z = cup.s.wt * (0.6 + 0.37 * near); nearDisc.position.y = cup.s.h - 0.002 - (1 - near) * 0.04; }
+      return;
+    }
+    const s = cup.s, lv = heightOf(s, cup.v / (CU * CU));
+    if (Math.abs(lv - teaLv) < 0.004) return;
+    teaLv = lv; if (tea) { cup.inner.remove(tea); tea.geometry.dispose(); tea = null; }
+    if (lv < 0.01) return;
+    const rt = (s.wb + (s.wt - s.wb) * lv / s.h) * 0.95, rb = s.wb * 0.95;
+    tea = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, lv, 32), [teaSideM, teaTopM, teaBotM]); tea.position.y = lv / 2 + 0.004; tea.renderOrder = 1; cup.inner.add(tea);
+  }
+
+  // ——— The guest: the face sprite behind the table, the body, the mood ———
+  const emojiTex = {};
+  function emo(e) { if (!emojiTex[e]) emojiTex[e] = canvasTex(128, 128, (c) => { c.font = '104px system-ui, "Apple Color Emoji", "Segoe UI Emoji"'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(e, 64, 72); }); return emojiTex[e]; }
+  const GST = { x: 2.7, z: -1.9 };
+  const guestG = new THREE.Group(); guestG.position.set(GST.x, 0, GST.z); scene.add(guestG);
+  const chair = new THREE.Group(); chair.position.set(GST.x, 0, GST.z - 0.6); scene.add(chair);
+  chair.add(part(boxG, M('#6b3f1e'), 1.4, 2.2, 0.14, 0, 1.0, 0)); chair.add(part(boxG, M('#8a5530'), 1.5, 0.14, 0.2, 0, 2.1, 0));
+  const bodyM = M('#3c2a48'), body = part(boxG, bodyM, 1.3, 1.4, 0.7, 0, 0.55, 0); guestG.add(body);
+  const scarf = part(boxG, M('#c8344a'), 1.34, 0.18, 0.74, 0, 1.2, 0); guestG.add(scarf);
+  const faceM = new THREE.SpriteMaterial({ map: emo('🐻'), transparent: true }), face = new THREE.Sprite(faceM); face.scale.set(1.9, 1.9, 1); face.position.set(0, 2.0, 0.25); guestG.add(face);
+  const moodM = new THREE.SpriteMaterial({ map: emo('😊'), transparent: true, opacity: 0 }), mood = new THREE.Sprite(moodM); mood.scale.set(0.7, 0.7, 1); mood.position.set(0.85, 2.75, 0.4); guestG.add(mood);
+  let shownGuest = null;
+
+  // ——— The stream, the splashes, the falling snow outside ———
+  const MAXS = 220, streamM = P('#c86a1c', { transparent: true, opacity: 0.92, shininess: 90, emissive: '#3a1404' });
+  const stream = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 10), streamM, MAXS); stream.count = 0; stream.frustumCulled = false; scene.add(stream);
+  const mtx = new THREE.Matrix4(), q0 = new THREE.Quaternion(), vS = new THREE.Vector3(), vP = new THREE.Vector3();
+  const MAXP = 400, pPos = new Float32Array(MAXP * 3), pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+  const drops3 = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: '#c86a1c', size: 0.07 })); drops3.frustumCulled = false; scene.add(drops3);
+
+  // ——— Camera: the samovar, the cup and the guest always in view ———
+  const v3 = new THREE.Vector3(), camT = new THREE.Vector3(), camBase = new THREE.Vector3();
+  function scr(x, y, z) { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H, v3.z]; }
+  function fitCamera() {
+    if (!W) return;
+    const phone = W < 560, top = (phone ? 150 : 110) / H, bottom = 40 / H;
+    camera.aspect = W / H; camera.fov = H > W ? 52 : 40; camera.updateProjectionMatrix();
+    // what must fit: the samovar top, the stand, the cup with the tray, the guest and the bubble over the guest
+    const pts = [[SM.x - SM.R * 1.25, 0, 0.6], [SM.x - SM.R, SM.base + 2.4 * SM.R + 0.6, 0], [1.2, 0, 0.6], [GST.x + 0.9, 3.0, GST.z], [GST.x - 0.8, 0.2, GST.z]];
+    const tall = H > W * 1.2; camT.set(tall ? 0.45 : 0.3, tall ? 1.3 : 1.75, tall ? -0.2 : -0.5);
+    for (let d = 4; d < 60; d += 0.1) {
+      camera.position.set(camT.x + 0.2, camT.y + d * (tall ? 0.62 : 0.32), camT.z + d); camera.lookAt(camT); camera.updateMatrixWorld();
+      let ok = true; for (const [x, y, z] of pts) { v3.set(x, y, z).project(camera); if (Math.abs(v3.x) > 0.93 || v3.y > 1 - top * 2 || v3.y < -1 + bottom * 2) { ok = false; break; } }
+      if (ok) break;
+    }
+    camBase.copy(camera.position);
+  }
+
+  function draw(dt = 0.016) {
+    const kx = shake ? (Math.random() - 0.5) * 0.08 * shake : 0, ky = shake ? (Math.random() - 0.5) * 0.08 * shake : 0;
+    camera.position.set(camBase.x + Math.sin(time * 0.23) * 0.12 + kx, camBase.y + ky, camBase.z); camera.lookAt(camT);
+    paintWindow();
+    for (const b of bulbs) { const c = ['#ff5a6e', '#ffd23f', '#5df2a5'][(b.k + Math.floor(time * 2 + b.k)) % 3]; b.m.color.set(c); b.gl.material.color.set(c); }
+    // the steam over the teapot
+    steamPuffs.forEach((p, k) => { const t = (time * 0.42 + k / steamPuffs.length) % 1; p.position.set(STEAM.x + Math.sin(t * 6 + k) * 0.15, STEAM.y + t * 1.6, 0.1); const s = 0.25 + t * 0.7; p.scale.set(s, s, 1); p.material.opacity = 0.35 * Math.sin(t * Math.PI) * (cup && cup.boil ? 1.4 : 1); });
+    // the tap key turns while it pours
+    keyG.rotation.y += ((phase === 'pour' && state === 'play' ? Math.PI / 2 : 0) - keyG.rotation.y) * Math.min(1, dt * 18);
+    // the cup slides in from the guest's side, rides the tray, slides back out
+    if (built !== cup) buildCup();
+    if (cup) { cupG.visible = true; cupG.position.set(wX(cup.x) + Math.abs(cup.slide) * 5.5, 0, 0); syncTea(); if (trayM) trayM.visible = !!cup.amp; } else cupG.visible = false;
+    // the guest
+    if (guest && guest !== shownGuest) { shownGuest = guest; faceM.map = emo(guest.e); faceM.needsUpdate = true; bodyM.color.set(['#3c2a48', '#2a4a6a', '#5a3a2a', '#2a5a48', '#6a2a3a'][GUESTS.findIndex((x) => x.e === guest.e) % 5]); }
+    if (guest) {
+      const leave = phase === 'judge' && guest.mood < 0 ? Math.max(0, Math.min(1, (pt - 0.4) / 0.6)) : 0;
+      const enter = phase === 'enter' ? 1 - Math.max(0, Math.min(1, pt / 0.45)) : 0;
+      const bob = guest.mood > 0 && phase === 'judge' ? Math.abs(Math.sin(pt * 12)) * 0.12 : Math.sin(time * 2) * 0.03;
+      guestG.position.set(GST.x + (enter + leave) * 4, bob, GST.z);
+      faceM.opacity = 1 - leave; face.material.transparent = true;
+      moodM.opacity = phase === 'judge' ? 1 - leave : 0;
+      if (phase === 'judge') { const e = guest.mood > 0 ? (res && res.pts >= 100 ? '😍' : '😊') : '😤'; if (moodM.map !== emo(e)) { moodM.map = emo(e); moodM.needsUpdate = true; } }
+    }
+    // the stream: short cylinders between the falling packets of tea
+    let n = 0;
+    for (let k = 1; k < drops.length && n < MAXS; k++) {
+      const a = drops[k - 1], b = drops[k]; if (b.born - a.born > 0.06) continue;
+      const ya = wY(a.y), yb = wY(b.y), len = Math.abs(ya - yb) + 0.02, w = Math.max(4, Math.min(12, Math.sqrt(a.rate) * 0.16)) / CU / 2;
+      vP.set(wX(a.x), (ya + yb) / 2, 0); vS.set(w, len, w); mtx.compose(vP, q0, vS); stream.setMatrixAt(n++, mtx);
+    }
+    stream.count = n; stream.instanceMatrix.needsUpdate = true;
+    let pc = 0;
+    for (let i = 0; i < splash.length && pc < MAXP; i++) { const p = splash[i]; pPos[pc * 3] = wX(p.x); pPos[pc * 3 + 1] = wY(p.y); pPos[pc * 3 + 2] = (hash(i + Math.floor(p.vx)) - 0.5) * 0.4; pc++; }
+    if (drops.length === 1 && pc < MAXP) { pPos[pc * 3] = wX(drops[0].x); pPos[pc * 3 + 1] = wY(drops[0].y); pPos[pc * 3 + 2] = 0; pc++; }
+    pGeo.setDrawRange(0, pc); pGeo.attributes.position.needsUpdate = true;
+    renderer.render(scene, camera);
+
+    // ——— The overlay: the guest's bubble, the score, the messages ———
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (flash > 0) { g.fillStyle = `rgba(255, 70, 90, ${flash * 0.25})`; g.fillRect(0, 0, W, H); }
+    if (state === 'start') return;
+    const [hx, hy] = scr(guestG.position.x, 3.0, GST.z);
+    if (guest && cup && (phase === 'ready' || phase === 'enter' || phase === 'pour' || phase === 'fall')) {
+      const words = cup.target >= 0.86 ? 'Полную, пожалуйста!' : cup.target >= 0.68 ? 'Почти полную' : cup.target >= 0.48 ? 'Половинку' : 'Чуть-чуть';
+      const bw = Math.min(220, W * 0.44), bh = 56, bx = Math.max(8, Math.min(W - bw - 8, hx - bw / 2)), byy = Math.max(W < 560 ? 132 : 88, hy - bh - 16);
+      g.fillStyle = '#ffffffee'; rr(bx, byy, bw, bh, 14); g.fill();
+      g.beginPath(); g.moveTo(hx - 10, byy + bh); g.lineTo(hx, byy + bh + 14); g.lineTo(hx + 10, byy + bh); g.fill();
+      g.fillStyle = '#3a2416'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+      g.font = '800 12px Manrope, system-ui'; g.fillText(guest.n, bx + bw / 2, byy + 18);
+      g.font = '800 15px Manrope, system-ui'; g.fillText(words, bx + bw / 2, byy + 37);
+      if (phase === 'ready' || phase === 'enter') {
+        const left = phase === 'ready' ? 1 - pt / guest.patience : 1;
+        g.fillStyle = '#00000018'; rr(bx + 12, byy + bh - 12, bw - 24, 6, 3); g.fill();
+        g.fillStyle = left > 0.5 ? '#3fbf7f' : left > 0.25 ? '#e0a020' : '#e04050'; rr(bx + 12, byy + bh - 12, (bw - 24) * clamp(left, 0, 1), 6, 3); g.fill();
+      }
+    }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    const ty = W < 560 ? 96 : 44;
+    g.font = '800 30px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d1430'; g.strokeText(String(score), W / 2, ty); g.fillStyle = '#fff'; g.fillText(String(score), W / 2, ty);
+    const line = `${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · ☕ ${served}${combo > 1 ? ` · ×${combo}` : ''}`;
+    g.font = '800 15px Manrope, system-ui'; g.lineWidth = 4; g.strokeText(line, W / 2, ty + 22); g.fillStyle = '#ffb4c0'; g.fillText(line, W / 2, ty + 22);
+    for (const p of pops) { g.globalAlpha = 1 - p.t / 1.2; g.font = '800 22px Manrope, system-ui'; g.lineWidth = 5; g.strokeStyle = '#1d1430'; g.strokeText(p.text, hx, hy - 10 - p.t * 40); g.fillStyle = p.c; g.fillText(p.text, hx, hy - 10 - p.t * 40); } g.globalAlpha = 1;
+    const my = Math.max(ty + 70, Math.min(H * 0.3, scr(0, 3.3, 0)[1]));
+    if (phase === 'judge' && res) {
+      const a = Math.min(1, (1.15 - pt) * 4); g.globalAlpha = clamp(a, 0, 1);
+      g.font = '800 30px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d1430'; g.strokeText(res.text, W / 2, my); g.fillStyle = res.color; g.fillText(res.text, W / 2, my);
+      if (res.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(res.sub, W / 2, my + 24); g.fillStyle = '#fff'; g.fillText(res.sub, W / 2, my + 24); }
+      g.globalAlpha = 1;
+    } else if (msg && msg.t < 2.2) {
+      const a = Math.min(1, (2.2 - msg.t) * 3); g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 22); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 22); }
+      g.globalAlpha = 1;
+    }
+    if (state === 'play' && phase === 'ready' && served < 2 && Math.floor(time * 2) % 2 === 0) {
+      g.font = '800 17px Manrope, system-ui'; g.lineWidth = 5; g.strokeStyle = '#1d1430'; g.strokeText('Зажми — чай польётся', W / 2, my + 30); g.fillStyle = '#ffd23f'; g.fillText('Зажми — чай польётся', W / 2, my + 30);
+    }
+    if (state === 'play' && phase === 'pour' && served < 2) {
+      g.font = '800 17px Manrope, system-ui'; g.lineWidth = 5; g.strokeStyle = '#1d1430'; g.strokeText('Отпусти чуть раньше черты', W / 2, my + 30); g.fillStyle = '#5df2a5'; g.fillText('Отпусти чуть раньше черты', W / 2, my + 30);
+    }
+  }
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.033, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; fitCamera(); }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('cupsStart').textContent = $('cupsBestOver').textContent = bestCups; }
+
+  const lb = FreasyLeaderboard({
+    key: 'samovar',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одно чаепитие: идеальные чашки подряд дают всё больше.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'cups', title: 'Чашки', column: 'best_cups', order: 'desc', note: 'Больше всего налитых чашек за одно чаепитие.', format: (v) => `${v} ${cupsWord(v)}` },
+    ],
+    bests: () => [runs.score, runs.cups].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: hold to pour ———
+  let held = false;
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (lb.isOpen()) return; held = true; press(); });
+  const up = () => { if (held) { held = false; release(); } };
+  addEventListener('pointerup', up); addEventListener('pointercancel', up); addEventListener('blur', up);
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if (e.code !== 'Space' && e.code !== 'Enter' && e.code !== 'ArrowDown') return;
+    e.preventDefault(); if (e.repeat) return;
+    if (!$('start').hidden || !$('over').hidden) { begin(); return; }
+    unlockAudio(); held = true; press();
+  });
+  addEventListener('keyup', (e) => { if (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowDown') up(); });
+  function begin() { unlockAudio(); $('start').hidden = true; $('over').hidden = true; reset(); }
+  $('go').addEventListener('click', begin);
+  $('again').addEventListener('click', begin);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('samovar-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; if (muted) setPour(0, 600); $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // behind the start screen: the bear waits with an empty glass
+  guest = { ...GUESTS[0], t: 0, mood: 0, patience: 9 }; lastGuest = 0;
+  cup = { key: 'glass', s: SHAPES.glass, v: 0, target: 0.7, opaque: false, x: L.spX, x0: L.spX, amp: 0, w: 2, ph: 0, slide: 0, color: '#d9364a', fill: 2, boil: 0 }; phase = 'ready';
+  // #preview: tea running into a glass for the bear, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; reset(); msg = null; served = 12; score = 2475; combo = 3; hearts = 2;
+    lastGuest = 0; guest = { ...GUESTS[0], t: 3, mood: 0, patience: 9 };
+    cup.slide = 0; phase = 'pour'; pt = 0; cup.target = 0.78;
+    const A = fullArea(cup.s) * CU * CU; cup.v = A * 0.52;
+    for (let k = 0; k < 40; k++) { time += 1 / 60; update(1 / 60); }
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__samovar3d = { scr, get state() { return state; }, get phase() { return phase; }, get cup() { return cup; }, get guest() { return guest; }, get score() { return score; }, get served() { return served; }, get hearts() { return hearts; }, set hearts(v) { hearts = v; }, get drops() { return drops; }, get res() { return res; }, get combo() { return combo; }, level, get time() { return time; }, press, release, begin, end, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
