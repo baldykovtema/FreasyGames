@@ -1042,5 +1042,11 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят четыре игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-four games already, with more to come.",
 "Кормушка 3D": "Bird Feeder 3D",
 "Объёмный зимний сад: на старой ветке висит деревянная кормушка под снежной крышей, к ней слетаются синицы, снегири, свиристели, дятлы и белка, а по снегу крадётся кот. Корм лежит в мисках на снегу. Те же правила и рекорды, что в 2D.": "A 3D winter garden: a wooden feeder with a snowy roof hangs from an old branch, tits, bullfinches, waxwings, woodpeckers and a squirrel flock to it, and a cat sneaks through the snow. The food is in bowls on the snow. Same rules and records as in 2D.",
-"Играть: Кормушка 3D": "Play: Bird Feeder 3D"
+"Играть: Кормушка 3D": "Play: Bird Feeder 3D",
+"89 бесплатных игр": "89 free games",
+"Шахматы": "Chess",
+"Скриншот Шахмат: партия в разгаре на сиреневой доске в деревянной раме, у выбранного белого коня зелёные точки ходов, сверху бот с часами 7:48, снизу игрок с часами 7:11": "Chess screenshot: a game in progress on a lilac board in a wooden frame, green move dots around the chosen white knight, the bot with a 7:48 clock at the top and the player with a 7:11 clock at the bottom",
+"Классические шахматы, по 10 минут у каждого. Играй с ботом любой силы от 400 до 2200 Эло или с живым соперником по сети: после каждой партии меняется твой рейтинг Эло.": "Classic chess with 10 minutes each. Play a bot of any strength from 400 to 2200 Elo or a live opponent online: your Elo rating changes after every game.",
+"Открыть Шахматы в новой вкладке": "Open Chess in a new tab",
+"По сети": "Online"
 });

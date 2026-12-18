@@ -16,6 +16,8 @@
 // });
 // duel.open() — окно поиска; duel.move(obj) — отправить свой ход; duel.active() — идёт ли сетевая партия;
 // duel.rematch() — следующая партия с тем же соперником; duel.leave() — выйти; duel.status(text) — строка над полем.
+// Необязательно: info: () => ({ … }) — что ещё видно сопернику (в onStart придёт его info), rating: (info) => число —
+// тогда быстрый поиск сводит игроков с самым близким рейтингом. В onStart также приходит gid — общий номер партии.
 window.FreasyDuel = (opts) => {
   const SB_URL = 'https://ywqxrbmgmvpbeytxjkpi.supabase.co', SB_KEY = 'sb_publishable_igyJK68YpyJYo-0KNrVZPA_rm6_gIRg';
   const LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js';
@@ -51,10 +53,10 @@ window.FreasyDuel = (opts) => {
     lobby = ch;
     ch.on('presence', { event: 'sync' }, () => {
       if (lobby !== ch || phase !== 'search') return;
-      const all = Object.entries(ch.presenceState()).map(([id, m]) => ({ id, t: (m[0] && m[0].t) || 0, n: m[0] && m[0].n })).sort((a, b) => a.t - b.t || (a.id < b.id ? -1 : 1));
+      const all = Object.entries(ch.presenceState()).map(([id, m]) => ({ id, t: (m[0] && m[0].t) || 0, n: m[0] && m[0].n, i: m[0] && m[0].i })).sort((a, b) => a.t - b.t || (a.id < b.id ? -1 : 1));
       const i = all.findIndex((p) => p.id === myId);
       if (i < 0) return;
-      const mate = all[i % 2 ? i - 1 : i + 1];
+      const mate = opts.rating ? closest(all, myId) : all[i % 2 ? i - 1 : i + 1];
       const others = all.length - 1;
       setPhase('search', others ? (mate ? `Нашёлся соперник: ${mate.n || 'Игрок'}` : 'Ищем соперника…') : 'Ищем соперника… Пока в поиске только ты. Позови друга или подожди');
       if (mate) {
@@ -63,9 +65,26 @@ window.FreasyDuel = (opts) => {
         setTimeout(() => { if (lobby === ch && phase === 'search') { client.removeChannel(ch); lobby = null; joinRoom(code); } }, 600);
       }
     }).subscribe(async (st) => {
-      if (st === 'SUBSCRIBED') await ch.track({ n: myName(), t: joinedAt });
+      if (st === 'SUBSCRIBED') await ch.track({ n: myName(), t: joinedAt, i: myInfo() });
       else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') setPhase('idle', 'Не получилось подключиться');
     });
+  }
+
+  const myInfo = () => { try { return opts.info ? opts.info() : undefined; } catch { return undefined; } };
+  // Пары по рейтингу: по очереди ожидания каждый берёт ещё свободного игрока с самым близким рейтингом.
+  // Все в лобби видят одно и то же и считают одинаково, поэтому пары у всех совпадают.
+  function closest(all, me) {
+    const r = (p) => { const v = Number(opts.rating(p.i || {})); return Number.isFinite(v) ? v : 1200; };
+    const taken = new Map();
+    for (const p of all) {
+      if (taken.has(p.id)) continue;
+      let best = null;
+      for (const q of all) if (q.id !== p.id && !taken.has(q.id) && (!best || Math.abs(r(q) - r(p)) < Math.abs(r(best) - r(p)))) best = q;
+      if (!best) break;
+      taken.set(p.id, best); taken.set(best.id, p);
+      if (p.id === me || best.id === me) break;
+    }
+    return taken.get(me) || null;
   }
 
   // ——— Комната по коду ———
@@ -74,14 +93,14 @@ window.FreasyDuel = (opts) => {
   const cleanCode = (v) => String(v || '').toUpperCase().replace(/[^A-ZА-ЯЁ0-9]/g, '').slice(0, 8);
 
   async function joinRoom(code) {
-    stopAll(); roomCode = code; game = 0; opp = null;
+    stopAll(); roomCode = code; game = 0; opp = null; for (const k in gids) delete gids[k];
     setPhase('wait', code.startsWith('q') ? 'Подключаемся к сопернику…' : `Комната ${code}. Ждём второго игрока — скажи ему этот код`);
     try { await getClient(); } catch { setPhase('idle', 'Нет связи с сервером'); return; }
     const ch = client.channel(`freasy-duel-${key}-r-${code}`, { config: { broadcast: { self: false }, presence: { key: myId } } });
     room = ch;
     ch.on('presence', { event: 'sync' }, () => {
       if (room !== ch) return;
-      const all = Object.entries(ch.presenceState()).map(([id, m]) => ({ id, t: (m[0] && m[0].t) || 0, n: (m[0] && m[0].n) || 'Игрок' })).sort((a, b) => a.t - b.t || (a.id < b.id ? -1 : 1));
+      const all = Object.entries(ch.presenceState()).map(([id, m]) => ({ id, t: (m[0] && m[0].t) || 0, n: (m[0] && m[0].n) || 'Игрок', i: m[0] && m[0].i })).sort((a, b) => a.t - b.t || (a.id < b.id ? -1 : 1));
       const two = all.slice(0, 2);
       if (!two.some((p) => p.id === myId)) { setPhase('idle', 'В этой комнате уже играют двое. Выбери другой код'); stopAll(); return; }
       const other = two.find((p) => p.id !== myId);
@@ -89,6 +108,7 @@ window.FreasyDuel = (opts) => {
         if (opp && phase === 'play') { opp = null; leftOpp(); }
         return;
       }
+      if (opp && opp.id === other.id && !opp.i && other.i) opp.i = other.i;
       if (!opp || opp.id !== other.id) {
         opp = other; lastSeen = Date.now();
         iAmFirst = two[0].id === myId;
@@ -100,7 +120,7 @@ window.FreasyDuel = (opts) => {
         }
       }
     })
-      .on('broadcast', { event: 'start' }, ({ payload }) => { if (payload && payload.to === myId) { if (payload.n) { if (!opp && payload.from) opp = { id: payload.from, n: String(payload.n).slice(0, 16) }; else if (opp) opp.n = String(payload.n).slice(0, 16); } begin(payload.game, payload.first === myId); } })
+      .on('broadcast', { event: 'start' }, ({ payload }) => { if (payload && payload.to === myId) { if (payload.n) { if (!opp && payload.from) opp = { id: payload.from, n: String(payload.n).slice(0, 16) }; else if (opp) opp.n = String(payload.n).slice(0, 16); } if (opp && payload.i) opp.i = payload.i; begin(payload.game, payload.first === myId, payload.gid); } })
       .on('broadcast', { event: 'move' }, ({ payload }) => {
         if (!payload || payload.to !== myId || payload.game !== game) return;
         lastSeen = Date.now();
@@ -111,12 +131,12 @@ window.FreasyDuel = (opts) => {
       .on('broadcast', { event: 'need' }, ({ payload }) => {
         if (!payload || payload.to !== myId || !iAmFirst || !opp) return;
         const first = game % 2 ? myId : opp.id;
-        ch.send({ type: 'broadcast', event: 'start', payload: { to: opp.id, game: game || 1, first, n: myName(), from: myId } });
+        ch.send({ type: 'broadcast', event: 'start', payload: { to: opp.id, game: game || 1, first, n: myName(), from: myId, i: myInfo(), gid: gids[game || 1] } });
       })
       .on('broadcast', { event: 'ping' }, () => { lastSeen = Date.now(); })
       .subscribe(async (st) => {
         if (room !== ch) return;
-        if (st === 'SUBSCRIBED') await ch.track({ n: myName(), t: Date.now() });
+        if (st === 'SUBSCRIBED') await ch.track({ n: myName(), t: Date.now(), i: myInfo() });
         else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') setPhase('idle', 'Связь пропала');
       });
   }
@@ -124,11 +144,13 @@ window.FreasyDuel = (opts) => {
   function startGame(n) {
     // ведущий (первый в комнате) объявляет партию; в нечётных партиях первым ходит он
     const first = n % 2 ? myId : opp.id;
-    const send = () => room && room.send({ type: 'broadcast', event: 'start', payload: { to: opp.id, game: n, first, n: myName(), from: myId } });
+    gids[n] = gids[n] || Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const send = () => room && room.send({ type: 'broadcast', event: 'start', payload: { to: opp.id, game: n, first, n: myName(), from: myId, i: myInfo(), gid: gids[n] } });
     send(); setTimeout(send, 700);   // второй раз — на случай, если соперник ещё подписывался
-    begin(n, first === myId);
+    begin(n, first === myId, gids[n]);
   }
-  function begin(n, first) {
+  const gids = {};
+  function begin(n, first, gid) {
     if (game === n && phase === 'play') return;
     game = n; seq = 0; mySeq = 0; wantAgain = { me: false, them: false };
     setPhase('play', ''); close();
@@ -139,7 +161,7 @@ window.FreasyDuel = (opts) => {
       if (Date.now() - lastSeen > 25000) leftOpp();
     }, 4000);
     lastSeen = Date.now();
-    opts.onStart && opts.onStart({ first, opponent: opp ? opp.n : 'Соперник', game: n });
+    opts.onStart && opts.onStart({ first, opponent: opp ? opp.n : 'Соперник', game: n, info: (opp && opp.i) || {}, gid: gid || (roomCode + '-' + n) });
   }
   let mySeq = 0;
   function move(m) {

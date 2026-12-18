@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/guard.js?v=1"></script>
+<script src="../shared/i18n.js?v=3" data-game="shahmaty"></script>
+<script src="../shared/fx.js" data-mute="shahmaty-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Шахматы — FreasyGames</title>
+<meta name="description" content="Шахматы на FreasyGames: играй с ботом любой силы от 400 до 2200 Эло или с живым соперником по сети. По 10 минут на партию у каждого, рейтинг Эло и таблица лидеров.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  .seg { display: flex; gap: 6px; margin: 8px 0 4px; }
+  .seg button { flex: 1; font: inherit; font-weight: 800; font-size: 14px; padding: 10px 0; border-radius: 12px; border: 1px solid #ffffff24; background: #ffffff0d; color: #f8f7ff; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: #bca0ff; color: #171225; border-color: transparent; }
+  .strength { margin: 14px 0 2px; padding: 12px 14px 10px; border-radius: 16px; background: #15162a; border: 1px solid #ffffff14; text-align: left; }
+  .strength .row { display: flex; justify-content: space-between; align-items: baseline; font-weight: 800; font-size: 15px; }
+  .strength .row b { color: #bca0ff; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .strength input { width: 100%; margin: 10px 0 2px; accent-color: #bca0ff; }
+  .strength .seg button { font-size: 12px; padding: 7px 0; }
+  .label { margin: 12px 0 0; font-size: 12px; font-weight: 800; color: #89879e; letter-spacing: .08em; text-transform: uppercase; text-align: left; }
+  .ratings { display: flex; gap: 8px; margin: 12px 0 0; }
+  .ratings div { flex: 1; padding: 9px 6px; border-radius: 14px; background: #ffffff0a; border: 1px solid #ffffff14; font-size: 12px; color: #b9b6c9; font-weight: 700; }
+  .ratings b { display: block; font-size: 22px; color: #f8f7ff; font-variant-numeric: tabular-nums; }
+  .delta { font-size: 22px; font-weight: 800; margin: 6px 0 2px; color: #f8f7ff; }
+  .delta .up { color: #5df2a5; } .delta .down { color: #ff8a8a; }
+  .bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(14px, env(safe-area-inset-bottom)); z-index: 3; display: flex; gap: 8px; }
+  .bar[hidden] { display: none; }
+  .bar button { height: 44px; padding: 0 14px; border-radius: 14px; border: 1px solid #ffffff2a; background: #1d1e31dd; color: #f8f7ff; font: 800 14px Manrope, system-ui; backdrop-filter: blur(6px); cursor: pointer; white-space: nowrap; }
+  .pop { position: fixed; z-index: 380; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(340px, calc(100vw - 32px)); padding: 18px; border-radius: 22px; background: #1d1e31f2; border: 1px solid #b79aff80; box-shadow: 0 24px 60px #000a; text-align: center; backdrop-filter: blur(6px); }
+  .pop[hidden] { display: none; }
+  .pop p { margin: 0 0 12px; color: #f8f7ff; font-weight: 800; }
+  .pop .seg button { font-size: 15px; padding: 11px 0; }
+  .gl { font-family: "Apple Symbols", "Segoe UI Symbol", "Noto Sans Symbols 2", "DejaVu Sans", serif; font-size: 20px; line-height: 0; vertical-align: -2px; }
+  .promo .seg button { font-size: 34px; line-height: 1; padding: 8px 0; font-family: "Apple Symbols", "Segoe UI Symbol", "Noto Sans Symbols 2", "DejaVu Sans", serif; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden><button type="button" id="menu">☰ Меню</button><button type="button" id="draw">½ Ничья</button><button type="button" id="resign">🏳 Сдаться</button></div>
+
+<div class="pop promo" id="promo" hidden><p>Во что превратить пешку?</p><div class="seg" id="promoBtns"><button type="button" data-p="5" aria-label="Ферзь">♛</button><button type="button" data-p="4" aria-label="Ладья">♜</button><button type="button" data-p="3" aria-label="Слон">♝</button><button type="button" data-p="2" aria-label="Конь">♞</button></div></div>
+<div class="pop" id="offer" hidden><p id="offerText">Соперник предлагает ничью</p><div class="seg"><button type="button" id="offerYes">Принять</button><button type="button" id="offerNo">Отклонить</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">♞ Новая игра</div>
+    <h1><span>Шахматы</span></h1>
+    <p>Классические шахматы, у каждого по 10 минут на партию. Играй с ботом любой силы или с живым соперником по сети — после каждой партии меняется твой рейтинг Эло.</p>
+    <div class="ratings"><div>🤖 против ботов<b id="botRating">1200</b></div><div>🌐 по сети<b id="netRating">—</b></div></div>
+    <div class="strength">
+      <div class="row"><span id="lvlName">Клубный игрок</span><span>Эло бота <b id="lvlElo">1200</b></span></div>
+      <input id="lvl" type="range" min="400" max="2200" step="100" value="1200" aria-label="Сила бота по Эло">
+      <div class="seg" id="presets"><button type="button" data-e="600">600</button><button type="button" data-e="1000">1000</button><button type="button" data-e="1400">1400</button><button type="button" data-e="1800">1800</button><button type="button" data-e="2200">2200</button></div>
+    </div>
+    <div class="label">Играю</div>
+    <div class="seg" id="colors"><button type="button" data-c="1"><span class="gl">♔</span> Белыми</button><button type="button" data-c="0">🎲 Как выпадет</button><button type="button" data-c="-1"><span class="gl">♚</span> Чёрными</button></div>
+    <button class="play" id="go" type="button">Играть с ботом ↗</button>
+    <button class="ghost" type="button" data-online>🌐 Играть по сети с человеком</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на фигуру, потом на клетку — или перетащи её. Соперника по сети подбираем с близким рейтингом.</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Партия окончена</div>
+    <div class="big" id="final">Победа!</div>
+    <p id="overText"></p>
+    <div class="delta" id="delta"></div>
+    <button class="play" id="again" type="button">Ещё партию ↗</button>
+    <button class="ghost" type="button" data-online>🌐 Играть по сети с человеком</button>
+    <button class="ghost" type="button" id="toMenu">В меню</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="engine.js?v=1"></script>
+<script src="../shared/leaderboard.js"></script>
+<script src="../shared/duel.js?v=2"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const SB_URL = 'https://ywqxrbmgmvpbeytxjkpi.supabase.co', SB_KEY = 'sb_publishable_igyJK68YpyJYo-0KNrVZPA_rm6_gIRg';
+  const TIME = 10 * 60 * 1000;
+  const E = ChessEngine();
+  const VAL = [0, 1, 3, 3, 5, 9, 0];
+  const GLYPH = ['', '♟\uFE0E', '♞', '♝', '♜', '♛', '♚'];
+  const PFONT = '"Apple Symbols", "Segoe UI Symbol", "Noto Sans Symbols 2", "Noto Sans Symbols", "DejaVu Sans", serif';
+  const levelName = (e) => (e < 700 ? 'Новичок' : e < 1100 ? 'Любитель' : e < 1500 ? 'Клубный игрок' : e < 1900 ? 'Кандидат в мастера' : 'Мастер');
+
+  let botElo = Math.max(400, Math.min(2200, Math.round((+store.get('shahmaty-level', 1200) || 1200) / 100) * 100));
+  let colorPick = +store.get('shahmaty-color', 1); if (![1, 0, -1].includes(colorPick)) colorPick = 1;
+  let rating = +store.get('shahmaty-bot-elo', 1200) || 1200, ratingGames = +store.get('shahmaty-bot-games', 0) || 0;
+  let netRating = null, netGames = 0;
+  let muted = store.get('shahmaty-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+
+  let W = 0, H = 0, dpr = 1, cell = 60, bx = 0, by = 0;
+  let state = 'start', mode = 'bot', myColor = 1, moves = [], legal = [], sel = -1, drag = null, anim = null, lastMove = null, time = 0;
+  let clock = [TIME, TIME], lastClock = performance.now(), message = '', messageT = 0, botThinking = false, lowWarned = false, lastTick = 0;
+  let pendingPromo = null, drawAsked = -1e9, clockPaused = false;
+
+  // ——— Звук ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, slide = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f * slide, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  const sfx = {
+    pick: () => tone(880, 0.03, 'sine', 0.035),
+    move: () => { tone(200, 0.07, 'triangle', 0.09, 0.6); tone(1300, 0.02, 'square', 0.015); },
+    take: () => { tone(150, 0.1, 'square', 0.07, 0.5); tone(600, 0.08, 'triangle', 0.05, 0.8, 0.03); },
+    castle: () => { tone(220, 0.06, 'triangle', 0.08, 0.6); tone(260, 0.06, 'triangle', 0.08, 0.6, 0.09); },
+    check: () => [0, 6].forEach((s, i) => tone(740 * Math.pow(2, s / 12), 0.12, 'square', 0.05, 1, i * 0.07)),
+    nope: () => tone(140, 0.1, 'square', 0.05),
+    tick: () => tone(1500, 0.03, 'square', 0.03),
+    start: () => [0, 4, 7].forEach((s, i) => tone(392 * Math.pow(2, s / 12), 0.12, 'triangle', 0.06, 1, i * 0.08)),
+    draw: () => [0, 0].forEach((s, i) => tone(440, 0.16, 'triangle', 0.06, 1, i * 0.18)),
+  };
+
+  // ——— Аккаунт и сервер ———
+  function session() { try { const s = JSON.parse(localStorage.getItem('freasy-session') || 'null'); return s && s.access_token ? s : null; } catch { return null; } }
+  const myUid = () => { const s = session(); return (s && s.user && s.user.id) || ''; };
+  const myNick = () => { const s = session(); return (s && s.user && s.user.user_metadata && s.user.user_metadata.username) || 'Ты'; };
+  async function token() {
+    let s = session(); if (!s) return null;
+    if (s.expires_at && s.expires_at * 1000 < Date.now() + 60000 && s.refresh_token) {
+      try {
+        const r = await fetch(SB_URL + '/auth/v1/token?grant_type=refresh_token', { method: 'POST', headers: { apikey: SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: s.refresh_token }) });
+        if (r.ok) { const x = await r.json(); s = { ...s, access_token: x.access_token, refresh_token: x.refresh_token, expires_at: x.expires_at || Math.floor(Date.now() / 1000) + (x.expires_in || 3600), user: x.user || s.user }; store.set('freasy-session', JSON.stringify(s)); }
+      } catch { /* попробуем со старым */ }
+    }
+    return s.access_token;
+  }
+  async function rpc(name, body, keepalive = false) {
+    const t = await token(); if (!t) throw new Error('Войди в аккаунт, чтобы играть на рейтинг');
+    let r;
+    try { r = await fetch(`${SB_URL}/rest/v1/rpc/${name}`, { method: 'POST', keepalive, headers: { apikey: SB_KEY, Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); }
+    catch { throw new Error('Нет связи с сервером'); }
+    const text = await r.text(); let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+    if (!r.ok) throw new Error((data && (data.message || data.msg)) || `Ошибка ${r.status}`);
+    return data;
+  }
+  async function loadRatings() {
+    if (!session()) return;
+    try {
+      const d = await rpc('shahmaty_me');
+      if (d && d.elo != null) { netRating = d.elo; netGames = d.games || 0; }
+      if (d && d.bot_elo != null && (d.bot_games || 0) > ratingGames) { rating = d.bot_elo; ratingGames = d.bot_games; saveRating(); }
+      showRatings();
+    } catch { /* без сети — локальный рейтинг */ }
+  }
+  function saveRating() { store.set('shahmaty-bot-elo', rating); store.set('shahmaty-bot-games', ratingGames); }
+  function showRatings() { $('botRating').textContent = rating; $('netRating').textContent = netRating == null ? '1200' : netRating; }
+
+  // ——— Бот в отдельном потоке ———
+  let worker = null, botReq = 0, botTimer = 0;
+  try { worker = new Worker('engine.js?v=1'); worker.onmessage = (e) => onBot(e.data); worker.onerror = () => { worker = null; }; } catch { worker = null; }
+  const E2 = worker ? null : ChessEngine();
+  function askBot() {
+    const id = ++botReq, t0 = performance.now();
+    botThinking = true;
+    const ci = E.side === 1 ? 0 : 1;
+    // на часах бота тоже 10 минут: когда их мало, он думает быстрее
+    const opts = { elo: botElo, budget: Math.max(80, clock[ci] / 30) };
+    const delay = 350 + Math.random() * 450;
+    const go = (r) => { const wait = Math.max(0, delay - (performance.now() - t0)); clearTimeout(botTimer); botTimer = setTimeout(() => onBot(r, true), wait); };
+    pendingBot = { id, go };
+    if (worker) worker.postMessage({ id, moves, opts });
+    else setTimeout(() => { if (id !== botReq) return; E2.load(moves); go({ id, ...E2.think(opts) }); }, 30);
+  }
+  let pendingBot = null;
+  function onBot(r, ready) {
+    if (!r || r.id !== botReq || !pendingBot) return;
+    if (!ready) { pendingBot.go(r); return; }
+    pendingBot = null; botThinking = false;
+    if (state !== 'play' || mode !== 'bot' || E.side === myColor) return;
+    lastBotScore = r.score || 0;
+    if (r.move) playMove(r.move);
+  }
+  let lastBotScore = 0;
+  function cancelBot() { botReq++; pendingBot = null; botThinking = false; clearTimeout(botTimer); }
+
+  // ——— Партия ———
+  function resetBoard() { E.reset(); moves = []; legal = []; sel = -1; drag = null; anim = null; lastMove = null; clock = [TIME, TIME]; lowWarned = false; drawAsked = -1e9; pendingPromo = null; $('promo').hidden = true; $('offer').hidden = true; }
+  function startBot() {
+    if (mode === 'net') { duel.leave(); }
+    mode = 'bot'; unlockAudio(); cancelBot();
+    myColor = colorPick || (Math.random() < 0.5 ? 1 : -1);
+    resetBoard(); begin();
+  }
+  function begin() {
+    state = 'play'; $('start').hidden = true; $('over').hidden = true; $('bar').hidden = false;
+    $('draw').hidden = false;
+    lastClock = performance.now(); layout(); sfx.start();
+    say(myColor === 1 ? 'Ты играешь белыми' : 'Ты играешь чёрными');
+    turnStart();
+  }
+  function turnStart() {
+    legal = E.legalMoves();
+    if (!legal.length) return E.inCheck() ? finish(E.side === myColor ? 'lose' : 'win', E.side === myColor ? 'Тебе мат' : 'Мат!') : finish('draw', 'Пат — ходить некуда');
+    if (E.half >= 100) return finish('draw', '50 ходов без взятий и ходов пешками');
+    if (E.repetitions() >= 3) return finish('draw', 'Позиция повторилась три раза');
+    if (E.insufficient()) return finish('draw', 'Ни у кого не хватает фигур для мата');
+    if (mode === 'bot' && E.side !== myColor) askBot();
+    if (mode === 'net') applyPending();
+  }
+  function playMove(m) {
+    const from = E.from(m), to = E.to(m), fl = E.flags(m), piece = E.board[from];
+    const captured = fl & 1 ? -piece : E.board[to];
+    const mover = E.side;
+    anim = { piece: E.promo(m) ? piece : piece, from, to, t: 0, rook: fl & 2 ? (to === 62 ? [63, 61] : to === 58 ? [56, 59] : to === 6 ? [7, 5] : [0, 3]) : null };
+    E.make(m); moves.push(m); lastMove = [from, to]; sel = -1; drag = null;
+    if (mode === 'net' && mover === myColor) duel.move({ m, c: Math.max(0, Math.round(clock[mover === 1 ? 0 : 1])) });
+    const check = E.inCheck();
+    if (captured) { sfx.take(); const [x, y] = centre(to); FX.burst(x, y, { n: 10, speed: 180, color: captured > 0 ? ['#fffdf6', '#ddd2bc'] : ['#6a4b86', '#bca0ff'] }); }
+    else if (fl & 2) sfx.castle(); else sfx.move();
+    if (check) { setTimeout(() => sfx.check(), 60); say('Шах!'); }
+    if (E.promo(m)) { const [x, y] = centre(to); FX.sparkle(x, y, '#ffd23f'); }
+    turnStart();
+  }
+  function tryMove(from, to, promo) {
+    const fit = legal.filter((m) => E.from(m) === from && E.to(m) === to);
+    if (!fit.length) return false;
+    if (fit.length > 1 && !promo) { pendingPromo = { from, to }; showPromo(); return true; }
+    const m = promo ? fit.find((x) => E.promo(x) === promo) : fit[0];
+    if (m) playMove(m);
+    return true;
+  }
+  function showPromo() {
+    const black = myColor === -1;
+    $('promoBtns').querySelectorAll('button').forEach((b) => { b.textContent = black ? ['', '', '♞', '♝', '♜', '♛'][+b.dataset.p] : ['', '', '♘', '♗', '♖', '♕'][+b.dataset.p]; });
+    $('promo').hidden = false;
+  }
+  $('promoBtns').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-p]'); if (!b || !pendingPromo) return;
+    const { from, to } = pendingPromo; pendingPromo = null; $('promo').hidden = true;
+    if (state === 'play' && E.side === myColor) tryMove(from, to, +b.dataset.p);
+  });
+  const myTurn = () => state === 'play' && E.side === myColor && !pendingPromo;
+
+  // ——— Часы ———
+  function tickClock() {
+    const t = performance.now(), d = t - lastClock; lastClock = t;
+    if (state !== 'play' || clockPaused) return;
+    const ci = E.side === 1 ? 0 : 1;
+    clock[ci] -= d;
+    if (E.side === myColor) {
+      if (clock[ci] < 30000 && !lowWarned) { lowWarned = true; say('Осталось 30 секунд!'); }
+      if (clock[ci] < 10000 && clock[ci] > 0 && Math.floor(clock[ci] / 1000) !== lastTick) { lastTick = Math.floor(clock[ci] / 1000); sfx.tick(); }
+    }
+    if (clock[ci] <= 0) flag(E.side);
+  }
+  // время вышло у стороны s: выигрывает другая, если ей есть чем ставить мат
+  function flag(s) {
+    const ci = s === 1 ? 0 : 1;
+    if (mode === 'net' && s !== myColor) {
+      // у соперника кончилось время на моих часах: даём пару секунд на запоздавший ход
+      if (clock[ci] > -2500) return;
+      duel.move({ timeout: 1 });
+    } else if (mode === 'net') duel.move({ flag: 1 });
+    clock[ci] = 0;
+    const winner = -s;
+    if (E.cannotMate(winner)) return finish('draw', 'Время вышло, но матовать нечем');
+    finish(winner === myColor ? 'win' : 'lose', s === myColor ? 'У тебя кончилось время' : mode === 'bot' ? 'У бота кончилось время' : 'У соперника кончилось время');
+  }
+  const fmt = (ms) => {
+    ms = Math.max(0, ms);
+    if (ms < 10000) return `0:0${Math.floor(ms / 1000)}.${Math.floor(ms / 100) % 10}`;
+    const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+
+  // ——— Конец партии и рейтинг ———
+  function finish(result, why) {
+    if (state !== 'play') return;
+    state = 'over'; cancelBot(); $('bar').hidden = true; $('promo').hidden = true; $('offer').hidden = true; pendingPromo = null; drag = null; sel = -1;
+    const score = result === 'win' ? 1 : result === 'draw' ? 0.5 : 0;
+    if (result === 'win') FX.win(); else if (result === 'lose') FX.over(); else sfx.draw();
+    $('final').textContent = result === 'win' ? 'Победа!' : result === 'lose' ? 'Поражение' : 'Ничья';
+    $('delta').innerHTML = ''; $('onlineNote').textContent = '';
+    if (mode === 'bot') {
+      $('overWhy').textContent = `🤖 Бот ${botElo} · ${why}`;
+      if (moves.length < 2 && result !== 'win') { $('overText').textContent = 'Партия отменена — без рейтинга'; }
+      else {
+        const before = rating, K = ratingGames < 30 ? 40 : 20;
+        const delta = Math.round(K * (score - 1 / (1 + Math.pow(10, (botElo - rating) / 400))));
+        rating = Math.max(100, Math.min(4000, rating + delta)); ratingGames++; saveRating(); showRatings();
+        $('overText').textContent = 'Рейтинг против ботов';
+        showDelta(before, rating);
+        lb.submit({ new_bot_elo: rating, new_bot_games: ratingGames });
+      }
+      $('again').textContent = 'Ещё партию ↗';
+    } else {
+      $('overWhy').textContent = `🌐 ${oppName} · ${why}`;
+      $('again').textContent = 'Реванш ↗';
+      reportNet(score);
+    }
+    setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 1100);
+  }
+  function showDelta(before, after) {
+    const d = after - before;
+    $('delta').innerHTML = `${before} → ${after} <span class="${d >= 0 ? 'up' : 'down'}">(${d >= 0 ? '+' : ''}${d})</span>`;
+  }
+  let reported = '';
+  async function reportNet(score, keepalive = false) {
+    if (reported === gameId) return;
+    if (moves.length < 2) { $('final').textContent = 'Отмена'; $('overText').textContent = 'Партия отменена — сделано меньше двух ходов, без рейтинга'; return; }
+    if (!oppUid || !session()) { $('overText').textContent = 'Партия без рейтинга: кто-то из вас не вошёл в аккаунт'; return; }
+    reported = gameId;
+    $('overText').textContent = 'Считаем рейтинг…';
+    try {
+      const r = await rpc('shahmaty_rated', { p_game: gameId, p_opp: oppUid, p_score: score }, keepalive);
+      const before = netRating == null ? 1200 : netRating;
+      netRating = r.elo; netGames++; showRatings();
+      $('overText').textContent = 'Рейтинг по сети';
+      showDelta(r.elo - r.delta, r.elo); void before;
+    } catch (e) { reported = ''; $('overText').textContent = 'Рейтинг не обновился: ' + e.message; }
+  }
+
+  // ——— Игра по сети (shared/duel.js) ———
+  let oppName = 'Соперник', oppUid = '', oppElo = 1200, gameId = '', pending = [], myWins = 0, oppWins = 0;
+  const duel = FreasyDuel({
+    key: 'shahmaty', title: 'Шахматы',
+    info: () => ({ u: myUid(), e: netRating == null ? 1200 : netRating }),
+    rating: (i) => i.e,
+    onStart: ({ first, opponent, game, info, gid }) => {
+      if (game === 1 || mode !== 'net') { myWins = 0; oppWins = 0; }
+      mode = 'net'; cancelBot(); unlockAudio();
+      oppName = opponent || 'Соперник'; oppUid = (info && info.u) || ''; oppElo = (info && Number(info.e)) || 1200; gameId = 'n-' + gid;
+      myColor = first ? 1 : -1; pending = [];
+      resetBoard(); duel.status('');
+      begin();
+    },
+    onMove: (m) => { if (m) { pending.push(m); applyPending(); } },
+    onLeave: () => {
+      if (mode !== 'net') return;
+      if (state === 'play') {
+        if (moves.length < 2) { state = 'over'; $('bar').hidden = true; toMenu(); say('Соперник ушёл — партия отменена'); }
+        else finish('win', 'Соперник покинул партию');
+      }
+      mode = 'bot'; $('again').textContent = 'Ещё партию ↗';
+    },
+  });
+  function applyPending() {
+    while (pending.length && mode === 'net' && state === 'play') {
+      const m = pending[0];
+      if (m.resign) { pending.shift(); finish('win', `${oppName} сдался`); return; }
+      if (m.flag) { pending.shift(); const s = -myColor; clock[s === 1 ? 0 : 1] = 0; if (E.cannotMate(myColor)) finish('draw', 'Время вышло, но матовать нечем'); else finish('win', 'У соперника кончилось время'); return; }
+      if (m.timeout) { pending.shift(); clock[myColor === 1 ? 0 : 1] = 0; if (E.cannotMate(-myColor)) finish('draw', 'Время вышло, но матовать нечем'); else finish('lose', 'У тебя кончилось время'); return; }
+      if (m.draw) {
+        pending.shift();
+        if (m.draw === 'offer') { $('offerText').textContent = `${oppName} предлагает ничью`; $('offer').hidden = false; }
+        else if (m.draw === 'yes') finish('draw', 'Ничья по согласию');
+        else say('Соперник отказался от ничьей');
+        continue;
+      }
+      if (E.side === myColor) return;   // ход соперника придёт, когда очередь его
+      pending.shift();
+      const mv = legal.find((x) => x === m.m);
+      if (mv) { if (typeof m.c === 'number') clock[E.side === 1 ? 0 : 1] = m.c; playMove(mv); }
+    }
+  }
+  $('offerYes').addEventListener('click', () => { if ($('offer').hidden) return; $('offer').hidden = true; if (state !== 'play') return; if (mode === 'net') { duel.move({ draw: 'yes' }); finish('draw', 'Ничья по согласию'); } });
+  $('offerNo').addEventListener('click', () => { $('offer').hidden = true; if (mode === 'net') duel.move({ draw: 'no' }); });
+  $('draw').addEventListener('click', () => {
+    if (state !== 'play') return;
+    if (performance.now() - drawAsked < 20000) { say('Подожди немного перед новым предложением'); return; }
+    drawAsked = performance.now();
+    if (mode === 'net') { duel.move({ draw: 'offer' }); say('Ничья предложена'); return; }
+    // бот соглашается, только если ему хуже или позиция совсем ровная и сыграно немало
+    if (moves.length >= 20 && (lastBotScore < -120 || (Math.abs(lastBotScore) < 25 && moves.length >= 60))) finish('draw', 'Бот согласился на ничью');
+    else say('Бот отказался от ничьей');
+  });
+  $('resign').addEventListener('click', () => {
+    if (state !== 'play') return;
+    if (!confirm('Сдаться? Партия засчитается как поражение.')) return;
+    if (mode === 'net') duel.move({ resign: 1 });
+    finish('lose', 'Ты сдался');
+  });
+  function leaveGame() {
+    if (state === 'play' && moves.length >= 2) {
+      if (!confirm('Выйти из партии? Она засчитается как поражение.')) return false;
+      if (mode === 'net') duel.move({ resign: 1 });
+      finish('lose', 'Ты вышел из партии');
+    }
+    if (mode === 'net') { duel.leave(); mode = 'bot'; }
+    toMenu(); return true;
+  }
+  addEventListener('pagehide', () => {
+    if (mode === 'net' && state === 'play' && moves.length >= 2) { duel.move({ resign: 1 }); reportNet(0, true); }
+  });
+
+  // ——— Ввод ———
+  function squareAt(x, y) {
+    let c = Math.floor((x - bx) / cell), r = Math.floor((y - by) / cell);
+    if (c < 0 || c > 7 || r < 0 || r > 7) return -1;
+    if (myColor === -1) { c = 7 - c; r = 7 - r; }
+    return r * 8 + c;
+  }
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio();
+    if (!myTurn() || lb.isOpen() || duel.isOpen()) return;
+    const s = squareAt(e.clientX, e.clientY);
+    if (s < 0) { sel = -1; return; }
+    const p = E.board[s];
+    if (sel >= 0 && s !== sel && !(p && Math.sign(p) === myColor)) {
+      if (!tryMove(sel, s)) { sfx.nope(); sel = -1; }
+      return;
+    }
+    if (p && Math.sign(p) === myColor) {
+      const again = s === sel;
+      sel = s; drag = { s, x: e.clientX, y: e.clientY, moved: false, again };
+      if (!again) sfx.pick();
+      try { cv.setPointerCapture(e.pointerId); } catch {}
+    }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    drag.x = e.clientX; drag.y = e.clientY;
+    if (!drag.moved) { const [x, y] = centre(drag.s); if (Math.hypot(drag.x - x, drag.y - y) > cell * 0.35) drag.moved = true; }
+  });
+  cv.addEventListener('pointerup', (e) => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (!myTurn()) return;
+    if (d.moved) {
+      const s = squareAt(e.clientX, e.clientY);
+      if (s >= 0 && s !== d.s) { if (!tryMove(d.s, s)) sfx.nope(); }
+    } else if (d.again) sel = -1;
+  });
+  cv.addEventListener('pointercancel', () => { drag = null; });
+
+  // ——— Рисование ———
+  function sqXY(s) { let r = s >> 3, c = s & 7; if (myColor === -1) { r = 7 - r; c = 7 - c; } return [bx + c * cell, by + r * cell]; }
+  function centre(s) { const [x, y] = sqXY(s); return [x + cell / 2, y + cell / 2]; }
+  function round(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function drawPiece(p, x, y, size, alpha = 1) {
+    if (!p) return;
+    const t = Math.abs(p), white = p > 0;
+    g.save(); g.globalAlpha = alpha;
+    g.font = `${size}px ${PFONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const yy = y + size * 0.04;
+    g.lineJoin = 'round';
+    g.shadowColor = '#0008'; g.shadowBlur = size * 0.1; g.shadowOffsetY = size * 0.05;
+    g.lineWidth = size * (white ? 0.1 : 0.08); g.strokeStyle = white ? '#2b2139' : '#d8ccf5';
+    g.strokeText(GLYPH[t], x, yy);
+    g.shadowColor = 'transparent';
+    if (white) { const gr = g.createLinearGradient(x, y - size / 2, x, y + size / 2); gr.addColorStop(0, '#ffffff'); gr.addColorStop(1, '#ddd0b8'); g.fillStyle = gr; }
+    else { const gr = g.createLinearGradient(x, y - size / 2, x, y + size / 2); gr.addColorStop(0, '#4a3866'); gr.addColorStop(1, '#1b1426'); g.fillStyle = gr; }
+    g.fillText(GLYPH[t], x, yy);
+    g.restore();
+  }
+  function material(s) { let v = 0; for (let i = 0; i < 64; i++) { const p = E.board[i] * s; if (p > 0) v += VAL[p]; } return v; }
+  function playerBar(y, color, name, sub, active) {
+    const S = cell * 8, h = Math.min(40, Math.max(32, cell * 0.6));
+    g.fillStyle = '#1d1e31cc'; round(bx, y, S, h, 12); g.fill();
+    // кружок цвета фигур
+    g.fillStyle = color === 1 ? '#f4ecdc' : '#2a1f3a'; g.strokeStyle = '#ffffff55'; g.lineWidth = 1.5;
+    g.beginPath(); g.arc(bx + h / 2 + 2, y + h / 2, h * 0.28, 0, 7); g.fill(); g.stroke();
+    g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = '#f8f7ff';
+    g.font = `800 ${Math.round(h * 0.38)}px Manrope, system-ui`;
+    const nx = bx + h + 4;
+    g.fillText(name, nx, y + h / 2 - (sub ? h * 0.15 : 0));
+    if (sub) { g.font = `700 ${Math.round(h * 0.28)}px Manrope, system-ui`; g.fillStyle = '#a9a3c9'; g.fillText(sub, nx, y + h * 0.75); }
+    // часы
+    const ci = color === 1 ? 0 : 1, ms = clock[ci], cw = Math.round(h * 2.6);
+    const low = ms < 30000;
+    g.fillStyle = active ? (low ? '#ff6b6b' : '#bca0ff') : '#ffffff12';
+    round(bx + S - cw - 4, y + 4, cw, h - 8, 9); g.fill();
+    g.fillStyle = active ? '#171225' : low ? '#ff9a9a' : '#d1cde5';
+    g.font = `800 ${Math.round(h * 0.46)}px Manrope, system-ui`; g.textAlign = 'center';
+    g.fillText(fmt(ms), bx + S - cw / 2 - 4, y + h / 2 + 1);
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const bg = g.createRadialGradient(W / 2, -H * 0.1, 0, W / 2, -H * 0.1, H * 1.1);
+    bg.addColorStop(0, '#3d326a'); bg.addColorStop(0.35, '#181a30'); bg.addColorStop(1, '#0e0f1c');
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    const S = cell * 8, B = E.board;
+    g.fillStyle = '#00000066'; round(bx - 10, by - 4, S + 20, S + 20, 16); g.fill();
+    const wood = g.createLinearGradient(bx, by, bx + S, by + S); wood.addColorStop(0, '#7a4a24'); wood.addColorStop(0.5, '#93592c'); wood.addColorStop(1, '#6a3d1d');
+    g.fillStyle = wood; round(bx - 10, by - 10, S + 20, S + 20, 14); g.fill();
+    const checked = state !== 'start' && E.inCheck() ? E.kingSq(E.side) : -1;
+    const targets = new Set();
+    if (sel >= 0 && myTurn()) for (const m of legal) if (E.from(m) === sel) targets.add(E.to(m));
+    for (let s = 0; s < 64; s++) {
+      const [x, y] = sqXY(s), dark = ((s >> 3) + (s & 7)) % 2;
+      g.fillStyle = dark ? '#7a5aa0' : '#efe6d4'; g.fillRect(x, y, cell, cell);
+      if (lastMove && lastMove.includes(s)) { g.fillStyle = dark ? '#ffd23f55' : '#ffd23f66'; g.fillRect(x, y, cell, cell); }
+      if (s === sel) { g.fillStyle = '#5df2a566'; g.fillRect(x, y, cell, cell); }
+      if (s === checked) { const rg = g.createRadialGradient(x + cell / 2, y + cell / 2, 0, x + cell / 2, y + cell / 2, cell * 0.7); rg.addColorStop(0, '#ff3b3bee'); rg.addColorStop(1, '#ff3b3b00'); g.fillStyle = rg; g.fillRect(x, y, cell, cell); }
+    }
+    // координаты в углах клеток
+    g.font = `800 ${Math.max(8, cell * 0.17)}px Manrope, system-ui`;
+    for (let k = 0; k < 8; k++) {
+      const file = myColor === -1 ? 7 - k : k, rank = myColor === -1 ? k + 1 : 8 - k;
+      g.textAlign = 'right'; g.textBaseline = 'bottom'; g.fillStyle = (7 + k) % 2 ? '#efe6d4cc' : '#7a5aa0';
+      g.fillText('abcdefgh'[file], bx + (k + 1) * cell - 3, by + S - 2);
+      g.textAlign = 'left'; g.textBaseline = 'top'; g.fillStyle = k % 2 ? '#efe6d4cc' : '#7a5aa0';
+      g.fillText(rank, bx + 3, by + k * cell + 2);
+    }
+    // фигуры
+    const hideTo = anim ? anim.to : -1, rookTo = anim && anim.rook ? anim.rook[1] : -1, dragging = drag && drag.moved ? drag.s : -1;
+    for (let s = 0; s < 64; s++) {
+      if (!B[s] || s === hideTo || s === rookTo || s === dragging) continue;
+      const [x, y] = centre(s); drawPiece(B[s], x, y, cell * 0.8);
+    }
+    for (const t of targets) {
+      const [x, y] = centre(t);
+      g.fillStyle = '#1b5e3faa';
+      if (B[t] || (E.board[sel] * myColor === 1 && (t & 7) !== (sel & 7))) { g.strokeStyle = '#2bbf7acc'; g.lineWidth = cell * 0.08; g.beginPath(); g.arc(x, y, cell * 0.44, 0, 7); g.stroke(); }
+      else { g.fillStyle = '#2bbf7acc'; g.beginPath(); g.arc(x, y, cell * 0.15, 0, 7); g.fill(); }
+    }
+    if (anim) {
+      const k = Math.min(1, anim.t), e = 1 - Math.pow(1 - k, 3);
+      if (anim.rook) { const [ax, ay] = centre(anim.rook[0]), [cx, cy] = centre(anim.rook[1]); drawPiece(B[anim.rook[1]], ax + (cx - ax) * e, ay + (cy - ay) * e, cell * 0.8); }
+      const [ax, ay] = centre(anim.from), [cx, cy] = centre(anim.to);
+      drawPiece(k >= 1 ? B[anim.to] : anim.piece, ax + (cx - ax) * e, ay + (cy - ay) * e, cell * 0.8);
+    }
+    if (dragging >= 0) drawPiece(B[dragging], drag.x, drag.y - cell * 0.15, cell * 0.95);
+    // игроки и часы
+    if (state !== 'start') {
+      const h = Math.min(40, Math.max(32, cell * 0.6));
+      const meM = material(myColor), opM = material(-myColor);
+      const adv = (a, b) => (a > b ? ` · +${a - b}` : '');
+      const oppTitle = mode === 'bot' ? `🤖 Бот · ${levelName(botElo)}` : `🌐 ${oppName}`;
+      const oppSub = (mode === 'bot' ? `Эло ${botElo}` : `Эло ${oppElo}`) + adv(opM, meM) + (botThinking && state === 'play' ? ' · думает' + '.'.repeat(1 + Math.floor(time * 3) % 3) : '');
+      const meSub = (mode === 'bot' ? `Эло ${rating}` : `Эло ${netRating == null ? 1200 : netRating}`) + adv(meM, opM) + (myTurn() ? ' · твой ход' : '');
+      playerBar(by - h - 14, -myColor, oppTitle, oppSub, state === 'play' && E.side === -myColor);
+      playerBar(by + S + 14, myColor, myNick(), meSub, state === 'play' && E.side === myColor);
+    }
+    if (messageT > 0) {
+      g.globalAlpha = Math.min(1, messageT * 2); g.font = '800 20px Manrope, system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      const w = g.measureText(message).width + 36; g.fillStyle = '#1d1e31ee'; round(W / 2 - w / 2, by + S / 2 - 22, w, 44, 14); g.fill();
+      g.fillStyle = '#ffd23f'; g.fillText(message, W / 2, by + S / 2 + 1); g.globalAlpha = 1;
+    }
+  }
+  function say(t) { message = t; messageT = 1.8; }
+
+  let last = performance.now(), demoWait = 1;
+  function frame(now) {
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; time += dt;
+    tickClock();
+    if (anim) { anim.t += dt * 7; if (anim.t >= 1) anim = null; }
+    // за стартовой карточкой два бота неспешно играют партию
+    if (state === 'start' && !anim && (demoWait -= dt) <= 0) {
+      demoWait = 0.9;
+      const ms = E.legalMoves();
+      if (!ms.length || moves.length > 160 || E.repetitions() >= 3 || E.half >= 100) { E.reset(); moves = []; lastMove = null; }
+      else { const r = E.think({ elo: 1100, time: 40 }); const m = r.move || ms[0]; anim = { piece: E.board[E.from(m)], from: E.from(m), to: E.to(m), t: 0, rook: null }; E.make(m); moves.push(m); lastMove = [E.from(m), E.to(m)]; }
+    }
+    messageT = Math.max(0, messageT - dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+  setInterval(tickClock, 250);   // часы идут и в фоне
+  function layout() {
+    const barH = $('bar').hidden ? 16 : 74, top = 62;
+    const ph = Math.min(40, Math.max(32, (Math.min(W - 24, H) / 8) * 0.6)) + 14;
+    cell = Math.floor(Math.min((W - 24) / 8, (H - top - barH - ph * 2 - 8) / 8, 86));
+    bx = Math.round((W - cell * 8) / 2);
+    by = Math.round(top + ph + Math.max(0, (H - top - barH - ph * 2 - cell * 8) / 2));
+  }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; layout(); }
+
+  // ——— Меню ———
+  const lb = FreasyLeaderboard({
+    key: 'shahmaty',
+    boards: [
+      { id: 'net', title: 'По сети', column: 'elo', order: 'desc', note: 'Рейтинг Эло в партиях с людьми по сети. У всех он начинается с 1200.', format: (v) => `${v}` },
+      { id: 'bot', title: 'Против ботов', column: 'bot_elo', order: 'desc', note: 'Рейтинг Эло в партиях против ботов: за победу над сильным ботом даётся больше.', format: (v) => `${v}` },
+    ],
+    bests: () => (ratingGames ? { new_bot_elo: rating, new_bot_games: ratingGames } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+  function pickLevel(e) {
+    botElo = Math.max(400, Math.min(2200, Math.round(e / 100) * 100)); store.set('shahmaty-level', botElo);
+    $('lvl').value = botElo; $('lvlElo').textContent = botElo; $('lvlName').textContent = levelName(botElo);
+    document.querySelectorAll('#presets button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.e === botElo)));
+  }
+  function pickColor(c) { colorPick = c; store.set('shahmaty-color', c); document.querySelectorAll('#colors button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.c === c))); }
+  $('lvl').addEventListener('input', () => pickLevel(+$('lvl').value));
+  document.querySelectorAll('#presets button').forEach((b) => b.addEventListener('click', () => pickLevel(+b.dataset.e)));
+  document.querySelectorAll('#colors button').forEach((b) => b.addEventListener('click', () => pickColor(+b.dataset.c)));
+  function toMenu() {
+    cancelBot(); state = 'start'; $('over').hidden = true; $('bar').hidden = true; $('start').hidden = false; $('promo').hidden = true; $('offer').hidden = true;
+    myColor = 1; E.reset(); moves = []; lastMove = null; anim = null; sel = -1; showRatings(); layout();
+  }
+  $('go').addEventListener('click', startBot);
+  $('again').addEventListener('click', () => {
+    if (mode === 'net') { $('again').textContent = 'Ждём соперника…'; if (!duel.rematch()) { mode = 'bot'; $('again').textContent = 'Ещё партию ↗'; } return; }
+    startBot();
+  });
+  $('toMenu').addEventListener('click', () => { if (mode === 'net') { duel.leave(); mode = 'bot'; } toMenu(); });
+  $('menu').addEventListener('click', leaveGame);
+  document.querySelectorAll('[data-online]').forEach((b) => b.addEventListener('click', () => { if (mode !== 'net') duel.leave(); duel.open(); }));
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.key === 'Escape') { sel = -1; return; }
+    if (e.target.closest && e.target.closest('button, input')) return;
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); startBot(); }
+  });
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('shahmaty-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); pickLevel(botElo); pickColor(colorPick); showRatings(); loadRatings();
+
+  const uci = (u) => { const sq = (t) => (8 - +t[1]) * 8 + t.charCodeAt(0) - 97; const f = sq(u.slice(0, 2)), t = sq(u.slice(2, 4)); return E.legalMoves().find((m) => E.from(m) === f && E.to(m) === t && (!u[4] || E.promo(m) === ' pnbrq'.indexOf(u[4]))); };
+  // #preview: партия в разгаре, выбран конь — для картинки на сайте
+  if (location.hash === '#preview') {
+    mode = 'bot'; botElo = 1600; myColor = 1; resetBoard();
+    for (const u of 'e2e4 e7e5 g1f3 b8c6 f1c4 g8f6 d2d3 f8c5 c2c3 d7d6 e1g1 e8g8 b1d2 a7a6 c4b3 c8e6 f1e1 h7h6'.split(' ')) { const m = uci(u); E.make(m); moves.push(m); }
+    const lm = moves[moves.length - 1]; lastMove = [E.from(lm), E.to(lm)]; clock = [431000, 468000];
+    state = 'play'; clockPaused = true; $('start').hidden = true; $('bar').hidden = false; layout();
+    legal = E.legalMoves(); sel = 45;   // конь f3
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__shahmaty = { E, get state() { return state; }, get moves() { return moves; }, get clock() { return clock; }, set clock(v) { clock = v; }, get myColor() { return myColor; }, get legal() { return legal; }, startBot, pickLevel, pickColor, tryMove, uci, finish, get rating() { return rating; }, get botThinking() { return botThinking; }, squareAt, centre, duel };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=6"></script>
+</body>
+</html>
