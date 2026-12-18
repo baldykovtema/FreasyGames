@@ -1033,5 +1033,14 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят три игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-three games already, with more to come.",
 "Самовар 3D": "Samovar 3D",
 "Объёмная бревенчатая избушка зимним вечером: медный самовар на подставке, клетчатая скатерть, бублики и варенье, за окном снег и гирлянда. Чай струится в стакан в подстаканнике, а гости ждут за столом. Те же правила и рекорды, что в 2D.": "A 3D log cabin on a winter evening: a brass samovar on its stand, a checked tablecloth, bread rings and jam, snow and a garland outside the window. Tea streams into a glass in its holder while the guests wait at the table. The same rules and records as in 2D.",
-"Играть: Самовар 3D": "Play: Samovar 3D"
+"Играть: Самовар 3D": "Play: Samovar 3D",
+"88 бесплатных игр": "88 free games",
+"Тройка": "Troika",
+"Скриншот Тройки: вид сверху на заснеженную лесную дорогу, тройка коней тянет красные сани с Лисой и Зайцем, впереди колокольчики, бревно поперёк дороги и зона остановки, где машет Мишка, сзади бегут волки": "Troika screenshot: a top-down view of a snowy forest road, three horses pull a red sleigh with Fox and Hare, ahead are bells, a log across the road and a stop zone where Bear is waving, wolves running behind",
+"Мчи тройку с бубенцами через зимний лес: подбирай на остановках Мишку, Лису и Зайца, вези их в деревню, собирай колокольчики и объезжай брёвна. А сзади бегут волки — долго не стой!": "Drive a troika with jingle bells through the winter forest: pick up Bear, Fox and Hare at the stops, take them to the village, collect bells and steer round logs. And wolves run behind — don't stop for long!",
+"Открыть Тройку в новой вкладке": "Open Troika in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят четыре игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-four games already, with more to come.",
+"Кормушка 3D": "Bird Feeder 3D",
+"Объёмный зимний сад: на старой ветке висит деревянная кормушка под снежной крышей, к ней слетаются синицы, снегири, свиристели, дятлы и белка, а по снегу крадётся кот. Корм лежит в мисках на снегу. Те же правила и рекорды, что в 2D.": "A 3D winter garden: a wooden feeder with a snowy roof hangs from an old branch, tits, bullfinches, waxwings, woodpeckers and a squirrel flock to it, and a cat sneaks through the snow. The food is in bowls on the snow. Same rules and records as in 2D.",
+"Играть: Кормушка 3D": "Play: Bird Feeder 3D"
 });

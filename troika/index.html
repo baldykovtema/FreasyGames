@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="troika"></script>
+<script src="../shared/fx.js" data-mute="troika-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Тройка — FreasyGames</title>
+<meta name="description" content="Тройка на FreasyGames: мчи тройку с бубенцами по зимней дороге через лес. Подбирай попутчиков на остановках — Мишку, Лису, Зайца — и вези их в деревню, собирай колокольчики, объезжай брёвна и сугробы. Но позади бегут волки: чем дольше стоишь, тем ближе стая. Таблицы лидеров по очкам и по пройденному пути.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🐎 Новая игра</div>
+    <h1><span>Тройка</span></h1>
+    <p>Тройка с бубенцами мчит по зимней дороге через лес. На остановках ждут попутчики — Мишка, Лиса, Заяц и другие. Притормози в зоне «тише», и гость запрыгнет в сани, а в деревне сойдёт и скажет спасибо.</p>
+    <p>Веди пальцем: тройка поворачивает туда, где палец, а чем он выше — тем быстрее скачут кони. Объезжай ёлки, брёвна и сугробы, собирай колокольчики. А позади бегут волки — пока стоишь, стая догоняет. Догнали или врезался — минус сердечко.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · дальше всего: <b id="distStart">0</b> м</p>
+    <button class="play" id="go" type="button">Запрягать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Палец или мышка: в сторону — поворот, выше — быстрее, ниже — тише · клавиши ← → — поворот, ↑ ↓ — скорость</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Тройка встала</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Проехано: <b id="distOver">0</b> м · довезено гостей: <b id="paxOver">0</b> · колокольчиков: <b id="bellsOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · дальше всего: <b id="distBestOver">0</b> м</p>
+    <button class="play" id="again" type="button">Ещё раз ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  // the guests who wait at the stops, and the villages along the road
+  const GUESTS = [
+    { e: '🐻', n: 'Мишка' }, { e: '🦊', n: 'Лиса' }, { e: '🐰', n: 'Заяц' }, { e: '🦉', n: 'Сова' }, { e: '🦔', n: 'Ёжик' },
+    { e: '🐿️', n: 'Белка' }, { e: '🐧', n: 'Пингвин' }, { e: '🦌', n: 'Олень' }, { e: '🐱', n: 'Кот' }, { e: '🐭', n: 'Мышка' },
+  ];
+  const VILLAGES = ['Берёзовка', 'Сосновка', 'Снегирёво', 'Ёлкино', 'Морозово', 'Сугробино', 'Валенкино', 'Пряниково', 'Самоварово', 'Бубенцово'];
+  const VGAP = 520, SEATS = 3, VMIN = 1.5, PICKV = 6.5;
+  // the road through the forest, in metres: its middle and its half-width at distance d
+  const roadAmp = (d) => 5 + Math.min(24, Math.max(0, d - 60) / 70);
+  const rx = (d) => roadAmp(d) * (0.55 * Math.sin(d / 61) + 0.3 * Math.sin(d / 29 + 1.3) + 0.15 * Math.sin(d / 13 + 2.1));
+  const hw = (d) => Math.max(5.2, 8.5 - d / 900);
+  const villageNear = (d) => { const k = Math.round(d / VGAP); return k >= 1 ? k * VGAP : -1e9; };
+  const inVillage = (d, m = 70) => Math.abs(d - villageNear(d)) < m;
+
+  let best = +store.get('troika-best', 0) || 0, bestDist = +store.get('troika-best-dist', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('troika-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('troika-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, U = 1, PPM = 12, TY = 500;
+  let state = 'start', time = 0, score = 0, bonus = 0, hearts = 3, overT = 0, why = '';
+  // the troika: x across the road and d along it in metres, v speed, vt the speed it is driven at
+  let T = null, camX = 0, things = [], nextThing = 0, nextStop = 0, nextBells = 0, pax = [], delivered = 0, bells = 0, villagesPassed = 0, lastVillage = 0;
+  let wolf = null, wolfWait = 0, parts = [], pops = [], msg = null, flash = 0, hurt = 0, ptr = null, keys = { l: 0, r: 0, u: 0, d: 0 };
+
+  // ——— Sound ———
+  let ac = null, bellPhase = 0;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  const quiet = () => muted || !ac || state === 'start';
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (quiet()) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (quiet()) return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const sfx = {
+    jingle: (v) => { tone(rnd(2400, 2900), 0.09, 'sine', 0.008 + v * 0.0012); tone(rnd(3300, 3700), 0.07, 'sine', 0.006 + v * 0.001, 1, 0.03); },
+    bell: (k) => { tone(1568 * Math.pow(2, (k % 5) * 2 / 12), 0.25, 'sine', 0.05); tone(3136 * Math.pow(2, (k % 5) * 2 / 12), 0.15, 'sine', 0.02); },
+    hop: () => [0, 4, 7, 12].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.1, 'triangle', 0.045, 1, i * 0.06)),
+    village: () => [0, 4, 7, 12, 7, 12].forEach((s, i) => tone(659 * Math.pow(2, s / 12), 0.14, 'triangle', 0.045, 1, i * 0.09)),
+    miss: () => { tone(392, 0.2, 'triangle', 0.035, 0.7); },
+    crash: () => { noise(0.4, 0.5, 600); tone(140, 0.3, 'sawtooth', 0.05, 0.5); },
+    drift: () => noise(0.35, 0.3, 1800, 'bandpass'),
+    howl: () => { tone(420, 0.9, 'sine', 0.025, 1.6); tone(620, 0.7, 'sine', 0.02, 0.8, 0.8); },
+    bite: () => { noise(0.2, 0.5, 1200); tone(220, 0.25, 'square', 0.04, 0.5); },
+    heart: () => [0, 7, 12].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.12, 'triangle', 0.045, 1, i * 0.07)),
+    over: () => [7, 4, 0, -5].forEach((s, i) => tone(392 * Math.pow(2, s / 12), 0.24, 'triangle', 0.05, 1, i * 0.13)),
+  };
+
+  // ——— The road ahead: logs, drifts, bells and stops with guests ———
+  const vmax = () => Math.min(16, 11 + T.d / 220);
+  function say(text, color, sub) { if (text) msg = { text, color, sub, t: 0 }; }
+  const clearOf = (d, m) => !inVillage(d, 80) && !things.some((t) => t.type === 'stop' && Math.abs(t.d - d) < m);
+  function spawnAhead() {
+    const far = T.d + H / PPM + 20;
+    while (nextStop < far) {
+      const d = nextStop; nextStop += rnd(170, 240);
+      if (inVillage(d, 100)) continue;
+      const side = Math.random() < 0.5 ? -1 : 1, gst = pick(GUESTS);
+      things.push({ type: 'stop', d, side, g: gst, st: 'wait', t: 0 });
+    }
+    while (nextThing < far) {
+      const d = nextThing; nextThing += Math.max(26, 64 - d / 55) * rnd(0.7, 1.3);
+      if (d < 140 || !clearOf(d, 22)) continue;
+      const w = hw(d), side = Math.random() < 0.5 ? -1 : 1;
+      if (Math.random() < clamp(0.35 + d / 4000, 0.35, 0.6)) {
+        // a log lies across part of the road, from one edge
+        const len = w * rnd(0.9, 1.25); things.push({ type: 'log', d, side, len, off: side * (w - len / 2) });
+      } else things.push({ type: 'drift', d, off: rnd(-0.7, 0.7) * w, r: rnd(1.6, 2.4) });
+    }
+    while (nextBells < far) {
+      const d = nextBells; nextBells += rnd(55, 85);
+      if (!clearOf(d, 30) || things.some((t) => (t.type === 'log' || t.type === 'drift') && Math.abs(t.d - d - 9) < 16)) continue;
+      const o0 = rnd(-0.6, 0.6), o1 = clamp(o0 + rnd(-0.5, 0.5), -0.65, 0.65);
+      for (let k = 0; k < 5; k++) things.push({ type: 'bell', d: d + k * 4.5, off: (o0 + (o1 - o0) * k / 4) * hw(d + k * 4.5), k });
+    }
+  }
+  function reset() {
+    state = 'play'; time = 0; score = 0; bonus = 0; hearts = 3; overT = 0; why = '';
+    T = { x: rx(0), d: 0, v: 4, vt: 9, lat: 0, ang: 0, gait: 0 }; camX = T.x;
+    things = []; nextThing = 60; nextStop = 110; nextBells = 40; pax = []; delivered = 0; bells = 0; villagesPassed = 0; lastVillage = 0;
+    wolf = null; wolfWait = 0; parts = []; pops = []; msg = null; flash = 0; hurt = 0; ptr = null; runSeenPick = false; runSeenWolf = false;
+    say('Но, родимые!', '#ffffff', 'веди пальцем — выше значит быстрее');
+  }
+  function loseHeart(text, sub) {
+    hearts--; flash = 1; hurt = 1.4; say(text, '#ff6b78', sub);
+    if (hearts <= 0) { why = text; setTimeout(end, 900); }
+  }
+  function crash(text, sub, x, d) {
+    if (hurt > 0 || state !== 'play') return;
+    sfx.crash(); T.v = VMIN; T.vt = Math.min(T.vt, 7);
+    for (let k = 0; k < 16; k++) parts.push({ x, d, vx: rnd(-6, 6), vd: rnd(-4, 6), t: 0, life: 0.7, snow: true });
+    loseHeart(text, sub);
+  }
+  // the sleigh: a circle round the horses and one round the sleigh, in metres
+  const TS = 1.3, body = () => { const s = Math.sin(T.ang); return [{ x: T.x + s * 3.4, d: T.d + 3.4, r: 2.4 }, { x: T.x - s * 3.0, d: T.d - 3.0, r: 1.6 }]; };
+  // the firs by the road: the same every time, worked out from the 8-metre piece they stand on
+  function treesIn(d0, d1, out) {
+    for (let i = Math.floor(d0 / 8); i <= Math.floor(d1 / 8); i++) {
+      for (const s of [-1, 1]) for (let j = 0; j < 4; j++) {
+        const h = hash(i * 7.13 + s * 3.7 + j * 1.91), h2 = hash(i * 3.31 + s * 5.3 + j * 7.7), h3 = hash(i * 1.7 + j * 11.3 + s);
+        if (h > (j === 0 ? 0.62 : 0.8)) continue;
+        const d = i * 8 + h2 * 8; if (d < -30) continue;
+        const gap = j === 0 ? 2.4 + h3 * 5 : 6 + j * 6 + h3 * 10;
+        if (inVillage(d, 72) && gap < 26) continue;
+        if (gap < 14 && things.some((t) => t.type === 'stop' && t.side === s && Math.abs(t.d - d) < 12)) continue;
+        out.push({ d, x: rx(d) + s * (hw(d) + gap), r: 1.7 + h3 * 1.4, birch: h2 > 0.86 });
+      }
+    }
+    return out;
+  }
+  // the houses of a village: both sides of the road, the same every time
+  function housesNear(d0, d1, out) {
+    const k0 = Math.max(1, Math.round(d0 / VGAP) - 1), k1 = Math.round(d1 / VGAP) + 1;
+    for (let k = k0; k <= k1; k++) {
+      const vc = k * VGAP;
+      for (let j = -2; j <= 2; j++) for (const s of [-1, 1]) {
+        const d = vc + j * 24 + s * 6; if (d < d0 - 10 || d > d1 + 10) continue;
+        const h = hash(k * 13.7 + j * 3.1 + s);
+        out.push({ d, x: rx(d) + s * (hw(d) + 6 + h * 3), w: 7 + h * 2, l: 6 + hash(k + j) * 2, roof: ['#b8483a', '#3a6aa8', '#5a8a4a', '#8a5aa8'][Math.floor(h * 4)], s, k });
+      }
+    }
+    return out;
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.3);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.d += p.vd * dt; p.vx *= 0.96; } parts = parts.filter((p) => p.t < p.life);
+    flash = Math.max(0, flash - dt * 2); hurt = Math.max(0, hurt - dt);
+    for (const t of things) if (t.type === 'stop') t.t += dt;
+    if (state !== 'play') { if (T) { T.v = Math.max(0, T.v - 10 * dt); T.d += T.v * dt; } return; }
+    // driving: the pointer steers like a rein and sets the pace; the keys do the same
+    const mx = vmax(), sx = W / 2 + (T.x - camX) * PPM;
+    let latIn = keys.r - keys.l;
+    if (ptr) {
+      latIn = clamp((ptr.x - sx) / (70 * U), -1, 1);
+      const ahead = (TY - ptr.y) / (TY * 0.72);
+      T.vt = VMIN + 0.5 + (mx - VMIN - 0.5) * clamp(ahead, 0, 1);
+    }
+    if (keys.u) T.vt = Math.min(mx, T.vt + 9 * dt); if (keys.d) T.vt = Math.max(VMIN, T.vt - 12 * dt);
+    T.vt = clamp(T.vt, VMIN, mx);
+    const road = Math.abs(T.x - rx(T.d)) <= hw(T.d) + 0.6;
+    const cap = road ? T.vt : Math.min(T.vt, 5);
+    T.v += clamp(cap - T.v, -14 * dt, (T.v < 5 ? 6 : 3.5) * dt);
+    if (!road && T.v > 5) T.v = Math.max(5, T.v - 12 * dt);
+    const latMax = 4 + T.v * 0.95;
+    T.lat += (latIn * latMax - T.lat) * Math.min(1, dt * 7);
+    T.x += T.lat * dt; T.d += T.v * dt; T.gait += T.v * dt;
+    T.ang = Math.atan2(T.lat, Math.max(2, T.v)) * 0.9;
+    camX += (T.x - camX) * Math.min(1, dt * 3);
+    if (!road && T.v > 2.5 && Math.random() < dt * 30) parts.push({ x: T.x + rnd(-2, 2), d: T.d - 2, vx: rnd(-3, 3), vd: rnd(-2, 2), t: 0, life: 0.5, snow: true });
+    bellPhase += T.v * dt; if (bellPhase > 2.2) { bellPhase = 0; sfx.jingle(T.v); }
+    score = Math.floor(T.d / 2) + bonus;
+    spawnAhead();
+    // what the troika runs into
+    const bd = body();
+    if (hurt <= 0) {
+      for (const tr of treesIn(T.d - 6, T.d + 6, [])) for (const c of bd) if (Math.hypot(c.x - tr.x, c.d - tr.d) < c.r + tr.r * 0.45) { crash('Врезались в ёлку!', 'держись дороги', tr.x, tr.d); break; }
+    }
+    if (hurt <= 0) for (const h of housesNear(T.d - 10, T.d + 10, [])) for (const c of bd) if (Math.abs(c.x - h.x) < h.w / 2 + c.r * 0.8 && Math.abs(c.d - h.d) < h.l / 2 + c.r * 0.8) { crash('Врезались в избу!', 'в деревне езжай по улице', c.x, c.d); break; }
+    for (const t of things) {
+      if (t.gone) continue;
+      const x = rx(t.d) + (t.off || 0);
+      if (t.type === 'bell') {
+        if (Math.abs(T.d + 3.4 - t.d) < 3.4 && Math.abs(T.x - x) < 3) { t.gone = true; bells++; bonus += 5; sfx.bell(t.k); pops.push({ x, d: t.d, text: '+5', t: 0, c: '#ffd23f' }); }
+      } else if (t.type === 'drift') {
+        if (!t.hit && bd.some((c) => Math.hypot(c.x - x, c.d - t.d) < c.r + t.r * 0.8)) {
+          t.hit = true; T.v *= 0.4; sfx.drift(); pops.push({ x, d: t.d, text: 'Сугроб!', t: 0, c: '#ffffff' });
+          for (let k = 0; k < 20; k++) parts.push({ x: x + rnd(-1, 1), d: t.d, vx: rnd(-7, 7), vd: rnd(-2, 8), t: 0, life: 0.8, snow: true });
+        }
+      } else if (t.type === 'log') {
+        if (!t.hit && hurt <= 0 && bd.some((c) => Math.abs(c.d - t.d) < c.r * 0.7 + 0.5 && Math.abs(c.x - x) < t.len / 2 + c.r * 0.7)) { t.hit = true; crash('Бревно на дороге!', 'объезжай с другой стороны', T.x, t.d); }
+      } else if (t.type === 'stop' && t.st === 'wait') {
+        const near = T.d > t.d - 9 && T.d < t.d + 7;
+        if (near && Math.abs(T.x - rx(t.d)) < hw(t.d) + 1 && T.v <= PICKV) {
+          if (pax.length >= SEATS) { if (!t.full) { t.full = true; pops.push({ x: rx(t.d) + t.side * hw(t.d), d: t.d, text: 'мест нет', t: 0, c: '#ffffff' }); } }
+          else { t.st = 'in'; t.t = 0; pax.push(t.g); sfx.hop(); bonus += 10; pops.push({ x: rx(t.d) + t.side * hw(t.d), d: t.d, text: `${t.g.e} +10`, t: 0, c: '#5df2a5' }); if (!runSeenPick) { runSeenPick = true; say(`${t.g.n} в санях!`, '#5df2a5', 'довези до деревни'); } }
+        }
+        if (T.d > t.d + 7 && t.st === 'wait') { t.st = 'left'; t.t = 0; if (!t.full) { sfx.miss(); say(`${t.g.n} ${t.g.n === 'Лиса' || t.g.n === 'Сова' || t.g.n === 'Белка' || t.g.n === 'Мышка' ? 'осталась' : 'остался'} ждать…`, '#ffffff', 'на остановке тормози — палец ниже'); } }
+      }
+    }
+    things = things.filter((t) => t.d > T.d - 40 && !(t.gone && t.type === 'bell'));
+    // the village: the guests get off, a heart every second village, the wolves turn back
+    const vc = villageNear(T.d);
+    if (vc > lastVillage && T.d >= vc) {
+      lastVillage = vc; villagesPassed++;
+      const name = VILLAGES[(Math.round(vc / VGAP) - 1) % VILLAGES.length];
+      if (pax.length) {
+        const pts = pax.length * 50 + (pax.length === SEATS ? 50 : 0); bonus += pts; delivered += pax.length; sfx.village();
+        say(`${name}: ${pax.map((p) => p.e).join('')} +${pts}`, '#ffd23f', pax.length === SEATS ? 'полные сани — бонус!' : 'гости говорят спасибо');
+        for (let k = 0; k < 14; k++) parts.push({ x: T.x + rnd(-3, 3), d: T.d, vx: rnd(-6, 6), vd: rnd(0, 10), t: 0, life: 1, heart: true });
+        pax = [];
+      } else say(name, '#ffffff', 'подбирай гостей на остановках');
+      if (villagesPassed % 2 === 0 && hearts < 3) { hearts++; setTimeout(() => { if (state === 'play') { sfx.heart(); say('+❤', '#ff8fa0', 'чай с баранками в деревне'); } }, 1200); }
+      if (wolf) { wolf.st = 'flee'; }
+    }
+    // the wolves: they come out of the forest behind and run at their own pace; stand still and they catch up
+    const vNext = Math.ceil((T.d + 1) / VGAP) * VGAP;
+    if (!wolf && T.d > 320 && T.d > lastVillage + 90 && vNext - T.d > 120) {
+      wolfWait -= dt;
+      if (wolfWait <= 0) { wolf = { d: T.d - 85, st: 'run', t: 0 }; sfx.howl(); if (!runSeenWolf) { runSeenWolf = true; say('Волки!', '#ff8a8a', 'не стой на месте — стая догонит'); } }
+    }
+    if (wolf) {
+      wolf.t += dt;
+      if (wolf.st === 'run') {
+        const vw = Math.min(13.8, 8.8 + T.d / 600) + (T.d - wolf.d > 70 ? 2 : 0);
+        wolf.d += vw * dt;
+        if (vNext - T.d < 90) { wolf.st = 'flee'; say('Волки отстали', '#5df2a5', 'деревня близко'); }
+        else if (wolf.d >= T.d - 4.5) { sfx.bite(); wolf.d = T.d - 65; T.v = Math.max(T.v, 6); hurt = 0; loseHeart('Волки догнали!', 'не стой подолгу'); hurt = 1.4; }
+      } else { wolf.d -= 8 * dt; if (T.d - wolf.d > H / PPM) { wolf = null; wolfWait = rnd(4, 9); } }
+    }
+  }
+  let runSeenPick = false, runSeenWolf = false;
+  function end() {
+    if (state !== 'play') return;
+    state = 'over'; overT = 0; ptr = null; sfx.over();
+    const dist = Math.floor(T.d), run = { new_score: score, new_dist: dist }, record = score > best;
+    if (record) { best = score; store.set('troika-best', best); runs.score = run; setTimeout(() => FX.record(), 400); }
+    if (dist > bestDist) { bestDist = dist; store.set('troika-best-dist', bestDist); runs.dist = run; }
+    store.set('troika-runs', JSON.stringify(runs));
+    lb.submit(run);
+    $('final').textContent = score; $('overWhy').textContent = why || 'Тройка встала';
+    $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('distOver').textContent = dist; $('paxOver').textContent = delivered; $('bellsOver').textContent = bells;
+    showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 900);
+  }
+
+  // ——— Drawing ———
+  const SX = (x) => W / 2 + (x - camX) * PPM, SY = (d) => TY - (d - T.d) * PPM;
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function ground() {
+    g.fillStyle = '#eaf0f8'; g.fillRect(0, 0, W, H);
+    // sparkles and soft bumps in the snow, fixed to the world
+    const d0 = T.d - (H - TY) / PPM - 4, d1 = T.d + TY / PPM + 4;
+    for (let i = Math.floor(d0 / 3); i <= Math.floor(d1 / 3); i++) for (let j = 0; j < 4; j++) {
+      const x = camX + (hash(i * 4.1 + j) - 0.5) * W / PPM * 1.2, d = i * 3 + hash(i + j * 9.7) * 3, y = SY(d), px = SX(x);
+      g.fillStyle = j < 2 ? '#d6e0ee' : '#ffffff'; g.beginPath(); g.ellipse(px, y, (j < 2 ? 9 : 2) * U, (j < 2 ? 3 : 2) * U, 0, 0, 7); g.fill();
+    }
+    // the road: packed snow between two snow banks, with the runner tracks
+    const step = 6, pts = [];
+    for (let y = -step; y <= H + step; y += step) { const d = T.d + (TY - y) / PPM; pts.push([y, SX(rx(d)), hw(d) * PPM]); }
+    const strip = (k, col) => { g.fillStyle = col; g.beginPath(); pts.forEach(([y, c, w], i) => i ? g.lineTo(c - w * k, y) : g.moveTo(c - w * k, y)); for (let i = pts.length - 1; i >= 0; i--) g.lineTo(pts[i][1] + pts[i][2] * k, pts[i][0]); g.fill(); };
+    strip(1.18, '#ffffff'); strip(1.0, '#c9d6e6'); strip(0.94, '#d8e2ee');
+    g.strokeStyle = '#b4c2d6'; g.lineWidth = 3 * U;
+    for (const o of [-0.62, -0.38, 0.38, 0.62]) { g.beginPath(); pts.forEach(([y, c, w], i) => i ? g.lineTo(c + w * o, y) : g.moveTo(c + w * o, y)); g.stroke(); }
+    g.fillStyle = '#c5a88a55'; for (let i = Math.floor(d0 / 9); i <= Math.floor(d1 / 9); i++) { const d = i * 9 + hash(i) * 9; g.beginPath(); g.ellipse(SX(rx(d) + (hash(i * 3) - 0.5) * 2), SY(d), 3 * U, 2 * U, 0, 0, 7); g.fill(); }
+  }
+  function fir(px, py, r, birch) {
+    g.fillStyle = '#00000014'; g.beginPath(); g.ellipse(px + r * 0.35, py + r * 0.3, r * 1.05, r * 0.85, 0, 0, 7); g.fill();
+    if (birch) {
+      // a bare birch in winter: thin branches from the trunk with snow on them
+      g.strokeStyle = '#8a8478'; g.lineCap = 'round';
+      for (let a = 0; a < 9; a++) { const an = a / 9 * Math.PI * 2 + r, l = r * (0.75 + 0.25 * Math.sin(a * 2.3)); g.lineWidth = 2.2 * U; g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(an) * l, py + Math.sin(an) * l); g.stroke(); g.lineWidth = 1.2 * U; g.beginPath(); g.moveTo(px + Math.cos(an) * l * 0.55, py + Math.sin(an) * l * 0.55); g.lineTo(px + Math.cos(an + 0.5) * l * 0.85, py + Math.sin(an + 0.5) * l * 0.85); g.stroke(); }
+      g.fillStyle = '#ffffff'; for (let a = 0; a < 9; a++) { const an = a / 9 * Math.PI * 2 + r; g.beginPath(); g.arc(px + Math.cos(an) * r * 0.5, py + Math.sin(an) * r * 0.5, 1.6 * U, 0, 7); g.fill(); }
+      g.fillStyle = '#f4f2ea'; g.beginPath(); g.arc(px, py, r * 0.14, 0, 7); g.fill(); g.fillStyle = '#2a2a2a'; g.fillRect(px - r * 0.08, py - r * 0.03, r * 0.1, r * 0.06); g.lineCap = 'butt'; return;
+    }
+    // a fir from above: three star layers with snow on top
+    for (const [k, col] of [[1, '#1f4f3a'], [0.72, '#2c6a4a'], [0.45, '#3c8a5c']]) {
+      g.fillStyle = col; g.beginPath();
+      for (let a = 0; a < 16; a++) { const rr2 = r * k * (a % 2 ? 0.62 : 1), an = a / 16 * Math.PI * 2 + k; g.lineTo(px + Math.cos(an) * rr2, py + Math.sin(an) * rr2); }
+      g.fill();
+    }
+    g.fillStyle = '#ffffffdd'; for (let a = 0; a < 5; a++) { const an = a * 1.26 + r; g.beginPath(); g.ellipse(px + Math.cos(an) * r * 0.55 - r * 0.1, py + Math.sin(an) * r * 0.55 - r * 0.1, r * 0.22, r * 0.14, an, 0, 7); g.fill(); }
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(px - r * 0.06, py - r * 0.06, r * 0.18, 0, 7); g.fill();
+  }
+  function house(h) {
+    const px = SX(h.x), py = SY(h.d), w = h.w * PPM, l = h.l * PPM;
+    g.fillStyle = '#0000001c'; g.fillRect(px - w / 2 + 6 * U, py - l / 2 + 6 * U, w, l);
+    // the roof: two slopes, the one facing the light brighter, with snow along the ridge
+    g.fillStyle = h.roof; g.fillRect(px - w / 2, py - l / 2, w / 2, l); g.fillStyle = '#00000033'; g.fillRect(px, py - l / 2, w / 2, l); g.fillStyle = h.roof + 'cc'; g.fillRect(px, py - l / 2, w / 2, l);
+    g.fillStyle = '#ffffff'; rr(px - w * 0.42, py - l / 2, w * 0.36, l, 3 * U); g.fill(); g.fillStyle = '#eef4fb'; rr(px + w * 0.08, py - l / 2, w * 0.3, l, 3 * U); g.fill();
+    g.fillStyle = '#7a5a44'; g.fillRect(px - w * 0.03, py - l / 2, w * 0.06, l);
+    g.fillStyle = '#8a4a3a'; g.fillRect(px + w * 0.15, py - l * 0.3, w * 0.13, w * 0.13);
+    // smoke from the chimney
+    for (let k = 0; k < 4; k++) { const t = (time * 0.6 + k / 4) % 1; g.fillStyle = `rgba(200, 205, 215, ${0.5 * (1 - t)})`; g.beginPath(); g.arc(px + w * 0.21 + t * 18 * U, py - l * 0.24 - t * 26 * U, (4 + t * 9) * U, 0, 7); g.fill(); }
+  }
+  function bell(px, py, s, glint) {
+    g.fillStyle = '#00000018'; g.beginPath(); g.ellipse(px + 3 * U, py + s * 0.9, s * 0.8, s * 0.3, 0, 0, 7); g.fill();
+    g.fillStyle = '#d89a1a'; g.beginPath(); g.moveTo(px - s * 0.75, py + s * 0.6); g.quadraticCurveTo(px - s * 0.7, py - s * 0.9, px, py - s * 0.9); g.quadraticCurveTo(px + s * 0.7, py - s * 0.9, px + s * 0.75, py + s * 0.6); g.closePath(); g.fill();
+    g.fillStyle = '#ffd23f'; g.beginPath(); g.moveTo(px - s * 0.5, py + s * 0.45); g.quadraticCurveTo(px - s * 0.5, py - s * 0.7, px, py - s * 0.75); g.quadraticCurveTo(px - s * 0.1, py - s * 0.2, px - s * 0.1, py + s * 0.45); g.fill();
+    g.fillStyle = '#b87a10'; g.beginPath(); g.arc(px, py + s * 0.72, s * 0.2, 0, 7); g.fill();
+    if (glint) { g.fillStyle = '#ffffff'; g.beginPath(); g.arc(px - s * 0.3, py - s * 0.35, s * 0.12, 0, 7); g.fill(); }
+  }
+  function horse(px, py, s, ph, col) {
+    const leg = Math.sin(ph) * s * 0.35;
+    g.fillStyle = '#3a2a1e'; for (const [lx, ly, o] of [[-0.28, -0.75, 1], [0.28, -0.75, -1], [-0.28, 0.75, -1], [0.28, 0.75, 1]]) { g.beginPath(); g.ellipse(px + lx * s, py + ly * s + leg * o, s * 0.12, s * 0.22, 0, 0, 7); g.fill(); }
+    g.fillStyle = col; g.beginPath(); g.ellipse(px, py, s * 0.38, s * 1.0, 0, 0, 7); g.fill();
+    g.fillStyle = '#ffffff22'; g.beginPath(); g.ellipse(px - s * 0.12, py, s * 0.14, s * 0.7, 0, 0, 7); g.fill();
+    // the head, the mane and the tail
+    g.fillStyle = col; g.beginPath(); g.ellipse(px, py - s * 1.22, s * 0.2, s * 0.42, 0, 0, 7); g.fill();
+    g.fillStyle = '#2a1a10'; g.beginPath(); g.ellipse(px, py - s * 0.85, s * 0.1, s * 0.5, 0, 0, 7); g.fill();
+    g.beginPath(); g.ellipse(px + Math.sin(ph * 0.5) * s * 0.08, py + s * 1.12, s * 0.12, s * 0.3, 0, 0, 7); g.fill();
+    for (const ex of [-1, 1]) { g.fillStyle = col; g.beginPath(); g.ellipse(px + ex * s * 0.12, py - s * 1.55, s * 0.05, s * 0.1, 0, 0, 7); g.fill(); }
+  }
+  function troika() {
+    const px = SX(T.x), py = TY, s = PPM * TS;
+    g.save(); g.translate(px, py); g.rotate(T.ang);
+    if (hurt > 0 && Math.floor(time * 12) % 2) g.globalAlpha = 0.5;
+    g.fillStyle = '#00000020'; g.beginPath(); g.ellipse(4 * U, 4 * U, 2.6 * s, 5.4 * s, 0, 0, 7); g.fill();
+    // the runners and the sleigh with its guests
+    g.strokeStyle = '#6a4a2a'; g.lineWidth = 3 * U; for (const ex of [-1, 1]) { g.beginPath(); g.moveTo(ex * 1.15 * s, 4.6 * s); g.lineTo(ex * 1.15 * s, 0.6 * s); g.quadraticCurveTo(ex * 1.15 * s, 0.1 * s, ex * 0.8 * s, 0); g.stroke(); }
+    g.fillStyle = '#b8283a'; rr(-1.25 * s, 0.4 * s, 2.5 * s, 3.9 * s, 0.7 * s); g.fill();
+    g.strokeStyle = '#ffd23f'; g.lineWidth = 2 * U; rr(-1.25 * s, 0.4 * s, 2.5 * s, 3.9 * s, 0.7 * s); g.stroke();
+    g.fillStyle = '#7a1a26'; rr(-0.95 * s, 0.9 * s, 1.9 * s, 3.0 * s, 0.4 * s); g.fill();
+    // the driver in front in a fur hat, then up to three guests
+    g.fillStyle = '#5a3a2a'; g.beginPath(); g.arc(0, 1.25 * s, 0.55 * s, 0, 7); g.fill(); g.fillStyle = '#3a2418'; g.beginPath(); g.arc(0, 1.15 * s, 0.36 * s, 0, 7); g.fill();
+    g.font = `${Math.round(0.95 * s)}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    pax.forEach((p, i) => { const [ox, oy] = [[-0.45, 2.55], [0.45, 2.55], [0, 3.45]][i]; g.save(); g.rotate(-T.ang); g.fillText(p.e, ox * s, oy * s); g.restore(); });
+    // the shafts, the reins and the three horses: the middle one trots, the outer two gallop
+    g.strokeStyle = '#3a2418'; g.lineWidth = 1.5 * U; for (const ex of [-1, 0, 1]) { g.beginPath(); g.moveTo(ex * 0.4 * s, 0.6 * s); g.lineTo(ex * 1.25 * s, -2.6 * s); g.stroke(); }
+    const ph = T.gait * 2.4;
+    horse(-1.25 * s, -3.2 * s, s, ph + 1.6, '#4a2e1c'); horse(1.25 * s, -3.2 * s, s, ph + 0.4, '#4a2e1c'); horse(0, -3.6 * s, s * 1.06, ph * 0.8, '#7a4a2a');
+    // the painted arch over the middle horse with its bell
+    g.strokeStyle = '#d83a3a'; g.lineWidth = 4 * U; g.beginPath(); g.moveTo(-0.5 * s, -3.1 * s); g.quadraticCurveTo(0, -2.7 * s, 0.5 * s, -3.1 * s); g.stroke();
+    g.strokeStyle = '#ffd23f'; g.lineWidth = 1.5 * U; g.stroke();
+    bell(0, -2.85 * s, 0.32 * s, true);
+    g.restore(); g.globalAlpha = 1;
+  }
+  function wolves() {
+    if (!wolf) return;
+    const run = wolf.t * 14;
+    for (const [ox, od, k] of [[-2.2, 0, 0], [2.4, -1.8, 1], [0, -3.8, 2]]) {
+      const d = wolf.d + od, x = rx(d) + ox + Math.sin(time * 2 + k) * 0.8, px = SX(x), py = SY(d), s = PPM * 1.25;
+      if (py > H + 40 * U) continue;
+      g.save(); g.translate(px, py); if (wolf.st === 'flee') g.rotate(Math.PI);
+      const leg = Math.sin(run + k) * s * 0.3;
+      g.fillStyle = '#4a4e58'; for (const [lx, ly, o] of [[-0.25, -0.6, 1], [0.25, -0.6, -1], [-0.25, 0.6, -1], [0.25, 0.6, 1]]) { g.beginPath(); g.ellipse(lx * s, ly * s + leg * o, s * 0.1, s * 0.2, 0, 0, 7); g.fill(); }
+      g.fillStyle = '#6a707e'; g.beginPath(); g.ellipse(0, 0, s * 0.42, s * 0.88, 0, 0, 7); g.fill();
+      g.fillStyle = '#5a5f6a'; g.beginPath(); g.ellipse(0, -s * 0.1, s * 0.16, s * 0.6, 0, 0, 7); g.fill();
+      g.fillStyle = '#7a808e'; g.beginPath(); g.ellipse(Math.sin(run * 0.5) * s * 0.1, s * 1.15, s * 0.12, s * 0.38, 0, 0, 7); g.fill();
+      g.beginPath(); g.arc(0, -s * 1.0, s * 0.27, 0, 7); g.fill(); g.beginPath(); g.ellipse(0, -s * 1.32, s * 0.12, s * 0.2, 0, 0, 7); g.fill();
+      for (const ex of [-1, 1]) { g.beginPath(); g.moveTo(ex * s * 0.1, -s * 1.05); g.lineTo(ex * s * 0.25, -s * 0.85); g.lineTo(ex * s * 0.3, -s * 1.15); g.fill(); }
+      g.fillStyle = '#ffd23f'; for (const ex of [-1, 1]) { g.beginPath(); g.arc(ex * s * 0.11, -s * 1.12, s * 0.05, 0, 7); g.fill(); }
+      g.restore();
+    }
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (!T) { T = { x: 0, d: 0, v: 0, vt: 0, lat: 0, ang: 0, gait: 0 }; }
+    ground();
+    const d0 = T.d - (H - TY) / PPM - 6, d1 = T.d + TY / PPM + 6;
+    // the stops: a slow zone on the road and a guest by the sign
+    for (const t of things) if (t.type === 'stop') {
+      const c = rx(t.d), w = hw(t.d), y0 = SY(t.d + 7), y1 = SY(t.d - 9);
+      if (t.st === 'wait') {
+        g.fillStyle = t.full ? '#ffffff22' : '#5df2a522'; g.fillRect(SX(c - w), y0, w * 2 * PPM, y1 - y0);
+        g.setLineDash([10 * U, 8 * U]); g.strokeStyle = t.full ? '#9aa4b4' : '#2aa868'; g.lineWidth = 3 * U; g.strokeRect(SX(c - w), y0, w * 2 * PPM, y1 - y0); g.setLineDash([]);
+        g.font = `800 ${Math.round(13 * U)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = t.full ? '#8a94a4' : '#2aa868'; g.fillText(t.full ? 'МЕСТ НЕТ' : 'ТИШЕ', SX(c), (y0 + y1) / 2);
+      }
+      const sx2 = SX(c + t.side * (w + 1.6)), sy2 = SY(t.d);
+      g.fillStyle = '#6a4a2a'; g.fillRect(sx2 - 2 * U, sy2 - 26 * U, 4 * U, 26 * U); g.fillStyle = '#ffd23f'; rr(sx2 - 12 * U, sy2 - 34 * U, 24 * U, 14 * U, 3 * U); g.fill(); g.fillStyle = '#3a2418'; g.font = `800 ${Math.round(9 * U)}px Manrope, system-ui`; g.fillText('🐎', sx2, sy2 - 27 * U);
+      if (t.st !== 'in') {
+        const hop = t.st === 'wait' ? Math.abs(Math.sin(time * 4 + t.d)) * 5 * U : 0, gx = sx2 + t.side * 18 * U;
+        g.fillStyle = '#00000020'; g.beginPath(); g.ellipse(gx, sy2 + 10 * U, 14 * U, 5 * U, 0, 0, 7); g.fill();
+        g.globalAlpha = t.st === 'left' ? 0.6 : 1; g.fillStyle = '#000'; g.font = `${Math.round(30 * U)}px system-ui`; g.fillText(t.st === 'left' ? '😢' : t.g.e, gx, sy2 - hop); g.globalAlpha = 1;
+        if (t.st === 'wait' && !t.full) { g.font = `${Math.round(16 * U)}px system-ui`; g.fillText('👋', gx + t.side * 18 * U, sy2 - 16 * U - hop); }
+      }
+    }
+    for (const t of things) {
+      if (t.gone || t.d < d0 || t.d > d1) continue;
+      const px = SX(rx(t.d) + (t.off || 0)), py = SY(t.d);
+      if (t.type === 'bell') bell(px, py + Math.sin(time * 5 + t.k) * 2 * U, 0.85 * PPM, true);
+      else if (t.type === 'drift') {
+        const r = t.r * PPM * (t.hit ? 0.6 : 1);
+        g.fillStyle = '#9fb0c840'; g.beginPath(); g.ellipse(px + r * 0.2, py + r * 0.25, r * 1.15, r * 0.8, 0, 0, 7); g.fill();
+        g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(px, py, r * 1.1, r * 0.75, 0, 0, 7); g.fill(); g.beginPath(); g.ellipse(px - r * 0.4, py - r * 0.2, r * 0.6, r * 0.5, 0, 0, 7); g.fill();
+        g.fillStyle = '#dce6f2'; g.beginPath(); g.ellipse(px + r * 0.3, py + r * 0.25, r * 0.7, r * 0.35, 0, 0, 7); g.fill();
+      } else if (t.type === 'log') {
+        const l = t.len * PPM, th = 1.1 * PPM;
+        g.save(); g.translate(px, py); if (t.hit) g.rotate(t.side * 0.25);
+        g.fillStyle = '#00000022'; rr(-l / 2 + 4 * U, -th / 2 + 5 * U, l, th, th / 2); g.fill();
+        g.fillStyle = '#7a4e2a'; rr(-l / 2, -th / 2, l, th, th / 2); g.fill();
+        g.strokeStyle = '#5a361a'; g.lineWidth = 1.5 * U; for (let k = 1; k < 6; k++) { g.beginPath(); g.moveTo(-l / 2 + k * l / 6, -th / 2 + 2); g.lineTo(-l / 2 + k * l / 6 + 8 * U, th / 2 - 2); g.stroke(); }
+        g.fillStyle = '#e8c89a'; g.beginPath(); g.ellipse(-t.side * l / 2, 0, th * 0.25, th * 0.5, 0, 0, 7); g.fill();
+        g.fillStyle = '#ffffff'; rr(-l / 2 + 4 * U, -th / 2 - 1, l - 8 * U, th * 0.35, th * 0.2); g.fill();
+        g.restore();
+      }
+    }
+    wolves();
+    troika();
+    for (const p of parts) { const a = 1 - p.t / p.life; g.globalAlpha = a; if (p.heart) { g.fillStyle = '#ff6a8a'; g.font = `${Math.round(14 * U)}px system-ui`; g.textAlign = 'center'; g.fillText('♥', SX(p.x), SY(p.d)); } else { g.fillStyle = '#ffffff'; g.beginPath(); g.arc(SX(p.x), SY(p.d), 3.5 * U, 0, 7); g.fill(); } }
+    g.globalAlpha = 1;
+    // the houses and the trees stand over everything
+    for (const h of housesNear(d0, d1, [])) house(h);
+    const trees = treesIn(d0 - 4, d1 + 4, []);
+    for (const tr of trees) { const px = SX(tr.x), py = SY(tr.d), r = tr.r * PPM; if (px < -r * 2 || px > W + r * 2) continue; fir(px, py, r, tr.birch); }
+    // the village sign
+    const vc = villageNear(T.d + 30);
+    if (vc > 0 && SY(vc - 75) > -40 && SY(vc - 75) < H + 40) {
+      const name = VILLAGES[(Math.round(vc / VGAP) - 1) % VILLAGES.length], sx3 = SX(rx(vc - 75) + hw(vc - 75) + 2.5), sy3 = SY(vc - 75);
+      g.fillStyle = '#6a4a2a'; g.fillRect(sx3 - 2 * U, sy3 - 30 * U, 4 * U, 30 * U);
+      g.font = `800 ${Math.round(12 * U)}px Manrope, system-ui`; const tw = g.measureText(name).width + 16 * U;
+      g.fillStyle = '#2f5fc0'; rr(sx3 - tw / 2, sy3 - 48 * U, tw, 22 * U, 4 * U); g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = 2 * U; g.stroke();
+      g.fillStyle = '#ffffff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(name, sx3, sy3 - 37 * U);
+    }
+    // falling snow
+    g.fillStyle = '#ffffffdd'; for (let i = 0; i < 70; i++) { const x = (hash(i) * W - camX * PPM * 0.3 % W + W * 2) % W, y = (hash(i * 3) * H + time * (30 + (i % 5) * 10) + T.d * PPM * 0.4) % H; g.beginPath(); g.arc(x + Math.sin(time * 0.8 + i) * 8, y, 1.3 + (i % 3) * 0.8, 0, 7); g.fill(); }
+    if (flash > 0) { g.fillStyle = `rgba(255, 70, 90, ${flash * 0.25})`; g.fillRect(0, 0, W, H); }
+    if (state === 'start') return;
+    hud();
+  }
+  function hud() {
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    const ty = W < 560 ? 96 : 44;
+    g.font = '800 30px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.strokeText(String(score), W / 2, ty); g.fillStyle = '#fff'; g.fillText(String(score), W / 2, ty);
+    const seats = pax.map((p) => p.e).join('') + '·'.repeat(SEATS - pax.length);
+    const line = `${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · ${Math.floor(T.d)} м · 🛷 ${seats}`;
+    g.font = '800 15px Manrope, system-ui'; g.lineWidth = 4; g.strokeText(line, W / 2, ty + 22); g.fillStyle = '#ffd0da'; g.fillText(line, W / 2, ty + 22);
+    // the speed gauge on the left: green below the pick-up speed
+    const gx = 18, gy0 = H * 0.32, gh = H * 0.36, mx = vmax();
+    g.fillStyle = '#1d2a5599'; rr(gx - 7, gy0 - 7, 14, gh + 14, 7); g.fill();
+    g.fillStyle = '#5df2a555'; g.fillRect(gx - 4, gy0 + gh * (1 - PICKV / mx), 8, gh * PICKV / mx);
+    const fv = clamp(T.v / mx, 0, 1); g.fillStyle = T.v <= PICKV ? '#5df2a5' : '#ffd23f'; rr(gx - 4, gy0 + gh * (1 - fv), 8, gh * fv, 4); g.fill();
+    g.strokeStyle = '#ffffff'; g.lineWidth = 2; const ty2 = gy0 + gh * (1 - clamp(T.vt / mx, 0, 1)); g.beginPath(); g.moveTo(gx - 9, ty2); g.lineTo(gx + 9, ty2); g.stroke();
+    g.font = '800 11px Manrope, system-ui'; g.textAlign = 'left'; g.lineWidth = 3; g.strokeStyle = '#1d2a55'; g.strokeText(`${Math.round(T.v * 3.6)} км/ч`, gx - 6, gy0 + gh + 22); g.fillStyle = '#fff'; g.fillText(`${Math.round(T.v * 3.6)} км/ч`, gx - 6, gy0 + gh + 22);
+    // the wolves behind: a warning at the bottom while they are off the screen
+    if (wolf && wolf.st === 'run') {
+      const gap = Math.max(0, T.d - wolf.d), seen = SY(wolf.d) < H - 10;
+      if (!seen) { const p = 0.6 + 0.4 * Math.sin(time * (gap < 25 ? 14 : 6)); g.globalAlpha = p; g.textAlign = 'center'; g.font = '800 17px Manrope, system-ui'; g.lineWidth = 5; const t = `🐺 ${Math.round(gap)} м`; g.strokeText(t, W / 2, H - 22); g.fillStyle = gap < 25 ? '#ff6b78' : '#ffd0da'; g.fillText(t, W / 2, H - 22); g.globalAlpha = 1; }
+    }
+    // the next village
+    const vNext = Math.ceil((T.d + 1) / VGAP) * VGAP;
+    g.textAlign = 'right'; g.font = '800 12px Manrope, system-ui'; g.lineWidth = 3; const vt = `🏘 ${Math.round(vNext - T.d)} м`; g.strokeText(vt, W - 14, ty + 46); g.fillStyle = '#fff'; g.fillText(vt, W - 14, ty + 46);
+    g.textAlign = 'center';
+    for (const p of pops) { g.globalAlpha = 1 - p.t / 1.3; g.font = `800 ${Math.round(17 * U + 2)}px Manrope, system-ui`; g.lineWidth = 5; g.strokeStyle = '#1d2a55'; const x = SX(p.x), y = SY(p.d) - 30 * U - p.t * 40; g.strokeText(p.text, x, y); g.fillStyle = p.c; g.fillText(p.text, x, y); } g.globalAlpha = 1;
+    if (msg && msg.t < 2.6) {
+      const a = Math.min(1, (2.6 - msg.t) * 3), my = W < 560 ? H * 0.27 : 120; g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d2a55';
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 22); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 22); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.033, (now - last) / 1000)); last = now; update(dt); if (state === 'start' && T) { T.d += 9 * dt; T.gait += 9 * dt; T.x = rx(T.d); camX = T.x; } draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr;
+    U = clamp(Math.min(W / 420, H / 700), 0.62, 1.4); PPM = 13 * U; TY = H * 0.7;
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('distStart').textContent = $('distBestOver').textContent = bestDist; }
+
+  const lb = FreasyLeaderboard({
+    key: 'troika',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну поездку: путь, колокольчики и довезённые гости.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'dist', title: 'Путь', column: 'best_dist', order: 'desc', note: 'Дальше всего проехано за одну поездку.', format: (v) => `${v} м` },
+    ],
+    bests: () => [runs.score, runs.dist].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: the pointer is the rein — to the side to turn, higher to go faster ———
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; ptr = { id: e.pointerId, x: e.clientX, y: e.clientY }; try { cv.setPointerCapture(e.pointerId); } catch {} });
+  cv.addEventListener('pointermove', (e) => { if (ptr && e.pointerId === ptr.id) { ptr.x = e.clientX; ptr.y = e.clientY; } else if (!ptr && e.pointerType === 'mouse' && e.buttons === 0 && state === 'play' && mouseFollow) { ptr = { id: e.pointerId, x: e.clientX, y: e.clientY, hover: true }; } });
+  const lift = (e) => { if (ptr && e.pointerId === ptr.id && !ptr.hover) ptr = null; };
+  cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift);
+  cv.addEventListener('pointerleave', (e) => { if (ptr && ptr.hover) ptr = null; });
+  const mouseFollow = matchMedia('(hover: hover) and (pointer: fine)').matches;
+  const KEYS = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd' };
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); begin(); return; }
+    const k = KEYS[e.code]; if (k) { e.preventDefault(); keys[k] = 1; if (ptr && ptr.hover) ptr = null; }
+  });
+  addEventListener('keyup', (e) => { const k = KEYS[e.code]; if (k) keys[k] = 0; });
+  addEventListener('blur', () => { keys = { l: 0, r: 0, u: 0, d: 0 }; ptr = null; });
+  function begin() { unlockAudio(); $('start').hidden = true; $('over').hidden = true; reset(); }
+  $('go').addEventListener('click', begin);
+  $('again').addEventListener('click', begin);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('troika-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  T = { x: rx(0), d: 0, v: 9, vt: 9, lat: 0, ang: 0, gait: 0 }; camX = T.x;
+  // #preview: two guests in the sleigh, a bear waving at the stop ahead, bells on the road, the wolves behind.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; reset(); msg = null;
+    T.d = 1192; T.x = rx(1192) - 1.2; camX = T.x + 0.5; T.v = 12; T.vt = 12; T.lat = -1.5; T.ang = -0.1; T.gait = 3; bonus = 735; score = Math.floor(T.d / 2) + bonus; hearts = 2; lastVillage = 1040; villagesPassed = 2; delivered = 5;
+    pax = [GUESTS[1], GUESTS[2]];
+    things = [{ type: 'stop', d: T.d + 26, side: 1, g: GUESTS[0], st: 'wait', t: 0 }, { type: 'log', d: T.d + 17, side: 1, len: hw(T.d + 17) * 1.05, off: hw(T.d + 17) * (1 - 1.05 / 2) }, { type: 'drift', d: T.d + 46, off: -2.4, r: 2 }];
+    for (let k = 0; k < 5; k++) things.push({ type: 'bell', d: T.d + 6 + k * 4.5, off: -2.6 + k * 0.4, k });
+    wolf = { d: T.d - 10.5, st: 'run', t: 1 };
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__troika = { get state() { return state; }, get msg() { return msg; }, get T() { return T; }, get things() { return things; }, get pax() { return pax; }, get wolf() { return wolf; }, get score() { return score; }, get hearts() { return hearts; }, set hearts(v) { hearts = v; }, get delivered() { return delivered; }, get bells() { return bells; }, set ptr(v) { ptr = v; }, keys, rx, hw, treesIn, housesNear, begin, end, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
