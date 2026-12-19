@@ -1,0 +1,637 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-zagon"></script>
+<script src="../../shared/fx.js" data-mute="zagon-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Загон 3D — FreasyGames 3D</title>
+<meta name="description" content="Загон 3D на FreasyGames: объёмное заснеженное поле на закате. Поставь одну замкнутую деревянную изгородь по столбикам: число на снегу говорит, сколько сторон клетки огорожено. Когда загон готов, на изгороди загорается гирлянда, а олени Деда Мороза запрыгивают внутрь. Общие уровни и рекорды с обычной игрой Загон.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 460px) { .bar { gap: 5px; } .bar button { padding: 11px 9px; font-size: 13px; min-width: 40px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button" aria-label="Заново">⟲</button>
+  <button id="undo" type="button">↶ Назад</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Загон <span>3D</span></h1>
+    <p>Закат над зимним лесом, в сарае уже горит свет, а олени Деда Мороза разбрелись кто куда. Поставь для них загон: одну замкнутую изгородь от столбика к столбику.</p>
+    <p>Число в клетке говорит, сколько её сторон огорожено — от 0 до 3. Изгородь нигде не ветвится, не пересекается и не обрывается. Когда загон готов, на нём загорается гирлянда и олени запрыгивают внутрь. Уровни и рекорды общие с обычной игрой Загон.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Ставить изгородь ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Веди пальцем или мышкой по столбикам — ставится изгородь, проведи по ней ещё раз — уберёшь · нажми между столбиками: изгородь → крестик «тут нет» → пусто · Z — назад · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const sizeFor = (lv) => lv <= 2 ? 5 : lv <= 5 ? 6 : lv <= 9 ? 7 : lv <= 14 ? 8 : lv <= 20 ? 9 : 10;
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('zagon-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('zagon-level', 1) || 1);
+  let muted = store.get('zagon-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1; const cs = 1, gx = 0, gy = 0;
+  // clue: the number in every cell (-1 — none); sol: the answer's rails; fence: what the player set (0 — nothing, 1 — a rail, 2 — a cross «no rail here»)
+  let state = 'start', N = 5, clue = [], sol = [], fence = [], inside = [];
+  let time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, drag = null, undo = [], flashes = [], okT = [], deer = [];
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'square', v = 0.06, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function knock(f = 900, v = 0.2) {
+    // a wooden rail tapped into place
+    if (muted || !ac || state === 'start') return;
+    const d = 0.06, b = ac.createBuffer(1, ac.sampleRate * d, ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 4);
+    const s = ac.createBufferSource(), fl = ac.createBiquadFilter(), gn = ac.createGain(); fl.type = 'bandpass'; fl.frequency.value = f * (0.9 + Math.random() * 0.2); fl.Q.value = 3; gn.gain.value = v;
+    s.buffer = b; s.connect(fl).connect(gn).connect(ac.destination); s.start();
+    tone(f * 0.22, 0.07, 'triangle', 0.04, 0.8);
+  }
+  const sfx = {
+    rail: () => knock(900),
+    off: () => knock(600, 0.12),
+    cross: () => tone(1500, 0.04, 'sine', 0.025, 0.8),
+    bad: () => tone(170, 0.16, 'square', 0.03, 0.8),
+    ok: (k) => tone(880 * Math.pow(2, (k % 6) * 2 / 12), 0.08, 'sine', 0.03),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => { [0, 4, 7, 12, 9, 12, 16, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.05, 1, 0.05 + i * 0.08)); for (let k = 0; k < 8; k++) tone(2400 + (k % 2) * 300, 0.12, 'sine', 0.025, 1, 0.75 + k * 0.09); },
+  };
+
+  // ——— Levels: a pen grown cell by cell, its fence counted, then numbers taken away while the answer stays the only one ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  // edges: horizontal h(r, c) = r·N + c (r 0..N), vertical v(r, c) = HN + r·(N+1) + c (c 0..N); vertices (r, c) = r·(N+1) + c
+  let G = null;
+  function geom(n) {
+    if (G && G.n === n) return G;
+    const HN = (n + 1) * n, E = HN * 2, V = (n + 1) * (n + 1);
+    const hE = (r, c) => r * n + c, vE = (r, c) => HN + r * (n + 1) + c, vx = (r, c) => r * (n + 1) + c;
+    const cellE = [], vertE = [], edgeV = [], edgeC = [];
+    for (let k = 0; k < E; k++) edgeC.push([]);
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const es = [hE(r, c), hE(r + 1, c), vE(r, c), vE(r, c + 1)]; cellE.push(es); for (const e of es) edgeC[e].push(r * n + c); }
+    for (let r = 0; r <= n; r++) for (let c = 0; c <= n; c++) { const es = []; if (c > 0) es.push(hE(r, c - 1)); if (c < n) es.push(hE(r, c)); if (r > 0) es.push(vE(r - 1, c)); if (r < n) es.push(vE(r, c)); vertE.push(es); }
+    for (let r = 0; r <= n; r++) for (let c = 0; c < n; c++) edgeV[hE(r, c)] = [vx(r, c), vx(r, c + 1)];
+    for (let r = 0; r < n; r++) for (let c = 0; c <= n; c++) edgeV[vE(r, c)] = [vx(r, c), vx(r + 1, c)];
+    G = { n, HN, E, V, hE, vE, vx, cellE, vertE, edgeV, edgeC };
+    return G;
+  }
+  // counts the fences that fit the numbers (up to `limit`): every post has 0 or 2 rails, and they make one closed loop
+  let NODE_CAP = 1500;
+  function solve(n, clue, limit = 2) {
+    const { E, V, cellE, vertE, edgeV, edgeC } = geom(n), C = n * n;
+    let found = 0, nodes = 0, first = null;
+    const par = new Int32Array(V), sz = new Int32Array(V);
+    function find(x) { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; }
+    // narrows the unknown rails; returns 0 when stuck, 1 when it went fine, 2 when the loop is closed and complete
+    function narrow(val) {
+      let ch = true;
+      while (ch) {
+        ch = false;
+        for (let i = 0; i < C; i++) {
+          const q = clue[i]; if (q < 0) continue;
+          let on = 0, un = 0; for (const e of cellE[i]) { if (val[e] === 1) on++; else if (val[e] < 0) un++; }
+          if (on > q || on + un < q) return 0;
+          if (un && (on === q || on + un === q)) { const v = on === q ? 0 : 1; for (const e of cellE[i]) if (val[e] < 0) val[e] = v; ch = true; }
+        }
+        for (let p = 0; p < V; p++) {
+          let on = 0, un = 0, u = -1; for (const e of vertE[p]) { if (val[e] === 1) on++; else if (val[e] < 0) { un++; u = e; } }
+          if (on > 2 || (on === 1 && un === 0)) return 0;
+          if (!un) continue;
+          if (on === 2) { for (const e of vertE[p]) if (val[e] < 0) val[e] = 0; ch = true; }
+          else if (un === 1) { val[u] = on === 1 ? 1 : 0; ch = true; }
+        }
+        if (ch) continue;
+        // no rail may close a small loop while other rails are left outside it
+        for (let p = 0; p < V; p++) { par[p] = p; sz[p] = 0; }
+        let total = 0;
+        for (let e = 0; e < E; e++) if (val[e] === 1) { total++; const a = find(edgeV[e][0]), b = find(edgeV[e][1]); if (a !== b) { par[a] = b; sz[b] += sz[a] + 1; } else sz[a]++; }
+        for (let e = 0; e < E; e++) {
+          if (val[e] >= 0) continue;
+          const a = find(edgeV[e][0]);
+          if (a === find(edgeV[e][1]) && sz[a] < total) { val[e] = 0; ch = true; }
+        }
+        if (ch) continue;
+        // a closed loop already: it must be the whole fence
+        const open = new Uint8Array(V);
+        for (let p = 0; p < V; p++) if (deg(val, p) === 1) open[find(p)] = 1;
+        for (let p = 0; p < V; p++) {
+          if (par[p] !== p || !sz[p] || open[p]) continue;
+          if (sz[p] < total) return 0;
+          for (let f = 0; f < E; f++) if (val[f] < 0) val[f] = 0;
+          for (let i = 0; i < C; i++) { if (clue[i] < 0) continue; let on = 0; for (const f of cellE[i]) if (val[f] === 1) on++; if (on !== clue[i]) return 0; }
+          return 2;
+        }
+      }
+      return 1;
+    }
+    const deg = (val, p) => { let on = 0; for (const e of vertE[p]) if (val[e] === 1) on++; return on; };
+    function rec(val) {
+      if (found >= limit || ++nodes > NODE_CAP) return;
+      const r = narrow(val);
+      if (r === 0) return;
+      if (r === 2) { found++; if (!first) first = Array.from(val); return; }
+      // branch on a rail that carries on a loose end of the fence, else next to a number
+      let pick = -1;
+      for (let e = 0; e < E && pick < 0; e++) if (val[e] < 0 && (deg(val, edgeV[e][0]) === 1 || deg(val, edgeV[e][1]) === 1)) pick = e;
+      if (pick < 0) { let bw = 9; for (let i = 0; i < C; i++) if (clue[i] >= 0) { let un = 0, u = -1; for (const e of cellE[i]) if (val[e] < 0) { un++; u = e; } if (un && un < bw) { bw = un; pick = u; } } }
+      if (pick < 0) for (let e = 0; e < E; e++) if (val[e] < 0) { pick = e; break; }
+      if (pick < 0) return;
+      for (const v of [1, 0]) { const v2 = val.slice(); v2[pick] = v; rec(v2); if (found >= limit) return; }
+    }
+    rec(new Int8Array(E).fill(-1));
+    return { found: nodes > NODE_CAP ? limit : found, first, nodes };
+  }
+  const genStats = { tries: 0, nodes: 0, ms: 0 };
+  function generate(n, seed) {
+    const R = rng(seed), t0 = Date.now(); genStats.tries = 0; genStats.nodes = 0;
+    const { cellE, edgeC, E } = geom(n), C = n * n;
+    for (let tries = 0; tries < 60; tries++) {
+      genStats.tries++;
+      // the pen: one blob of cells with no holes and no corners touching
+      const inn = new Uint8Array(C), want = Math.round(C * (0.48 + R() * 0.1));
+      const at = (r, c) => (r < 0 || c < 0 || r >= n || c >= n ? 0 : inn[r * n + c]);
+      const pinch = (r, c) => { const a = at(r - 1, c - 1), b = at(r - 1, c), d = at(r, c - 1), e = at(r, c); return a === e && b === d && a !== b; };
+      function holesFree() {
+        const seen = new Uint8Array(C), st = [];
+        for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if ((r === 0 || c === 0 || r === n - 1 || c === n - 1) && !inn[r * n + c] && !seen[r * n + c]) { seen[r * n + c] = 1; st.push(r * n + c); }
+        while (st.length) { const i = st.pop(), r = Math.floor(i / n), c = i % n; for (const [dr, dc] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) { const rr = r + dr, cc = c + dc; if (rr < 0 || cc < 0 || rr >= n || cc >= n) continue; const j = rr * n + cc; if (!inn[j] && !seen[j]) { seen[j] = 1; st.push(j); } } }
+        for (let i = 0; i < C; i++) if (!inn[i] && !seen[i]) return false;
+        return true;
+      }
+      inn[Math.floor(R() * C)] = 1; let cnt = 1, stuck = 0;
+      while (cnt < want && stuck < 400) {
+        const fr = [];
+        for (let i = 0; i < C; i++) if (!inn[i]) { const r = Math.floor(i / n), c = i % n, k = at(r - 1, c) + at(r + 1, c) + at(r, c - 1) + at(r, c + 1); if (k) fr.push([i, k]); }
+        // cells with fewer pen neighbours first: the pen grows thin arms and the fence winds
+        let sum = 0; for (const f of fr) sum += f[2] = 1 / (f[1] * f[1] * f[1]);
+        let x = R() * sum, i = fr[0][0]; for (const f of fr) { x -= f[2]; if (x <= 0) { i = f[0]; break; } }
+        const r = Math.floor(i / n), c = i % n;
+        inn[i] = 1;
+        if (pinch(r, c) || pinch(r, c + 1) || pinch(r + 1, c) || pinch(r + 1, c + 1) || !holesFree()) { inn[i] = 0; stuck++; continue; }
+        cnt++;
+      }
+      if (cnt < want) continue;
+      const sol = new Int8Array(E);
+      for (let e = 0; e < E; e++) { const cs = edgeC[e]; const a = inn[cs[0]], b = cs.length > 1 ? inn[cs[1]] : 0; sol[e] = a !== b ? 1 : 0; }
+      const clue = new Int8Array(C); for (let i = 0; i < C; i++) { let s = 0; for (const e of cellE[i]) s += sol[e]; clue[i] = s; }
+      // take numbers away in a random order, keeping only what is needed for one answer
+      const order = Array.from({ length: C }, (_, i) => i); for (let i = C - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+      for (const i of order) { const keep = clue[i]; clue[i] = -1; const res = solve(n, clue, 2); genStats.nodes += res.nodes; if (res.found !== 1) clue[i] = keep; }
+      genStats.ms = Date.now() - t0;
+      return { clue: Array.from(clue), sol: Array.from(sol), inn: Array.from(inn) };
+    }
+    return null;
+  }
+  function load(lv) {
+    cur = lv; store.set('zagon-level', lv); N = sizeFor(lv); geom(N);
+    let lvl = null; for (let k = 0; !lvl && k < 20; k++) lvl = generate(N, lv * 7919 + 101 + k * 31);
+    clue = lvl.clue; sol = lvl.sol; inside = lvl.inn;
+    fence = new Array(G.E).fill(0); okT = clue.map(() => 0);
+    undo = []; hints = 0; played = 0; won = 0; parts = []; drag = null; flashes = []; deer = [];
+    state = 'play'; $('win').hidden = true; layout(); updateBar();
+    if (lv === 1) say('Огороди загон', '#ffffff', 'веди по столбикам — встанет изгородь');
+    else if (sizeFor(lv) !== sizeFor(lv - 1)) say('Поле выросло', '#ffd23f', `${N}×${N}`);
+    else msg = null;
+  }
+  function layout() { buildBoard(); }
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const postXY = (p) => [p % (N + 1), Math.floor(p / (N + 1))];
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  const railsAt = (i) => { let s = 0; for (const e of G.cellE[i]) if (fence[e] === 1) s++; return s; };
+  const postDeg = (p) => { let s = 0; for (const e of G.vertE[p]) if (fence[e] === 1) s++; return s; };
+  // one closed loop, every number met
+  function solved() {
+    let total = 0, start = -1;
+    for (let e = 0; e < G.E; e++) if (fence[e] === 1) { total++; if (start < 0) start = e; }
+    if (!total) return false;
+    for (let i = 0; i < clue.length; i++) if (clue[i] >= 0 && railsAt(i) !== clue[i]) return false;
+    for (let p = 0; p < G.V; p++) { const d = postDeg(p); if (d !== 0 && d !== 2) return false; }
+    // walk the loop from the first rail and count the rails on the way
+    let prev = start, p = G.edgeV[start][1], steps = 1;
+    while (p !== G.edgeV[start][0] && steps <= total) { const e = G.vertE[p].find((f) => fence[f] === 1 && f !== prev); prev = e; p = G.edgeV[e][0] === p ? G.edgeV[e][1] : G.edgeV[e][0]; steps++; }
+    return steps === total;
+  }
+  function numbersMet() { for (let i = 0; i < clue.length; i++) if (clue[i] >= 0 && railsAt(i) !== clue[i]) return false; return true; }
+  // sets one rail; the gesture's changes go to the undo list together
+  function setRail(k, v, group) {
+    if (state !== 'play' || fence[k] === v) return false;
+    const before = clue.map((q, i) => q >= 0 && railsAt(i) === q);
+    if (group) group.push([k, fence[k]]);
+    fence[k] = v;
+    if (v === 1) { const [a, b] = G.edgeV[k], [x0, y0] = postXY(a), [x1, y1] = postXY(b); for (let s = 0; s < 6; s++) { const t = s / 5; parts.push({ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, h: 0.1, vx: (Math.random() - 0.5) * 1.2, vy: (Math.random() - 0.5) * 1.2, vh: 0.6 + Math.random(), t: 0, life: 0.5 }); } }
+    let lit = -1; clue.forEach((q, i) => { if (q >= 0 && railsAt(i) === q && !before[i]) { okT[i] = 1; lit = i; } });
+    return lit;
+  }
+  function after(lit, quiet) {
+    if (lit >= 0 && !quiet) sfx.ok(lit);
+    updateBar();
+    if (solved()) win();
+    else if (!quiet && numbersMet() && fence.some((v) => v === 1)) say('Изгородь должна быть одна', '#ffd23f', 'замкнутая, без развилок и обрывов');
+  }
+  function cycleRail(k) {
+    const grp = [], nv = (fence[k] + 1) % 3, lit = setRail(k, nv, grp);
+    if (!grp.length) return;
+    undo.push(grp); if (nv === 1) sfx.rail(); else if (nv === 2) sfx.cross(); else sfx.off();
+    after(lit);
+  }
+  function undoMove() {
+    const grp = undo.pop(); if (!grp) return;
+    for (let k = grp.length - 1; k >= 0; k--) setRail(grp[k][0], grp[k][1]);
+    sfx.off(); after(-1, true);
+  }
+  function hint() {
+    if (state !== 'play') return;
+    // first take back a wrong rail, then a cross where a rail belongs, then lay a rail the answer needs — next to the fence already standing
+    let k = fence.findIndex((v, i) => v === 1 && !sol[i]);
+    if (k < 0) k = fence.findIndex((v, i) => v === 2 && sol[i]);
+    if (k < 0) {
+      const todo = []; for (let e = 0; e < G.E; e++) if (sol[e] && fence[e] !== 1) todo.push(e);
+      const score = (e) => postDeg(G.edgeV[e][0]) + postDeg(G.edgeV[e][1]) + (G.edgeC[e].some((i) => clue[i] >= 0) ? 0.5 : 0);
+      todo.sort((p, q) => score(q) - score(p)); k = todo[0];
+    }
+    if (k === undefined || k < 0) return;
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    const grp = []; const lit = setRail(k, sol[k] ? 1 : 0, grp); if (grp.length) undo.push(grp);
+    flashes.push({ k, t: 0 }); after(lit, true);
+  }
+  const par = () => [Math.round(N * N * 1.6 + 20), Math.round(N * N * 4.5 + 60)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; drag = null; msg = null;
+    // the crosses go away and the deer walk into the pen
+    for (let e = 0; e < G.E; e++) if (fence[e] === 2) fence[e] = 0;
+    const R = rng(cur * 31 + 7), cells = inside.map((v, i) => (v ? i : -1)).filter((i) => i >= 0);
+    for (let i = cells.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [cells[i], cells[j]] = [cells[j], cells[i]]; }
+    deer = cells.slice(0, Math.max(2, Math.round(cells.length / 4))).map((i, k) => ({ i, d: 0.25 + k * 0.18, f: R() < 0.5 ? 1 : -1 }));
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('zagon-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — все олени дома!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 2000);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    if (state === 'play' && fence.some(Boolean)) played += dt;
+    if (state === 'won') won += dt;
+    for (let i = 0; i < okT.length; i++) okT[i] = Math.max(0, okT[i] - dt * 2.5);
+    for (const f of flashes) f.t += dt; while (flashes.length && flashes[0].t > 1.2) flashes.shift();
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.h = Math.max(0, p.h + p.vh * dt); p.vh -= 4 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— 3D ———
+  // the field lies on the ground in cell units: post (r, c) stands at x = c − N/2, z = r − N/2; the logic's postXY gives the same units
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Поставь изгородь в обычной игре.</p><a class="play" style="text-decoration:none;display:block" href="../../zagon/">Обычный Загон ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene(); scene.fog = new THREE.Fog('#8f6fae', 24, 62);
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  scene.background = canvasTex(8, 256, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#1a1c48'); gr.addColorStop(0.45, '#4a3a86'); gr.addColorStop(0.75, '#a86f9e'); gr.addColorStop(1, '#f0a98a'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
+  scene.add(new THREE.HemisphereLight('#d6dcff', '#7a6a9a', 0.72));
+  const sun = new THREE.DirectionalLight('#ffdcb8', 0.66); sun.position.set(-8, 13, -5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+  { const s = sun.shadow.camera; s.left = -10; s.right = 10; s.top = 10; s.bottom = -10; s.near = 1; s.far = 40; } sun.shadow.bias = -0.0012; scene.add(sun); scene.add(sun.target);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const sphG = new THREE.SphereGeometry(1, 14, 10), boxG = new THREE.BoxGeometry(1, 1, 1), cylG = new THREE.CylinderGeometry(1, 1, 1, 10), coneG = new THREE.ConeGeometry(1, 1, 10), planeG = new THREE.PlaneGeometry(1, 1);
+  const part = (geo, mat, sx, sy, sz, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; return m; };
+  const FY = 0.08; // the top of the snow field
+  const glowTex = canvasTex(64, 64, (c, w, h) => { const gr = c.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#ffffffff'); gr.addColorStop(0.3, '#ffe3a0aa'); gr.addColorStop(1, '#ffd27a00'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  const plainM = M('#c9cdf0'), fieldM = M('#f6f7ff'), snowM = M('#ffffff', { emissive: '#4a4a88', emissiveIntensity: 0.18 }), firM = [M('#1f5248'), M('#28655a')];
+  const woodM = M('#9a6238'), woodDarkM = M('#63391f'), dullM = M('#a7adcf'), redM = M('#d8343f'), goldM = M('#f2b53a'), litM = new THREE.MeshBasicMaterial({ color: '#ffd27a' });
+
+  function fir3(x, z, s, k) {
+    const f = new THREE.Group();
+    f.add(part(cylG, woodDarkM, 0.08 * s, 0.4 * s, 0.08 * s, 0, 0.2 * s, 0, false));
+    for (let n = 0; n < 3; n++) {
+      f.add(part(coneG, firM[(n + k) % 2], (0.62 - n * 0.15) * s, 0.75 * s, (0.62 - n * 0.15) * s, 0, (0.55 + n * 0.42) * s, 0));
+      f.add(part(coneG, snowM, (0.3 - n * 0.07) * s, 0.22 * s, (0.3 - n * 0.07) * s, 0, (0.82 + n * 0.42) * s, 0, false));
+    }
+    f.position.set(x, 0, z); f.rotation.y = hash(k * 7) * 6; return f;
+  }
+  // a gable prism: the only roof shape that stands the right way up
+  function roofGeo(w, h, d) { const sh = new THREE.Shape(); sh.moveTo(-w / 2, 0); sh.lineTo(0, h); sh.lineTo(w / 2, 0); sh.closePath(); const gm = new THREE.ExtrudeGeometry(sh, { depth: d, bevelEnabled: false }); gm.translate(0, 0, -d / 2); return gm; }
+  // one reindeer out of simple shapes, about a cell long, looking along +x
+  const furM = M('#9a6a44'), furLightM = M('#d9bb95'), hoofM = M('#3a261c'), noseM = M('#e0303f', { emissive: '#e0303f', emissiveIntensity: 0.6 }), eyeM = M('#1a1220');
+  function deer3() {
+    const d = new THREE.Group(), legs = [];
+    d.add(part(sphG, furM, 0.25, 0.145, 0.135, 0, 0.36, 0)); d.add(part(sphG, furLightM, 0.19, 0.1, 0.1, 0.01, 0.315, 0, false));
+    for (const [x, z] of [[-0.15, -0.07], [-0.15, 0.07], [0.15, -0.07], [0.15, 0.07]]) { const l = new THREE.Group(); l.position.set(x, 0.3, z); l.add(part(cylG, furM, 0.026, 0.25, 0.026, 0, -0.125, 0)); l.add(part(cylG, hoofM, 0.032, 0.05, 0.032, 0, -0.27, 0, false)); d.add(l); legs.push(l); }
+    const neck = part(cylG, furLightM, 0.065, 0.26, 0.065, 0.24, 0.47, 0); neck.rotation.z = -0.6; d.add(neck);
+    d.add(part(cylG, redM, 0.085, 0.035, 0.085, 0.215, 0.44, 0, false)); d.children[d.children.length - 1].rotation.z = -0.6; d.add(part(sphG, goldM, 0.028, 0.028, 0.028, 0.27, 0.37, 0, false));
+    const head = new THREE.Group(); head.position.set(0.32, 0.58, 0);
+    head.add(part(sphG, furM, 0.115, 0.08, 0.075, 0.03, 0, 0)); head.add(part(sphG, furLightM, 0.06, 0.052, 0.055, 0.12, -0.02, 0, false)); head.add(part(sphG, noseM, 0.026, 0.026, 0.026, 0.18, 0, 0, false));
+    for (const k of [-1, 1]) {
+      head.add(part(sphG, eyeM, 0.015, 0.018, 0.015, 0.075, 0.03, k * 0.062, false));
+      const ear = part(sphG, furM, 0.02, 0.05, 0.03, -0.05, 0.06, k * 0.085, false); ear.rotation.x = k * 0.9; head.add(ear);
+      // antlers: a beam with two tines
+      const an = new THREE.Group(); an.position.set(-0.03, 0.07, k * 0.04); an.rotation.x = k * 0.45; an.rotation.z = 0.25;
+      an.add(part(cylG, furLightM, 0.014, 0.26, 0.014, 0, 0.13, 0)); for (const [y, r] of [[0.12, -0.9], [0.19, 0.8]]) { const t = part(cylG, furLightM, 0.011, 0.12, 0.011, r < 0 ? 0.045 : -0.04, y + 0.035, 0); t.rotation.z = r; an.add(t); }
+      head.add(an);
+    }
+    d.add(head); d.add(part(sphG, snowM, 0.05, 0.045, 0.035, -0.26, 0.4, 0, false));
+    d.userData = { legs, head }; return d;
+  }
+  // the world round the field, built once
+  {
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), plainM); ground.rotation.x = -Math.PI / 2; ground.position.y = -0.01; ground.receiveShadow = true; scene.add(ground);
+    for (let k = 0; k < 14; k++) { const a = Math.PI * (0.02 + k / 14 * 0.96), d = 30 + hash(k) * 12; scene.add(part(sphG, plainM, 9 + hash(k * 3) * 6, 2.4 + hash(k * 5) * 3, 6, Math.cos(a) * d, -0.6, -Math.sin(a) * d, false)); }
+    for (let k = 0; k < 120; k++) { const a = (k / 120) * Math.PI * 2 + hash(k) * 0.05, d = 12.5 + hash(k * 3) * 14; scene.add(fir3(Math.cos(a) * d, Math.sin(a) * d - 2, 1 + hash(k * 5) * 1.4, k)); }
+  }
+  // the barn and the sleigh stand at the edge of the field and move out when it grows
+  const barn = new THREE.Group(); {
+    barn.add(part(boxG, M('#a03c38'), 1.7, 1, 1.3, 0, 0.5, 0)); for (let k = -3; k <= 3; k++) barn.add(part(boxG, M('#842e2c'), 0.03, 0.98, 0.02, k * 0.24, 0.5, 0.655, false));
+    const r = new THREE.Mesh(roofGeo(1.5, 0.62, 1.95), woodDarkM), s = new THREE.Mesh(roofGeo(1.66, 0.66, 2.05), snowM); r.rotation.y = s.rotation.y = Math.PI / 2; r.position.y = 1; s.position.y = 1.05; r.castShadow = s.castShadow = true; barn.add(r, s);
+    barn.add(part(boxG, M('#f4e3c6'), 0.62, 0.74, 0.04, 0, 0.37, 0.66, false)); barn.add(part(boxG, litM, 0.5, 0.64, 0.05, 0, 0.32, 0.665, false));
+    for (const k of [-1, 1]) { barn.add(part(boxG, M('#f4e3c6'), 0.3, 0.3, 0.04, k * 0.58, 0.58, 0.66, false)); barn.add(part(boxG, litM, 0.22, 0.22, 0.05, k * 0.58, 0.58, 0.665, false)); }
+    const spill = new THREE.Mesh(planeG, new THREE.MeshBasicMaterial({ map: glowTex, color: '#ffb860', transparent: true, depthWrite: false, opacity: 0.6 })); spill.rotation.x = -Math.PI / 2; spill.scale.set(2.2, 1.7, 1); spill.position.set(0, 0.01, 1.2); barn.add(spill); scene.add(barn);
+  }
+  const sleigh = new THREE.Group(); {
+    sleigh.add(part(boxG, redM, 1, 0.3, 0.52, 0, 0.36, 0)); sleigh.add(part(boxG, redM, 0.1, 0.5, 0.52, -0.5, 0.56, 0)); const f = part(cylG, redM, 0.17, 0.52, 0.17, 0.5, 0.44, 0); f.rotation.x = Math.PI / 2; sleigh.add(f);
+    sleigh.add(part(boxG, goldM, 1.02, 0.04, 0.54, 0, 0.52, 0, false));
+    for (const k of [-1, 1]) { sleigh.add(part(boxG, goldM, 1.35, 0.04, 0.04, 0.05, 0.06, k * 0.22)); for (const x of [-0.35, 0.35]) sleigh.add(part(cylG, goldM, 0.018, 0.18, 0.018, x, 0.14, k * 0.22, false)); }
+    sleigh.add(part(sphG, M('#2f8a5a'), 0.3, 0.32, 0.24, -0.18, 0.66, 0)); sleigh.add(part(boxG, M('#3f7fe0'), 0.22, 0.22, 0.22, 0.22, 0.62, 0.06)); sleigh.add(part(boxG, M('#ffffff'), 0.05, 0.225, 0.225, 0.22, 0.62, 0.06, false)); scene.add(sleigh);
+  }
+  const flakes = (() => { const gm = new THREE.BufferGeometry(), fp = new Float32Array(800 * 3); for (let k = 0; k < 800; k++) { fp[k * 3] = (Math.random() - 0.5) * 30; fp[k * 3 + 1] = Math.random() * 14; fp[k * 3 + 2] = (Math.random() - 0.5) * 30; } gm.setAttribute('position', new THREE.BufferAttribute(fp, 3)); const p = new THREE.Points(gm, new THREE.PointsMaterial({ color: '#ffffff', size: 0.06, transparent: true, opacity: 0.85 })); scene.add(p); return p; })();
+
+  // the parts that follow the level; the materials and shapes are shared, so a new level only makes new meshes
+  const numTex = [0, 1, 2, 3].map((n) => canvasTex(128, 128, (c) => { c.fillStyle = '#ffffff'; c.font = '800 104px Manrope, system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(n, 64, 70); }));
+  // the digits are painted again once the site's font has come
+  if (document.fonts && document.fonts.load) document.fonts.load('800 104px Manrope').then(() => numTex.forEach((t, n) => { const c = t.image.getContext('2d'); c.clearRect(0, 0, 128, 128); c.fillText(n, 64, 70); t.needsUpdate = true; })).catch(() => {});
+  const numM = [['#26306a', '#1f8f58', '#e0203a']][0].map((col) => numTex.map((map) => new THREE.MeshBasicMaterial({ map, color: col, transparent: true, depthWrite: false })));
+  const hayM = M('#f0d592', { transparent: true, opacity: 0 }), crossM = M('#7a8cd0');
+  const lampM = ['#ff5a6e', '#ffd23f', '#5df2a5'].map((c) => new THREE.MeshBasicMaterial({ color: c }));
+  const board = new THREE.Group(); scene.add(board);
+  let nums = [], posts = [], railsV = [], shownV = [], rise = [], hay = [], herd = [], draft = null, draftKey = '', flashM = null;
+  const px3 = (p) => (p % (N + 1)) - N / 2, pz3 = (p) => Math.floor(p / (N + 1)) - N / 2;
+  function buildBoard() {
+    if (!G || G.n !== N) geom(N);
+    while (board.children.length) board.remove(board.children[0]);
+    const E = N / 2;
+    board.add(part(boxG, fieldM, N + 0.7, FY, N + 0.7, 0, FY / 2, 0, false));
+    for (let k = 0; k < N * 5; k++) {
+      const side = k % 4, t = (hash(k * 11) - 0.5) * (N + 1), off = E + 0.75 + hash(k * 5) * 0.5; if (hash(k * 9) < 0.35) continue;
+      const [x, z] = side === 0 ? [t, -off] : side === 1 ? [off, t] : side === 2 ? [t, off + 0.3] : [-off, t];
+      if (hash(k * 13) < 0.45) board.add(part(sphG, snowM, 0.25 + hash(k) * 0.2, 0.12, 0.2, x, 0.02, z, false)); else board.add(fir3(x, z, (side === 2 ? 0.28 : 0.42) + hash(k * 3) * 0.2, k));
+    }
+    barn.position.set(-E - 2.3, 0, -E * 0.55); barn.rotation.y = 0.5; sleigh.position.set(E + 1.9, 0, -E * 0.45); sleigh.rotation.y = -0.6;
+    nums = clue.map((q, i) => { if (q < 0) return null; const m = new THREE.Mesh(planeG, numM[0][q]); m.rotation.x = -Math.PI / 2; m.scale.set(0.74, 0.74, 1); m.position.set((i % N) - E + 0.5, FY + 0.012, Math.floor(i / N) - E + 0.53); board.add(m); return m; });
+    hay = inside.map((v, i) => { if (!v) return null; const m = new THREE.Mesh(planeG, hayM); m.rotation.x = -Math.PI / 2; m.position.set((i % N) - E + 0.5, FY + 0.005, Math.floor(i / N) - E + 0.5); m.receiveShadow = true; m.visible = false; board.add(m); return m; });
+    posts = [];
+    for (let p = 0; p < G.V; p++) { const o = new THREE.Group(); o.position.set(px3(p), FY, pz3(p)); const stem = part(cylG, dullM, 0.045, 0.14, 0.045, 0, 0.07, 0), cap = part(sphG, snowM, 0.055, 0.035, 0.055, 0, 0.145, 0, false); o.add(stem, cap); board.add(o); posts.push({ o, stem, cap, look: -1 }); }
+    railsV = new Array(G.E).fill(null); shownV = new Array(G.E).fill(0); rise = new Array(G.E).fill(1); herd = []; draft = null; draftKey = ''; flashM = null;
+    fitCamera();
+  }
+  // a rail: two wooden bars with snow on the upper one; `mat` paints it all in one colour for the draft
+  function makeRail(e, mat) {
+    const [a, b] = G.edgeV[e], o = new THREE.Group(); o.position.set((px3(a) + px3(b)) / 2, FY, (pz3(a) + pz3(b)) / 2); if (px3(a) === px3(b)) o.rotation.y = Math.PI / 2;
+    o.add(part(boxG, mat || woodM, 1, 0.05, 0.075, 0, 0.1, 0, !mat)); o.add(part(boxG, mat || woodM, 1, 0.055, 0.1, 0, 0.2, 0, !mat));
+    if (!mat) { o.add(part(boxG, snowM, 0.34, 0.022, 0.05, -0.22, 0.237, -0.012, false)); o.add(part(boxG, snowM, 0.26, 0.02, 0.045, 0.2, 0.236, -0.01, false)); const slat = part(boxG, woodDarkM, 0.045, 0.2, 0.035, 0, 0.13, 0.03); o.add(slat); }
+    return o;
+  }
+  function makeCross(e) {
+    const [a, b] = G.edgeV[e], o = new THREE.Group(); o.position.set((px3(a) + px3(b)) / 2, FY + 0.012, (pz3(a) + pz3(b)) / 2);
+    for (const k of [-1, 1]) { const m = part(boxG, crossM, 0.22, 0.014, 0.04, 0, 0, 0, false); m.rotation.y = k * Math.PI / 4; o.add(m); } return o;
+  }
+  function syncFence(dt) {
+    for (let e = 0; e < G.E; e++) {
+      if (shownV[e] !== fence[e]) {
+        if (railsV[e]) board.remove(railsV[e]); railsV[e] = fence[e] === 1 ? makeRail(e) : fence[e] === 2 ? makeCross(e) : null; if (railsV[e]) board.add(railsV[e]); shownV[e] = fence[e]; rise[e] = 0;
+      }
+      // a new rail drops into place
+      if (railsV[e] && rise[e] < 1) { rise[e] = Math.min(1, rise[e] + dt * 6); const t = 1 - rise[e]; railsV[e].position.y = FY + (fence[e] === 2 ? 0.012 : 0) + t * t * 0.35; }
+      // the garland on the finished fence
+      if (state === 'won' && fence[e] === 1 && railsV[e]) { const r = railsV[e]; if (!r.userData.lamps) r.userData.lamps = [-0.3, 0, 0.3].map((x, s) => { const m = part(sphG, lampM[s], 0.042, 0.042, 0.042, x, 0.16, 0.05, false); r.add(m); return m; }); r.userData.lamps.forEach((m, s) => { m.material = lampM[Math.floor(won * 3 + e + s) % 3]; }); }
+    }
+    posts.forEach((q, p) => {
+      const d = postDeg(p), look = d > 2 ? 2 : d ? 1 : 0; if (q.look === look) return; q.look = look;
+      const h = look ? 0.3 : 0.14, w = look ? 0.065 : 0.045; q.stem.material = look === 2 ? redM : look ? woodDarkM : dullM; q.stem.scale.set(w, h, w); q.stem.position.y = h / 2; q.cap.scale.set(w * 1.25, 0.04, w * 1.25); q.cap.position.y = h + 0.005;
+    });
+    nums.forEach((m, i) => { if (!m) return; const n = railsAt(i), s = 0.74 * (1 + okT[i] * 0.25); m.material = numM[n > clue[i] ? 2 : n === clue[i] ? 1 : 0][clue[i]]; m.scale.set(s, s, 1); });
+    const k = drag && drag.p >= 0 ? `p${drag.p}` : ''; if (k !== draftKey) { if (draft) board.remove(draft); draft = null; draftKey = k; if (k) { draft = new THREE.Mesh(ringG, ringM); draft.rotation.x = -Math.PI / 2; draft.position.set(px3(drag.p), FY + 0.02, pz3(drag.p)); board.add(draft); } }
+    const f = flashes.length ? flashes[flashes.length - 1] : null;
+    if (f && !flashM) { flashM = makeRail(f.k, flashMat); flashM.scale.set(1, 1.15, 2.4); flashM.userData.k = f.k; board.add(flashM); }
+    if (flashM && (!f || flashM.userData.k !== f.k)) { board.remove(flashM); flashM = null; } else if (flashM) flashMat.opacity = 0.75 * (1 - f.t / 1.2);
+  }
+  const ringG = new THREE.RingGeometry(0.16, 0.21, 28), ringM = new THREE.MeshBasicMaterial({ color: '#ffd23f', side: THREE.DoubleSide }), flashMat = new THREE.MeshBasicMaterial({ color: '#ffd23f', transparent: true, depthWrite: false });
+  function syncDeer() {
+    const on = state === 'won'; hayM.opacity = on ? Math.min(0.95, won * 2) : 0; for (const m of hay) if (m) m.visible = on;
+    if (!on) { if (herd.length) { for (const h of herd) board.remove(h); herd = []; } return; }
+    if (!herd.length) herd = deer.map((d) => { const o = deer3(); o.rotation.y = d.f > 0 ? -0.4 : Math.PI + 0.4; o.visible = false; board.add(o); return o; });
+    // they hop over the fence one by one, then nod
+    deer.forEach((d, k) => {
+      const o = herd[k], t = Math.min(1, Math.max(0, (won - d.d) * 1.6)), x = (d.i % N) - N / 2 + 0.5, z = Math.floor(d.i / N) - N / 2 + 0.5; o.visible = t > 0; if (t <= 0) return;
+      const run = 1 - t, go = t < 1 ? Math.sin(won * 22 + k) * 0.7 : 0; o.position.set(x - d.f * run * 1.3, FY + Math.sin(t * Math.PI) * 0.6, z - run * 0.3);
+      o.userData.legs.forEach((l, n) => { l.rotation.z = go * (n % 2 ? 1 : -1); }); o.userData.head.rotation.z = t < 1 ? 0 : Math.sin(won * 3 + d.i) * 0.18 - 0.05; o.scale.setScalar(Math.min(1, t * 3));
+    });
+  }
+  const ndc = new THREE.Vector2(), ray3 = new THREE.Raycaster(), fieldP = new THREE.Plane(new THREE.Vector3(0, 1, 0), -FY), hitP = new THREE.Vector3(), v3 = new THREE.Vector3();
+  // the point on the snow under the finger, in cell units — the same units the 2D logic uses
+  function groundAt(px, py) { ndc.set(px / W * 2 - 1, -(py / H) * 2 + 1); ray3.setFromCamera(ndc, camera); return ray3.ray.intersectPlane(fieldP, hitP) ? [hitP.x + N / 2, hitP.z + N / 2] : [-99, -99]; }
+  function scr(x, y, z) { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; }
+  const camT = new THREE.Vector3(), camBase = new THREE.Vector3();
+  function fitCamera() {
+    if (!W) return;
+    const top = (W < 560 ? 132 : 84) / H, bottom = 84 / H, E = N / 2 + 0.25;
+    camera.aspect = W / H; camera.fov = H > W ? 50 : 38; camera.updateProjectionMatrix();
+    const pts = [[-E, 0, -E], [E, 0, -E], [-E, 0, E], [E, 0, E], [-E, 0.4, -E], [E, 0.4, -E]];
+    for (let d = 3; d < 160; d += 0.1) {
+      // the view is moved along the field so it sits in the free part of the screen, between the title and the buttons
+      const z = (bottom - top) * d * 0.3; camT.set(0, 0, z); camera.position.set(0, d * 0.83, d * 0.56 + z); camera.lookAt(camT); camera.updateMatrixWorld();
+      let ok = true; for (const [x, y, zz] of pts) { v3.set(x, y, zz).project(camera); if (Math.abs(v3.x) > 0.95 || v3.y > 1 - top * 2 || v3.y < -1 + bottom * 2) { ok = false; break; } }
+      if (ok) break;
+    }
+    camBase.copy(camera.position);
+  }
+  const MAXP = 300, pPos = new Float32Array(MAXP * 3), pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+  const kicked = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: '#ffffff', size: 0.07, transparent: true })); kicked.frustumCulled = false; scene.add(kicked);
+  function draw(dt = 0.016) {
+    camera.position.set(camBase.x + Math.sin(time * 0.21) * 0.2, camBase.y, camBase.z + Math.sin(time * 0.17) * 0.12); camera.lookAt(camT); camera.updateMatrixWorld();
+    syncFence(dt); syncDeer();
+    { const a = flakes.geometry.attributes.position; for (let k = 0; k < a.count; k++) { let y = a.getY(k) - dt * (0.45 + (k % 4) * 0.18); if (y < 0) y += 14; a.setY(k, y); a.setX(k, a.getX(k) + Math.sin(time + k) * dt * 0.1); } a.needsUpdate = true; }
+    let pc = 0; for (const p of parts) { if (pc >= MAXP) break; pPos[pc * 3] = p.x - N / 2; pPos[pc * 3 + 1] = FY + p.h; pPos[pc * 3 + 2] = p.y - N / 2; pc++; }
+    pGeo.setDrawRange(0, pc); pGeo.attributes.position.needsUpdate = true;
+    renderer.render(scene, camera);
+    // the overlay: the title and messages
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (state === 'start') return;
+    if (state === 'won') { g.font = '18px system-ui'; g.textAlign = 'center'; for (let i = 0; i < 20; i++) { const x = (i * 97) % W, y = ((i * 53 + won * (60 + (i % 4) * 20)) % (H + 40)) - 20; g.globalAlpha = Math.min(1, won); g.fillStyle = ['#ffd23f', '#ff8a8a', '#a8d8ff', '#5df2a5'][i % 4]; g.fillText(['✦', '❄', '★'][i % 3], x + Math.sin(won + i) * 12, y); } g.globalAlpha = 1; }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000c'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '', all = clue.filter((q) => q >= 0).length, met = clue.filter((q, i) => q >= 0 && railsAt(i) === q).length;
+    g.fillText(`🦌 ${N}×${N} · числа ${met} из ${all} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.4) {
+      const a = Math.min(1, (2.4 - msg.t) * 3); g.globalAlpha = a; g.font = '800 24px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = Math.min(H - 110, scr(0, 0, N / 2 + 0.35)[1] + 34);
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 14px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 21); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 21); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; fitCamera(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; $('undo').disabled = state !== 'play' || !undo.length; }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'zagon',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🦌 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: drag along the posts to lay or take away rails; a tap between two posts cycles rail → cross → nothing ———
+  function postAt(x, y, reach = 0.34) {
+    const c = Math.round((x - gx) / cs), r = Math.round((y - gy) / cs);
+    if (c < 0 || r < 0 || c > N || r > N) return -1;
+    return Math.hypot(x - gx - c * cs, y - gy - r * cs) < cs * reach ? r * (N + 1) + c : -1;
+  }
+  function railAt(x, y) {
+    const u = (x - gx) / cs, v = (y - gy) / cs; let best = -1, bd = 0.4;
+    const r = Math.round(v), c = Math.floor(u);
+    if (r >= 0 && r <= N && c >= 0 && c < N && Math.abs(v - r) < bd) { bd = Math.abs(v - r); best = G.hE(r, c); }
+    const c2 = Math.round(u), r2 = Math.floor(v);
+    if (c2 >= 0 && c2 <= N && r2 >= 0 && r2 < N && Math.abs(u - c2) < bd) { bd = Math.abs(u - c2); best = G.vE(r2, c2); }
+    return best;
+  }
+  const railBetween = (p, q) => { for (const e of G.vertE[p]) { const [a, b] = G.edgeV[e]; if ((a === p && b === q) || (a === q && b === p)) return e; } return -1; };
+  // moves the drag from its post to the post under the finger, one step at a time along a row or a column
+  function dragTo(q) {
+    if (q < 0 || q === drag.p) return;
+    if (drag.p < 0) { drag.p = q; return; }
+    const pr = Math.floor(drag.p / (N + 1)), pc = drag.p % (N + 1), qr = Math.floor(q / (N + 1)), qc = q % (N + 1);
+    if (pr !== qr && pc !== qc) return;
+    let lit = -1;
+    while (drag.p !== q) {
+      const r = Math.floor(drag.p / (N + 1)), c = drag.p % (N + 1), nr = r + Math.sign(qr - r), nc = c + Math.sign(qc - c), np = nr * (N + 1) + nc, e = railBetween(drag.p, np);
+      if (drag.mode === null) drag.mode = fence[e] === 1 ? 0 : 1;
+      const want = drag.mode, l = setRail(e, want, drag.grp); if (l >= 0) lit = l;
+      if (want && drag.grp.length) sfx.rail(); else if (drag.grp.length) sfx.off();
+      drag.p = np; drag.moved = true;
+    }
+    if (lit >= 0) sfx.ok(lit);
+    after(-1, true);
+  }
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const [x, y] = groundAt(e.clientX, e.clientY); drag = { id: e.pointerId, sx: x, sy: y, p: postAt(x, y), mode: null, grp: [], moved: false, preview: -1 };
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id || state !== 'play') return;
+    const [x, y] = groundAt(e.clientX, e.clientY); if (Math.hypot(x - drag.sx, y - drag.sy) < cs * 0.25 && !drag.moved) return;
+    dragTo(postAt(x, y, 0.38));
+  });
+  cv.addEventListener('pointerup', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag, [x, y] = groundAt(e.clientX, e.clientY); drag = null;
+    if (d.grp.length) { undo.push(d.grp); if (state === 'play') after(-1, false); return; }
+    if (!d.moved && Math.hypot(x - d.sx, y - d.sy) < cs * 0.3) { const k = railAt(d.sx, d.sy); if (k >= 0) cycleRail(k); }
+  });
+  cv.addEventListener('pointercancel', () => { if (drag && drag.grp.length) undo.push(drag.grp); drag = null; updateBar(); });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play' && e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    if (state === 'play' && e.code === 'KeyZ') { e.preventDefault(); undoMove(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('undo').addEventListener('click', (e) => { undoMove(); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('zagon-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // behind the start screen: the empty field of level 1
+  { geom(N); const lvl = generate(N, 7919 + 101); clue = lvl.clue; sol = lvl.sol; inside = lvl.inn; fence = new Array(G.E).fill(0); okT = clue.map(() => 0); buildBoard(); }
+  // #preview: a 7×7 field with most of the fence up, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(7); msg = null;
+    sol.forEach((v, k) => { if (v && hash(k) > 0.22) fence[k] = 1; });
+    for (let e = 0; e < G.E; e++) if (!sol[e] && fence[e] === 0 && hash(e * 3) < 0.12) fence[e] = 2;
+    played = 47;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__zagon3d = { scr, FY, groundAt, get state() { return state; }, get N() { return N; }, get clue() { return clue; }, get sol() { return sol; }, get fence() { return fence; }, get G() { return G; }, setRail, cycleRail, solved, hint, load, begin, undoMove, generate, solve, genStats, postXY, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

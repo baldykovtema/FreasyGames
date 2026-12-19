@@ -1048,5 +1048,14 @@ FreasyI18n.add({
 "Скриншот Шахмат: партия в разгаре на сиреневой доске в деревянной раме, у выбранного белого коня зелёные точки ходов, сверху бот с часами 7:48, снизу игрок с часами 7:11": "Chess screenshot: a game in progress on a lilac board in a wooden frame, green move dots around the chosen white knight, the bot with a 7:48 clock at the top and the player with a 7:11 clock at the bottom",
 "Классические шахматы, по 10 минут у каждого. Играй с ботом любой силы от 400 до 2200 Эло или с живым соперником по сети: после каждой партии меняется твой рейтинг Эло.": "Classic chess with 10 minutes each. Play a bot of any strength from 400 to 2200 Elo or a live opponent online: your Elo rating changes after every game.",
 "Открыть Шахматы в новой вкладке": "Open Chess in a new tab",
-"По сети": "Online"
+"По сети": "Online",
+"90 бесплатных игр": "90 free games",
+"Паровозики": "Little Trains",
+"Скриншот Паровозиков: вид сверху на игрушечную железную дорогу в снегу, из туннеля к разноцветным домикам-станциям бегут паровозы с подарками, на развилках жёлтые стрелки, одна замёрзла": "Little Trains screenshot: a top-down view of a toy railway in the snow, engines with gifts run from the tunnel to colourful station houses, yellow arrows at the forks, one of them frozen",
+"Игрушечная железная дорога под ёлкой: переключай стрелки, чтобы каждый паровозик приехал на станцию своего цвета. Станций всё больше, поезда быстрее, стрелки замерзают — а смена без ошибок возвращает сердечко.": "A toy railway under the Christmas tree: turn the switches so every little train reaches the station of its colour. More stations, faster trains, freezing switches — and a shift without mistakes gives a heart back.",
+"Открыть Паровозики в новой вкладке": "Open Little Trains in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят пять игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-five games already, with more to come.",
+"Загон 3D": "Reindeer Pen 3D",
+"Объёмное заснеженное поле на закате: деревянная изгородь встаёт между столбиками, рядом сарай со светом и сани Деда Мороза. Замкнёшь загон — загорится гирлянда, и олени запрыгнут внутрь. Те же уровни и звёзды, что в 2D.": "A 3D snowy field at sunset: a wooden fence rises between the posts, next to a barn with its lights on and Grandfather Frost's sleigh. Close the pen and a garland lights up while the reindeer hop inside. The same levels and stars as in 2D.",
+"Играть: Загон 3D": "Play: Reindeer Pen 3D"
 });

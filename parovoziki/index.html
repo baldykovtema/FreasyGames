@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="parovoziki"></script>
+<script src="../shared/fx.js" data-mute="parovoziki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Паровозики — FreasyGames</title>
+<meta name="description" content="Паровозики на FreasyGames: игрушечная железная дорога в зимней деревне. Из туннеля выезжают цветные поезда, а ты переключаешь стрелки, чтобы каждый приехал на станцию своего цвета. С каждой сменой станций больше, поезда быстрее, стрелки замерзают, а паровозы выезжают в снегу. Таблицы лидеров по очкам и поездам.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🚂 Новая игра</div>
+    <h1><span>Паровозики</span></h1>
+    <p>Под ёлкой собрали железную дорогу! Из снежного туннеля один за другим выезжают паровозики с подарками, и каждому нужна станция своего цвета.</p>
+    <p>Нажимай на круглые стрелки — они поворачивают рельсы. Поезда не ждут, так что готовь путь заранее. Приехал не туда — минус сердечко, а смена без ошибок сердечко возвращает. Дальше станций больше, стрелки замерзают, а паровозы выезжают в снегу.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · больше всего поездов: <b id="trainsStart">0</b></p>
+    <button class="play" id="go" type="button">Дать гудок ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на стрелку — путь переключится · на компьютере ещё клавиши 1–7</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow">Движение остановлено</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Поездов доехало: <b id="trainsOver">0</b> · смена: <b id="shiftOver">1</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · больше всего поездов: <b id="trainsBestOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё раз ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  const trainsWord = (n) => plural(n, 'поезд', 'поезда', 'поездов');
+  // every colour has its own sign too, so the trains can be told apart without colours
+  const COL = [
+    { c: '#e5383b', d: '#98202a', s: 'star' }, { c: '#2f7de1', d: '#1b4c94', s: 'circle' }, { c: '#f2b21b', d: '#a8740a', s: 'triangle' }, { c: '#2fa35a', d: '#1a6437', s: 'square' },
+    { c: '#8e4fd8', d: '#572a8e', s: 'moon' }, { c: '#f2762a', d: '#a1450f', s: 'diamond' }, { c: '#12b0b5', d: '#0a6a6e', s: 'cross' }, { c: '#f067a6', d: '#a3386a', s: 'heart' },
+  ];
+
+  let best = +store.get('parovoziki-best', 0) || 0, bestTrains = +store.get('parovoziki-best-trains', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('parovoziki-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('parovoziki-muted', '0') === '1';
+  let W = 0, H = 0, dpr = 1, cs = 60, ox = 0, oy = 0, flip = false;
+  // state: start → play → over; phase of a shift: intro → run → done
+  let state = 'start', phase = 'intro', pt = 0, time = 0, score = 0, served = 0, combo = 0, hearts = 3, shift = 1, errors = 0;
+  let map = null, trains = [], queue = [], gap = 0, iceT = 0, pops = [], sparks = [], smoke = [], msg = null, flash = 0, shake = 0, seen = {}, bg = null;
+  FX.muted = () => muted || state === 'start';
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  const quiet = () => muted || !ac || state === 'start';
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (quiet()) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'bandpass', delay = 0) {
+    if (quiet()) return;
+    const b = ac.createBuffer(1, Math.max(1, Math.floor(ac.sampleRate * d)), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const sfx = {
+    whistle: () => { for (const [d, l] of [[0, 0.14], [0.2, 0.3]]) { tone(740, l, 'triangle', 0.03, 1.02, d); tone(932, l, 'triangle', 0.022, 1.02, d); } },
+    chug: () => noise(0.07, 0.05, 420),
+    click: () => { noise(0.04, 0.3, 1900); tone(240, 0.07, 'square', 0.03, 0.7, 0.02); },
+    ice: () => { noise(0.14, 0.3, 4200, 'highpass'); tone(2100, 0.09, 'sine', 0.03, 0.6); },
+    freeze: () => [0, 5, 9].forEach((s, i) => tone(1800 * Math.pow(2, s / 12), 0.12, 'sine', 0.018, 1, i * 0.06)),
+    good: (c) => [0, 4, 7].forEach((s, i) => tone(587 * Math.pow(2, (s + Math.min(c, 9)) / 12), 0.13, 'triangle', 0.045, 1, i * 0.06)),
+    gold: () => [0, 4, 7, 12, 16].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.14, 'triangle', 0.045, 1, i * 0.06)),
+    bad: () => { tone(300, 0.22, 'sawtooth', 0.04, 0.6); tone(225, 0.32, 'sawtooth', 0.035, 0.6, 0.12); },
+    shift: () => [0, 4, 7, 12, 7, 12].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.17, 'triangle', 0.045, 1, i * 0.09)),
+    over: () => [7, 4, 0, -5].forEach((s, i) => tone(392 * Math.pow(2, s / 12), 0.24, 'triangle', 0.05, 1, i * 0.13)),
+  };
+
+  // ——— The railway: a tree of rails on a grid, from the tunnel to the stations ———
+  // the grid is always longer along `a`; on tall screens it is drawn turned (flip), so the map survives a rotation
+  const DIR = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  const stationsFor = (n) => Math.min(8, 3 + Math.floor(n / 2));
+  const gridFor = (k) => k <= 3 ? [7, 4] : k <= 4 ? [8, 5] : k <= 6 ? [9, 5] : [10, 6];
+  function buildMap(K) {
+    const [A, B] = gridFor(K);
+    for (let tries = 0; tries < 4000; tries++) {
+      const at = new Map(), key = (a, b) => a * 100 + b;
+      const rb = Math.floor(rnd(0.5, B - 0.5));
+      // the cells beside the tunnel stay empty: the board with the next train stands there
+      const free = (a, b) => a >= 0 && b >= 0 && a < A && b < B && !(a === 0 && Math.abs(b - rb) === 1) && !at.has(key(a, b));
+      const around = (a, b) => DIR.reduce((s, [x, y]) => s + (at.has(key(a + x, b + y)) ? 1 : 0), 0);
+      const add = (a, b, din, par) => { const c = { a, b, din, outs: [], next: [], par, st: -1, cur: 0, dep: par ? par.dep + 1 : 0, ice: false, t: 9, n: 0 }; at.set(key(a, b), c); return c; };
+      // a wandering line of rails of `len` cells; returns the cells or null when it runs into something
+      function walk(from, d, len, bias) {
+        const out = []; let c = from, dir = d;
+        for (let k = 0; k < len; k++) {
+          const a = c.a + DIR[dir][0], b = c.b + DIR[dir][1];
+          if (!free(a, b)) { for (const o of out) at.delete(key(o.a, o.b)); return null; }
+          const n = add(a, b, dir, c); out.push(n); n.via = dir; c = n;
+          if (k === len - 1) break;
+          const opts = [0, 1, 2, 3].filter((q) => q !== (dir + 2) % 4 && free(a + DIR[q][0], b + DIR[q][1]));
+          if (!opts.length) { for (const o of out) at.delete(key(o.a, o.b)); return null; }
+          let sum = 0; const w = opts.map((q) => { const v = (q === dir ? 1.6 : 1) * (q === 0 ? bias : q === 2 ? 0.5 : 1) / (1 + around(a + DIR[q][0], b + DIR[q][1])); sum += v; return v; });
+          let x = Math.random() * sum; dir = opts[0]; for (let i = 0; i < opts.length; i++) { x -= w[i]; if (x <= 0) { dir = opts[i]; break; } }
+        }
+        let p = from; for (const o of out) { p.outs.push(o.via); p.next.push(o); p = o; }
+        return out;
+      }
+      const root = add(0, rb, 0, null);
+      const trunk = walk(root, 0, A - 1 + Math.floor(Math.random() * 3), 2.2); if (!trunk) continue;
+      const ends = [trunk[trunk.length - 1]]; let fail = 0;
+      while (ends.length < K && fail < 60) {
+        const cells = [...at.values()].filter((c) => c.dep >= 3 && c.outs.length === 1 && c.par.outs.length === 1 && c.next[0].outs.length === 1);
+        if (!cells.length) break;
+        const c = pick(cells), dirs = [0, 1, 2, 3].filter((d) => d !== (c.din + 2) % 4 && d !== c.outs[0] && free(c.a + DIR[d][0], c.b + DIR[d][1]));
+        if (!dirs.length) { fail++; continue; }
+        const br = walk(c, pick(dirs), 2 + Math.floor(Math.random() * 4), 1); if (!br) { fail++; continue; }
+        ends.push(br[br.length - 1]);
+      }
+      if (ends.length < K) continue;
+      const cells = [...at.values()], sw = cells.filter((c) => c.outs.length === 2).sort((p, q) => p.dep - q.dep || p.b - q.b);
+      if (sw.some((s) => s.dep > 12)) continue;
+      sw.forEach((s, i) => { s.n = i + 1; s.cur = Math.random() < 0.5 ? 1 : 0; });
+      const ids = COL.map((_, i) => i).slice(0, K); for (let i = K - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+      ends.forEach((e, i) => { e.st = ids[i]; e.hop = 0; e.bad = 0; });
+      return { A, B, K, root, cells, sw, ends, first: sw[0].dep, seed: Math.random() * 1000, has: (a, b) => at.has(key(a, b)) };
+    }
+    return null;
+  }
+  // which way a switch must look for a train of this colour (-1 — the station isn't behind it)
+  const leads = (c, st) => c.st === st || c.next.some((n) => leads(n, st));
+  const wantOf = (s, st) => s.next.findIndex((n) => leads(n, st));
+  // the point on the rails inside one cell: t 0 — the way in, 1 — the way out
+  function cellPos(c, dout, t) {
+    const i = DIR[c.din], o = DIR[dout];
+    if (c.din === dout) return [c.a + i[0] * (t - 0.5), c.b + i[1] * (t - 0.5)];
+    const q = t * Math.PI / 2, u = Math.cos(q) * 0.5, v = Math.sin(q) * 0.5;
+    return [c.a - i[0] * 0.5 + o[0] * 0.5 - o[0] * u + i[0] * v, c.b - i[1] * 0.5 + o[1] * 0.5 - o[1] * u + i[1] * v];
+  }
+  function trainPos(tr, s) { const i = clamp(Math.floor(s), 0, tr.way.length - 1), w = tr.way[i]; return cellPos(w.c, w.o, clamp(s - i, 0, 1)); }
+
+  // ——— One shift: a map, a list of trains, the stations waiting ———
+  const speed = () => Math.min(2.1, 1.02 + 0.085 * shift);
+  const trainsIn = (n) => Math.min(24, 6 + n * 2);
+  const WAG = 0.58;
+  function startShift(n) {
+    shift = n; map = buildMap(stationsFor(n)); trains = []; smoke = []; errors = 0; phase = 'intro'; pt = 0; gap = 0; iceT = rnd(4, 7);
+    queue = []; let last = -1, rep = 0;
+    for (let k = 0; k < trainsIn(n); k++) {
+      let c; do c = Math.floor(Math.random() * map.K); while (c === last && rep >= 1); rep = c === last ? rep + 1 : 0; last = c;
+      queue.push({ col: c, gold: n >= 2 && k % 6 === 4, snow: n >= 3 && k > 0 && Math.random() < 0.22, wag: 1 + (Math.random() < 0.6 ? 1 : 0) });
+    }
+    layout();
+    const K = map.K, grown = n > 1 && stationsFor(n) > stationsFor(n - 1);
+    say(`Смена ${n}`, '#ffffff', n === 1 ? 'нажимай на стрелки — веди поезда по цветам' : n === 3 ? 'осторожно: паровозы в снегу!' : n === 4 ? 'мороз: стрелки замерзают — сбей лёд' : grown ? `станций теперь ${K}` : 'поезда быстрее');
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function reset() { state = 'play'; score = 0; served = 0; combo = 0; hearts = 3; pops = []; sparks = []; flash = 0; shake = 0; seen = {}; startShift(1); }
+  function toggle(s) {
+    if (state !== 'play' || !s) return;
+    if (s.ice) { s.ice = false; s.t = 0; sfx.ice(); burst(s.a, s.b, ['#dff4ff', '#a8dcff', '#ffffff'], 14); return; }
+    s.cur = 1 - s.cur; s.t = 0; sfx.click();
+  }
+  function burst(a, b, cols, n) { for (let k = 0; k < n; k++) { const q = rnd(0, 6.28), v = rnd(0.6, 2.4); sparks.push({ a, b, va: Math.cos(q) * v, vb: Math.sin(q) * v, t: 0, life: rnd(0.4, 0.8), c: pick(cols) }); } }
+  function arrive(tr) {
+    const e = tr.way[tr.way.length - 1].c; tr.in = true;
+    if (e.st === tr.col) {
+      combo++; served++; e.hop = 1;
+      const pts = 10 + Math.min(combo - 1, 10) * 2 + (tr.gold ? 50 : 0); score += pts;
+      pops.push({ a: e.a, b: e.b, text: `+${pts}`, c: tr.gold ? '#ffd23f' : '#5df2a5', t: 0 });
+      burst(e.a, e.b, [COL[tr.col].c, '#ffffff', '#ffd23f'], tr.gold ? 24 : 10); if (tr.gold) sfx.gold(); else sfx.good(combo);
+    } else {
+      combo = 0; hearts--; errors++; e.bad = 1; flash = 1; shake = 1; sfx.bad();
+      pops.push({ a: e.a, b: e.b, text: '−❤', c: '#ff6b78', t: 0 });
+      if (hearts <= 0) { setTimeout(end, 900); } else say('Не та станция!', '#ff8a94', 'смотри на цвет и знак на паровозе');
+    }
+  }
+  function end() {
+    if (state !== 'play') return;
+    state = 'over'; sfx.over();
+    const run = { new_score: score, new_trains: served }, record = score > best;
+    if (record) { best = score; store.set('parovoziki-best', best); runs.score = run; setTimeout(() => FX.record(), 400); }
+    if (served > bestTrains) { bestTrains = served; store.set('parovoziki-best-trains', bestTrains); runs.trains = run; }
+    store.set('parovoziki-runs', JSON.stringify(runs));
+    lb.submit(run);
+    $('final').textContent = score;
+    $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('trainsOver').textContent = served; $('shiftOver').textContent = shift;
+    showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 600);
+  }
+
+  let chugT = 0;
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    for (const p of sparks) { p.t += dt; p.a += p.va * dt; p.b += p.vb * dt; p.va *= 1 - 2 * dt; p.vb *= 1 - 2 * dt; } sparks = sparks.filter((p) => p.t < p.life);
+    for (const p of smoke) p.t += dt; smoke = smoke.filter((p) => p.t < 1.1);
+    flash = Math.max(0, flash - dt * 2); shake = Math.max(0, shake - dt * 3);
+    if (!map) return;
+    for (const s of map.sw) s.t += dt;
+    for (const e of map.ends) { e.hop = Math.max(0, e.hop - dt * 2.2); e.bad = Math.max(0, e.bad - dt * 1.4); }
+    if (state !== 'play' || hearts <= 0) return;
+    pt += dt;
+    if (phase === 'intro') { if (pt > 1.5) { phase = 'run'; pt = 0; } return; }
+    if (phase === 'done') { if (pt > 2.3) startShift(shift + 1); return; }
+    const v = speed();
+    gap -= dt;
+    if (queue.length && gap <= 0) {
+      const q = queue.shift(); trains.push({ ...q, s: 0.5, way: [{ c: map.root, o: map.root.outs[0] }], in: false, show: !q.snow, puff: 0 });
+      // trains run at one speed, so a gap longer than a train is enough for them never to touch
+      gap = Math.max(2.35 / v, Math.max(1.3, 3.3 - 0.19 * shift) * rnd(0.85, 1.2)); sfx.whistle();
+      if (q.snow && !seen.snow) { seen.snow = 1; say('Паровоз в снегу!', '#cfe6ff', 'цвет видно, когда снег осыплется'); }
+      if (q.gold && !seen.gold) { seen.gold = 1; say('Золотой поезд!', '#ffd23f', 'довези — и +50 очков'); }
+    }
+    for (const tr of trains) {
+      tr.s += v * dt; tr.puff -= dt;
+      while (!tr.in && Math.floor(tr.s) >= tr.way.length) { const w = tr.way[tr.way.length - 1], k = w.c.outs.indexOf(w.o), c = w.c.next[k]; tr.way.push({ c, o: c.st >= 0 ? c.din : c.outs[c.outs.length === 2 ? c.cur : 0] }); }
+      const last = tr.way[tr.way.length - 1].c;
+      if (!tr.in && last.st >= 0 && tr.s >= tr.way.length - 0.5) arrive(tr);
+      if (!tr.show && tr.s > map.first - 1.3) { tr.show = true; const [a, b] = trainPos(tr, tr.s); burst(a, b, ['#ffffff', '#dfe9ff'], 16); noise(0.2, 0.12, 900); }
+      if (tr.puff <= 0 && !tr.in && tr.s > 0.9) { tr.puff = 0.17; const [a, b] = trainPos(tr, tr.s + 0.16); smoke.push({ a, b, t: 0, k: Math.random() * 6 }); }
+    }
+    trains = trains.filter((tr) => !(tr.in && tr.s - WAG * tr.wag > tr.way.length - 0.4));
+    chugT -= dt * v; if (chugT <= 0 && trains.length) { chugT = 0.3; sfx.chug(); }
+    // frost: now and then a switch no train is close to freezes over
+    if (shift >= 4) {
+      iceT -= dt;
+      if (iceT <= 0) {
+        iceT = rnd(3.5, 7) * Math.max(0.55, 1 - shift * 0.03);
+        const near = (s) => trains.some((tr) => !tr.in && tr.way.length - 1 <= s.dep && s.dep - tr.s < 2.6 && leads(tr.way[tr.way.length - 1].c, firstSt(s)));
+        const c = map.sw.filter((s) => !s.ice && !near(s));
+        if (c.length && map.sw.filter((s) => s.ice).length < (shift >= 8 ? 2 : 1)) { const s = pick(c); s.ice = true; s.t = 0; sfx.freeze(); }
+      }
+    }
+    if (!queue.length && !trains.length) {
+      phase = 'done'; pt = 0;
+      const bonus = 50 + shift * 10 + (errors ? 0 : 50); score += bonus;
+      const back = !errors && hearts < 3; if (back) hearts++;
+      say(errors ? 'Смена окончена!' : 'Смена без ошибок!', errors ? '#ffd23f' : '#5df2a5', back ? `+${bonus} и сердечко` : `+${bonus}`);
+      sfx.shift(); for (const s of map.sw) s.ice = false; for (const e of map.ends) e.hop = 1;
+      if (!errors && shift % 3 === 0) FX.win();
+    }
+  }
+  const firstSt = (c) => (c.st >= 0 ? c.st : firstSt(c.next[0]));
+
+  // ——— Drawing ———
+  const P = (a, b) => (flip ? [ox + (b + 0.5) * cs, oy + (a + 0.5) * cs] : [ox + (a + 0.5) * cs, oy + (b + 0.5) * cs]);
+  function rr(c, x, y, w, h, r) { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); }
+  function fir(c, x, y, s) {
+    c.fillStyle = '#22335a30'; c.beginPath(); c.ellipse(x + s * 0.15, y + s * 0.02, s * 0.5, s * 0.14, 0, 0, 7); c.fill();
+    c.fillStyle = '#5a3a24'; c.fillRect(x - s * 0.06, y - s * 0.15, s * 0.12, s * 0.17);
+    for (let k = 0; k < 3; k++) {
+      const yy = y - s * (0.1 + k * 0.3), w = s * (0.44 - k * 0.1), h = s * 0.46;
+      c.fillStyle = k % 2 ? '#2b6a58' : '#225648'; c.beginPath(); c.moveTo(x, yy - h); c.lineTo(x - w, yy); c.quadraticCurveTo(x, yy + s * 0.07, x + w, yy); c.fill();
+      c.fillStyle = '#ffffffe0'; c.beginPath(); c.moveTo(x, yy - h); c.lineTo(x - w * 0.5, yy - h * 0.5); c.quadraticCurveTo(x - w * 0.1, yy - h * 0.62, x + w * 0.2, yy - h * 0.7); c.fill();
+    }
+  }
+  // rails through one cell, following the same curve as the trains
+  function rails(c, cell, dout, look) {
+    const pts = [], half = cell.st >= 0 ? 0.5 : 1, from = cell === map.root ? 0.45 : 0, n = 15;
+    for (let k = 0; k <= n; k++) { const t = from + (half - from) * k / n, [a, b] = cellPos(cell, dout, t); pts.push(P(a, b)); }
+    const nor = pts.map((p, k) => { const q = pts[Math.min(n, k + 1)], o = pts[Math.max(0, k - 1)], dx = q[0] - o[0], dy = q[1] - o[1], l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l]; });
+    if (look === 'glow') { c.strokeStyle = '#ffd23f70'; c.lineWidth = cs * 0.44; c.lineCap = 'butt'; c.beginPath(); pts.forEach((p, k) => (k ? c.lineTo(...p) : c.moveTo(...p))); c.stroke(); }
+    const w = cs * 0.2, dim = look === 'dim';
+    c.strokeStyle = dim ? '#a58a72' : '#7b5233'; c.lineWidth = Math.max(2, cs * 0.07); c.lineCap = 'round'; c.beginPath();
+    const step = cell.st >= 0 || cell === map.root ? 6 : 3; for (let i = step === 6 ? 3 : 1; i < n; i += step) { const p = pts[i], m = nor[i]; c.moveTo(p[0] - m[0] * w, p[1] - m[1] * w); c.lineTo(p[0] + m[0] * w, p[1] + m[1] * w); } c.stroke();
+    for (const sd of [-1, 1]) {
+      c.strokeStyle = dim ? '#8590ad' : '#3c455f'; c.lineWidth = Math.max(1.6, cs * 0.05); c.lineCap = 'butt'; c.beginPath();
+      pts.forEach((p, k) => { const x = p[0] + nor[k][0] * cs * 0.12 * sd, y = p[1] + nor[k][1] * cs * 0.12 * sd; if (k) c.lineTo(x, y); else c.moveTo(x, y); }); c.stroke();
+      if (!dim) { c.strokeStyle = '#c9d4ee'; c.lineWidth = Math.max(0.8, cs * 0.016); c.stroke(); }
+    }
+  }
+  function sign(c, kind, x, y, r) {
+    c.beginPath();
+    if (kind === 'circle') c.arc(x, y, r * 0.8, 0, 7);
+    else if (kind === 'square') c.rect(x - r * 0.7, y - r * 0.7, r * 1.4, r * 1.4);
+    else if (kind === 'triangle') { c.moveTo(x, y - r * 0.95); c.lineTo(x + r * 0.95, y + r * 0.7); c.lineTo(x - r * 0.95, y + r * 0.7); }
+    else if (kind === 'diamond') { c.moveTo(x, y - r); c.lineTo(x + r * 0.8, y); c.lineTo(x, y + r); c.lineTo(x - r * 0.8, y); }
+    else if (kind === 'cross') { const q = r * 0.32; c.rect(x - q, y - r * 0.9, q * 2, r * 1.8); c.rect(x - r * 0.9, y - q, r * 1.8, q * 2); }
+    else if (kind === 'star') for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, q = k % 2 ? r * 0.46 : r; c.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); }
+    else if (kind === 'moon') { c.arc(x, y, r * 0.9, 0.9, 5.4); c.arc(x + r * 0.42, y, r * 0.72, 4.9, 1.4, true); }
+    else { c.moveTo(x, y + r * 0.85); c.bezierCurveTo(x - r * 1.7, y - r * 0.2, x - r * 0.7, y - r * 1.2, x, y - r * 0.35); c.bezierCurveTo(x + r * 0.7, y - r * 1.2, x + r * 1.7, y - r * 0.2, x, y + r * 0.85); }
+    c.closePath(); c.fill();
+  }
+  // everything that stands still goes into one picture, redrawn for a new map or a new window
+  function paintBg() {
+    bg = document.createElement('canvas'); bg.width = Math.max(1, W * dpr); bg.height = Math.max(1, H * dpr); const c = bg.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const sn = c.createLinearGradient(0, 0, 0, H); sn.addColorStop(0, '#b9c8f0'); sn.addColorStop(0.5, '#d9e3fa'); sn.addColorStop(1, '#c4d1f2'); c.fillStyle = sn; c.fillRect(0, 0, W, H);
+    for (let i = 0; i < 46; i++) { c.fillStyle = i % 2 ? '#ffffff38' : '#8fa5dd1c'; c.beginPath(); c.ellipse(hash(i * 3 + 1) * W, hash(i * 7 + 2) * H, 50 + hash(i) * 110, 16 + hash(i * 5) * 30, 0, 0, 7); c.fill(); }
+    c.fillStyle = '#ffffffb0'; for (let i = 0; i < 160; i++) c.fillRect(hash(i * 11) * W, hash(i * 13) * H, 1.6, 1.6);
+    if (!map) return;
+    const sd = map.seed;
+    // a raised bed of snow under the rails
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    for (const [col, w, dy] of [['#8196cc55', 0.74, 3], ['#f3f7ff', 0.66, 0]]) {
+      c.strokeStyle = col; c.lineWidth = cs * w;
+      for (const cell of map.cells) for (const d of cell.outs.length ? cell.outs : [cell.din]) { c.beginPath(); for (let k = 0; k <= 8; k++) { const [x, y] = P(...cellPos(cell, d, (cell.st >= 0 ? 0.5 : 1) * k / 8)); if (k) c.lineTo(x, y + dy); else c.moveTo(x, y + dy); } c.stroke(); }
+    }
+    for (const cell of map.cells) if (cell.outs.length < 2) rails(c, cell, cell.outs.length ? cell.outs[0] : cell.din);
+    // the empty cells: firs, drifts, a pond, a snowman, little lit houses
+    const things = [];
+    for (let a = -2; a < map.A + 2; a++) for (let b = -3; b < map.B + 3; b++) {
+      if (map.has(a, b)) continue;
+      const h = hash(sd + a * 17.3 + b * 5.7), [x, y] = P(a + (hash(sd + a * 3 + b) - 0.5) * 0.3, b + (hash(sd + a + b * 9) - 0.5) * 0.3);
+      if (x < -cs || y < 30 || x > W + cs || y > H + cs) continue;
+      const out = a < 0 || b < 0 || a >= map.A || b >= map.B;
+      // the tunnel needs its place
+      if (Math.abs(a - map.root.a) <= 1 && Math.abs(b - map.root.b) <= 1 && a <= 0) continue;
+      things.push([y, x, h, out]);
+    }
+    things.sort((p, q) => p[0] - q[0]);
+    for (const [y, x, h, out] of things) {
+      if (h < (out ? 0.55 : 0.42)) { fir(c, x - cs * 0.18, y + cs * 0.2, cs * 0.75); if (h < 0.22) fir(c, x + cs * 0.2, y + cs * 0.36, cs * 0.6); }
+      else if (h < 0.6) { c.fillStyle = '#8fa5dd40'; c.beginPath(); c.ellipse(x, y + cs * 0.08, cs * 0.34, cs * 0.14, 0, 0, 7); c.fill(); c.fillStyle = '#ffffff'; c.beginPath(); c.ellipse(x, y, cs * 0.32, cs * 0.16, 0, 0, 7); c.fill(); }
+      else if (h < 0.68) { c.fillStyle = '#8ec4ea'; c.beginPath(); c.ellipse(x, y, cs * 0.4, cs * 0.26, 0.2, 0, 7); c.fill(); c.strokeStyle = '#ffffffc0'; c.lineWidth = 2; c.stroke(); c.beginPath(); c.moveTo(x - cs * 0.15, y - cs * 0.05); c.lineTo(x + cs * 0.1, y - cs * 0.12); c.stroke(); }
+      else if (h < 0.76) {
+        c.fillStyle = '#22335a28'; c.beginPath(); c.ellipse(x + 3, y + cs * 0.24, cs * 0.24, cs * 0.07, 0, 0, 7); c.fill();
+        c.fillStyle = '#ffffff'; c.strokeStyle = '#a9b9e2'; c.lineWidth = 1.2; for (const [dy, r] of [[0.1, 0.19], [-0.12, 0.14], [-0.3, 0.1]]) { c.beginPath(); c.arc(x, y + cs * dy, cs * r, 0, 7); c.fill(); c.stroke(); }
+        c.fillStyle = '#f2762a'; c.beginPath(); c.moveTo(x, y - cs * 0.31); c.lineTo(x + cs * 0.13, y - cs * 0.28); c.lineTo(x, y - cs * 0.26); c.fill();
+        c.fillStyle = '#e5383b'; c.fillRect(x - cs * 0.12, y - cs * 0.22, cs * 0.24, cs * 0.05); c.fillStyle = '#1d2a55'; c.fillRect(x - cs * 0.08, y - cs * 0.46, cs * 0.16, cs * 0.1); c.fillRect(x - cs * 0.12, y - cs * 0.38, cs * 0.24, cs * 0.03);
+      }
+    }
+  }
+  function tunnel() {
+    const r = map.root, [x, y] = P(r.a, r.b), d = flip ? Math.PI / 2 : 0;
+    g.save(); g.translate(x, y); g.rotate(d);
+    g.fillStyle = '#22335a30'; g.beginPath(); g.ellipse(-cs * 0.25, cs * 0.1, cs * 0.85, cs * 0.78, 0, 0, 7); g.fill();
+    g.fillStyle = '#6f7690'; g.beginPath(); g.moveTo(cs * 0.06, -cs * 0.56); g.quadraticCurveTo(-cs * 0.6, -cs * 0.95, -cs * 1.0, -cs * 0.4); g.quadraticCurveTo(-cs * 1.15, 0, -cs * 1.0, cs * 0.4); g.quadraticCurveTo(-cs * 0.6, cs * 0.95, cs * 0.06, cs * 0.56); g.closePath(); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(-cs * 0.02, -cs * 0.5); g.quadraticCurveTo(-cs * 0.6, -cs * 0.82, -cs * 0.92, -cs * 0.34); g.quadraticCurveTo(-cs * 1.02, 0, -cs * 0.92, cs * 0.34); g.quadraticCurveTo(-cs * 0.6, cs * 0.82, -cs * 0.02, cs * 0.5); g.quadraticCurveTo(-cs * 0.2, 0, -cs * 0.02, -cs * 0.5); g.fill();
+    g.fillStyle = '#10142c'; g.beginPath(); g.ellipse(cs * 0.04, 0, cs * 0.12, cs * 0.32, 0, 0, 7); g.fill();
+    g.strokeStyle = '#8c6a4a'; g.lineWidth = cs * 0.08; g.beginPath(); g.ellipse(cs * 0.04, 0, cs * 0.14, cs * 0.36, 0, -1.7, 1.7); g.stroke();
+    g.restore();
+    // the next train is announced on a board over the tunnel
+    const q = queue[0]; if (!q || state !== 'play') return;
+    const bx = flip ? x + cs * (r.b === map.B - 1 ? -1.15 : 1.15) : x - cs * 0.42, by = flip ? y - cs * 0.15 : y - cs * 0.98, s = cs * 0.25, soon = gap < 0.8 && phase === 'run' ? 1 + Math.sin(time * 14) * 0.08 : 1;
+    g.fillStyle = '#1d1e31'; rr(g, bx - s * 1.3 * soon, by - s * 1.3 * soon, s * 2.6 * soon, s * 2.6 * soon, s * 0.6); g.fill();
+    g.fillStyle = q.snow ? '#eef4ff' : COL[q.col].c; rr(g, bx - s * 1.1 * soon, by - s * 1.1 * soon, s * 2.2 * soon, s * 2.2 * soon, s * 0.45); g.fill();
+    if (q.snow) { g.fillStyle = '#1d2a55'; g.font = `800 ${Math.round(s * 1.5)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('?', bx, by + s * 0.08); }
+    else { g.fillStyle = '#ffffff'; sign(g, COL[q.col].s, bx, by, s * 0.75); }
+    if (q.gold) { g.strokeStyle = '#ffd23f'; g.lineWidth = 3; rr(g, bx - s * 1.3, by - s * 1.3, s * 2.6, s * 2.6, s * 0.6); g.stroke(); }
+  }
+  function station(e) {
+    const q = COL[e.st], [x0, y0] = P(e.a, e.b), x = x0 + (e.bad ? Math.sin(time * 50) * cs * 0.05 * e.bad : 0), y = y0 - Math.abs(Math.sin(e.hop * Math.PI)) * cs * 0.12, s = cs * 0.92;
+    g.fillStyle = '#22335a35'; g.beginPath(); g.ellipse(x0 + s * 0.06, y0 + s * 0.4, s * 0.52, s * 0.13, 0, 0, 7); g.fill();
+    if (e.hop > 0) { g.globalAlpha = e.hop * 0.5; g.fillStyle = '#fff2b0'; g.beginPath(); g.arc(x, y, s * 0.85, 0, 7); g.fill(); g.globalAlpha = 1; }
+    // the walls with lit windows and the gate the trains run into
+    g.fillStyle = '#f4e3c6'; rr(g, x - s * 0.4, y - s * 0.12, s * 0.8, s * 0.52, s * 0.05); g.fill(); g.strokeStyle = q.d; g.lineWidth = Math.max(1.5, s * 0.035); g.stroke();
+    g.fillStyle = '#3a2a3c'; rr(g, x - s * 0.14, y + s * 0.08, s * 0.28, s * 0.32, [s * 0.14, s * 0.14, 0, 0]); g.fill();
+    g.fillStyle = '#ffc94d'; for (const k of [-1, 1]) { rr(g, x + k * s * 0.275 - s * 0.07, y + s * 0.08, s * 0.14, s * 0.15, s * 0.02); g.fill(); }
+    // the roof in the station's colour, with the sign on it and snow along the ridge
+    g.fillStyle = q.c; g.beginPath(); g.moveTo(x - s * 0.52, y - s * 0.04); g.lineTo(x - s * 0.3, y - s * 0.5); g.lineTo(x + s * 0.3, y - s * 0.5); g.lineTo(x + s * 0.52, y - s * 0.04); g.closePath(); g.fill(); g.strokeStyle = q.d; g.stroke();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(x - s * 0.34, y - s * 0.44); g.lineTo(x - s * 0.29, y - s * 0.55); g.lineTo(x + s * 0.29, y - s * 0.55); g.lineTo(x + s * 0.34, y - s * 0.44); g.quadraticCurveTo(x + s * 0.2, y - s * 0.38, x + s * 0.1, y - s * 0.45); g.quadraticCurveTo(x - s * 0.05, y - s * 0.39, x - s * 0.15, y - s * 0.45); g.quadraticCurveTo(x - s * 0.25, y - s * 0.39, x - s * 0.34, y - s * 0.44); g.fill();
+    sign(g, q.s, x, y - s * 0.21, s * 0.155);
+    if (e.bad > 0) { g.globalAlpha = Math.min(1, e.bad * 2); g.strokeStyle = '#e0203a'; g.lineWidth = s * 0.12; g.lineCap = 'round'; g.beginPath(); g.moveTo(x - s * 0.28, y - s * 0.28); g.lineTo(x + s * 0.28, y + s * 0.28); g.moveTo(x + s * 0.28, y - s * 0.28); g.lineTo(x - s * 0.28, y + s * 0.28); g.stroke(); g.globalAlpha = 1; }
+  }
+  function drawTrain(tr) {
+    const q = COL[tr.col], L = tr.way.length, end = tr.way[L - 1].c.st >= 0 ? L - 0.42 : 1e9;
+    for (let k = tr.wag; k >= 0; k--) {
+      const s = tr.s - k * WAG; if (s < 0.42 || s > end) continue;
+      const [x1, y1] = P(...trainPos(tr, s + 0.12)), [x0, y0] = P(...trainPos(tr, s - 0.12)), x = (x0 + x1) / 2, y = (y0 + y1) / 2, an = Math.atan2(y1 - y0, x1 - x0);
+      const u = cs * 0.01; g.save(); g.translate(x, y); g.rotate(an);
+      g.fillStyle = '#22335a40'; rr(g, -26 * u + 2, -16 * u + 4, 52 * u, 32 * u, 6 * u); g.fill();
+      const body = tr.show ? q.c : '#e9f0ff', dark = tr.show ? q.d : '#b9c8ea';
+      if (k === 0) {
+        // the engine from above: the cab at the back, the boiler, the chimney and a cowcatcher
+        g.fillStyle = '#2b3048'; g.beginPath(); g.moveTo(24 * u, -13 * u); g.lineTo(32 * u, 0); g.lineTo(24 * u, 13 * u); g.fill();
+        g.fillStyle = dark; rr(g, -26 * u, -16 * u, 52 * u, 32 * u, 6 * u); g.fill();
+        g.fillStyle = body; rr(g, -8 * u, -12 * u, 34 * u, 24 * u, 11 * u); g.fill(); g.fillStyle = '#ffffff45'; rr(g, -4 * u, -9 * u, 26 * u, 6 * u, 3 * u); g.fill();
+        g.fillStyle = body; rr(g, -27 * u, -18 * u, 23 * u, 36 * u, 5 * u); g.fill(); g.strokeStyle = tr.gold ? '#ffd23f' : dark; g.lineWidth = (tr.gold ? 4 : 2) * u; g.stroke();
+        g.fillStyle = '#2b3048'; g.beginPath(); g.arc(15 * u, 0, 7 * u, 0, 7); g.fill(); g.fillStyle = '#5a6284'; g.beginPath(); g.arc(15 * u, 0, 4 * u, 0, 7); g.fill();
+        g.fillStyle = '#fff3b0'; g.beginPath(); g.arc(27 * u, 0, 4 * u, 0, 7); g.fill();
+        if (tr.show) { g.save(); g.translate(-15.5 * u, 0); g.rotate(-an); g.fillStyle = '#ffffff'; sign(g, q.s, 0, 0, 10 * u); g.restore(); }
+      } else {
+        g.fillStyle = '#2b3048'; g.fillRect(22 * u, -3 * u, 12 * u, 6 * u);
+        g.fillStyle = dark; rr(g, -23 * u, -16 * u, 46 * u, 32 * u, 5 * u); g.fill(); g.fillStyle = body; rr(g, -20 * u, -13 * u, 40 * u, 26 * u, 4 * u); g.fill();
+        // gifts in the wagon
+        if (tr.show) for (const [gx, gy, gs, c1, c2] of tr.gold ? [[-9, 0, 17, '#ffd23f', '#e5383b'], [9, 0, 17, '#ffe58a', '#e5383b']] : [[-10, -4, 13, '#ffffff', q.d], [7, 3, 16, '#ffe9c9', '#e5383b']]) {
+          g.fillStyle = c1; g.fillRect((gx - gs / 2) * u, (gy - gs / 2) * u, gs * u, gs * u); g.fillStyle = c2; g.fillRect((gx - 1.5) * u, (gy - gs / 2) * u, 3 * u, gs * u); g.fillRect((gx - gs / 2) * u, (gy - 1.5) * u, gs * u, 3 * u);
+        }
+        else { g.fillStyle = '#ffffff'; for (const gx of [-9, 8]) { g.beginPath(); g.arc(gx * u, 0, 9 * u, 0, 7); g.fill(); } }
+      }
+      g.restore();
+    }
+  }
+  const keysHint = window.matchMedia && matchMedia('(pointer: fine)').matches;
+  function drawSwitch(s, teach) {
+    const [x, y] = P(s.a, s.b), k = clamp(1 - s.t * 4, 0, 1), r = cs * (0.25 + k * 0.05);
+    // an arrow along the way that is open: the switch is drawn off the rails' middle, so the train stays visible
+    const o = DIR[s.outs[s.cur]], v = flip ? [o[1], o[0]] : o, an = Math.atan2(v[1], v[0]);
+    if (teach) { const q = (time * 1.6) % 1; g.strokeStyle = `rgba(255, 90, 60, ${1 - q})`; g.lineWidth = 4; g.beginPath(); g.arc(x, y, r * (1.2 + q * 0.9), 0, 7); g.stroke(); }
+    g.fillStyle = '#00000038'; g.beginPath(); g.arc(x + 1, y + 3, r, 0, 7); g.fill();
+    g.fillStyle = '#1d1e31'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.strokeStyle = '#ffd23f'; g.lineWidth = Math.max(2, cs * 0.04); g.stroke();
+    g.save(); g.translate(x, y); g.rotate(an); g.fillStyle = '#ffd23f';
+    g.beginPath(); g.moveTo(r * 0.72, 0); g.lineTo(r * 0.08, -r * 0.55); g.lineTo(r * 0.08, -r * 0.2); g.lineTo(-r * 0.62, -r * 0.2); g.lineTo(-r * 0.62, r * 0.2); g.lineTo(r * 0.08, r * 0.2); g.lineTo(r * 0.08, r * 0.55); g.closePath(); g.fill(); g.restore();
+    if (keysHint) { const nx = x - r * 0.95, ny = y - r * 0.95; g.fillStyle = '#ffffff'; g.beginPath(); g.arc(nx, ny, cs * 0.11, 0, 7); g.fill(); g.fillStyle = '#1d1e31'; g.font = `800 ${Math.round(cs * 0.16)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s.n, nx, ny + 1); }
+    if (s.ice) {
+      const z = clamp(s.t * 4, 0, 1); g.globalAlpha = 0.85 * z; g.fillStyle = '#bfe8ff'; g.beginPath(); for (let i = 0; i < 8; i++) { const q = i * Math.PI / 4 + 0.3, R = r * (1.35 + (i % 2) * 0.2); g.lineTo(x + Math.cos(q) * R, y + Math.sin(q) * R); } g.closePath(); g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.stroke(); g.globalAlpha = 1;
+      g.fillStyle = '#2f6fb0'; g.font = `${Math.round(r * 1.5)}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('❄', x, y + r * 0.08);
+    }
+  }
+  // the first shift points at the switch the leading train still needs turned
+  function teachSwitch() {
+    if (shift !== 1 || served >= 4) return null;
+    for (const tr of trains) { if (tr.in) continue; let c = tr.way[tr.way.length - 1].c; while (c.st < 0) { c = c.next.length === 2 ? c.next[Math.max(0, wantOf(c, tr.col))] : c.next[0]; if (c.next.length === 2) { const w = wantOf(c, tr.col); if (w < 0) break; if (w !== c.cur) return c; } } }
+    return null;
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (shake) g.translate((Math.random() - 0.5) * 8 * shake, (Math.random() - 0.5) * 8 * shake);
+    if (bg) g.drawImage(bg, 0, 0, W, H);
+    if (map) {
+      for (const s of map.sw) { rails(g, s, s.outs[1 - s.cur], 'dim'); rails(g, s, s.outs[s.cur], 'glow'); }
+      const teach = teachSwitch();
+      for (const s of map.sw) drawSwitch(s, s === teach);
+      for (const tr of trains) drawTrain(tr);
+      for (const p of smoke) { const [x, y] = P(p.a, p.b); g.globalAlpha = 0.55 * (1 - p.t / 1.1); g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x + Math.sin(p.k + p.t * 3) * cs * 0.06, y - p.t * cs * 0.5, cs * (0.06 + p.t * 0.14), 0, 7); g.fill(); } g.globalAlpha = 1;
+      tunnel();
+      for (const e of [...map.ends].sort((p, q) => P(p.a, p.b)[1] - P(q.a, q.b)[1])) station(e);
+      for (const p of sparks) { const [x, y] = P(p.a, p.b); g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(x, y, cs * 0.045, 0, 7); g.fill(); } g.globalAlpha = 1;
+    }
+    g.fillStyle = '#ffffff'; for (let i = 0; i < 60; i++) { const x = hash(i) * W, y = (hash(i * 3) * H + time * (22 + (i % 5) * 9)) % H; g.beginPath(); g.arc(x + Math.sin(time * 0.8 + i) * 8, y, 1.2 + (i % 3) * 0.7, 0, 7); g.fill(); }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (flash > 0) { g.fillStyle = `rgba(255, 70, 90, ${flash * 0.25})`; g.fillRect(0, 0, W, H); }
+    if (state === 'start') return;
+    const put = (text, x, y, size, color, lw = 6) => { g.font = `800 ${size}px Manrope, system-ui`; g.lineWidth = lw; g.strokeStyle = '#1d1430'; g.strokeText(text, x, y); g.fillStyle = color; g.fillText(text, x, y); };
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    const ty = W < 560 ? 92 : 40;
+    put(String(score), W / 2, ty, 30, '#ffffff');
+    const left = queue.length + trains.filter((t) => !t.in).length;
+    put(`${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · Смена ${shift} · 🚂 ещё ${left}${combo > 1 ? ` · ×${combo}` : ''}`, W / 2, ty + 23, 15, '#ffd0d8', 4);
+    for (const p of pops) { const [x, y] = P(p.a, p.b); g.globalAlpha = 1 - p.t / 1.2; put(p.text, x, y - cs * 0.5 - p.t * 36, 24, p.c, 5); } g.globalAlpha = 1;
+    if (msg && msg.t < 2.2) {
+      const a = Math.min(1, (2.2 - msg.t) * 3), my = H * 0.5; g.globalAlpha = a;
+      const big = phase !== 'run'; const y = big ? my : H - (W < 560 ? 52 : 40);
+      put(msg.text, W / 2, y, big ? 38 : 24, msg.color, 7); if (msg.sub) put(msg.sub, W / 2, y + (big ? 28 : 21), big ? 17 : 14, '#ffffff', 5); g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function layout() {
+    if (!map) { paintBg(); return; }
+    flip = H > W; const nx = flip ? map.B : map.A, ny = flip ? map.A : map.B, top = W < 560 ? 138 : 84, bottom = W < 560 ? 66 : 44, side = flip ? 14 : 40;
+    cs = Math.min(112, (W - side * 2) / nx, (H - top - bottom) / ny);
+    ox = (W - cs * nx) / 2; oy = top + Math.max(0, (H - top - bottom - cs * ny) / 2); paintBg();
+  }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; layout(); }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('trainsStart').textContent = $('trainsBestOver').textContent = bestTrains; }
+
+  const lb = FreasyLeaderboard({
+    key: 'parovoziki',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну игру: поезда подряд без ошибок дают всё больше.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'trains', title: 'Поезда', column: 'best_trains', order: 'desc', note: 'Больше всего поездов, доехавших до своей станции за одну игру.', format: (v) => `${v} ${trainsWord(v)}` },
+    ],
+    bests: () => [runs.score, runs.trains].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: a tap turns the nearest switch ———
+  function switchAt(x, y) {
+    if (!map) return null; let b = null, bd = Math.max(cs * 0.8, 34);
+    for (const s of map.sw) { const [sx, sy] = P(s.a, s.b), d = Math.hypot(x - sx, y - sy); if (d < bd) { bd = d; b = s; } }
+    return b;
+  }
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (lb.isOpen() || state !== 'play') return; toggle(switchAt(e.clientX, e.clientY)); });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    const n = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+    if (n && state === 'play') { e.preventDefault(); if (!e.repeat) { unlockAudio(); toggle(map.sw[n[1] - 1]); } return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); if (!e.repeat) begin(); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; $('over').hidden = true; reset(); }
+  $('go').addEventListener('click', begin);
+  $('again').addEventListener('click', begin);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('parovoziki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  map = buildMap(5); resize(); showBests();
+  // turns every switch for the train that comes to it next; used by the preview and the tests
+  function autopilot() {
+    for (const s of map.sw) {
+      const tr = trains.filter((t) => !t.in && t.way.length - 1 < s.dep && wantOf(s, t.col) >= 0 && leads(t.way[t.way.length - 1].c, t.col)).sort((p, q) => q.s - p.s)[0];
+      if (tr && s.cur !== wantOf(s, tr.col)) { if (s.ice) toggle(s); toggle(s); }
+    }
+  }
+  // #preview: the fifth shift with three trains on the rails, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; reset(); startShift(6); score = 1280; served = 47; combo = 7; hearts = 3;
+    for (let k = 0; k < 2400 && !(trains.filter((t) => !t.in && t.s > 1.6).length >= 3 && k > 500); k++) { if (combo > 0) autopilot(); update(1 / 60); }
+    msg = null; pops = []; flash = shake = 0; for (const s of map.sw) s.ice = false; const sw = map.sw[map.sw.length - 1]; sw.ice = true; sw.t = 1;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__parovoziki = { get state() { return state; }, get phase() { return phase; }, get map() { return map; }, get trains() { return trains; }, get queue() { return queue; }, get score() { return score; }, get served() { return served; }, get hearts() { return hearts; }, set hearts(v) { hearts = v; }, get shift() { return shift; }, get combo() { return combo; }, get flip() { return flip; }, buildMap, stationsFor, startShift, trainPos, toggle, switchAt, P, autopilot, begin, end, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
