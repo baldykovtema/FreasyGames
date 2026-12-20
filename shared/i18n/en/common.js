@@ -1057,5 +1057,14 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят пять игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-five games already, with more to come.",
 "Загон 3D": "Reindeer Pen 3D",
 "Объёмное заснеженное поле на закате: деревянная изгородь встаёт между столбиками, рядом сарай со светом и сани Деда Мороза. Замкнёшь загон — загорится гирлянда, и олени запрыгнут внутрь. Те же уровни и звёзды, что в 2D.": "A 3D snowy field at sunset: a wooden fence rises between the posts, next to a barn with its lights on and Grandfather Frost's sleigh. Close the pen and a garland lights up while the reindeer hop inside. The same levels and stars as in 2D.",
-"Играть: Загон 3D": "Play: Reindeer Pen 3D"
+"Играть: Загон 3D": "Play: Reindeer Pen 3D",
+"91 бесплатная игра": "91 free games",
+"Канатка": "Cable Car",
+"Скриншот Канатки: красная кабинка с мишкой, лисой, зайцем и пандой раскачивается на тросе над заснеженными горами, впереди подарки, опора с зелёным огоньком и гусь в шарфе": "Cable Car screenshot: a red cabin with a bear, a fox, a hare and a panda swings on the cable over snowy mountains, with gifts, a tower with a green light and a goose in a scarf ahead",
+"Веди кабинку канатной дороги над зимними горами. Она качается от газа, тормоза и ветра, а мимо опор надо пройти ровно. Мягко тормози на станциях, вози лыжников, пропускай гусей и не дай кабинке остыть.": "Drive a cable car cabin over the winter mountains. It swings with the gas, the brake and the wind, yet it must hang straight past the towers. Brake gently at stations, carry skiers, let the geese pass and don't let the cabin get cold.",
+"Открыть Канатку в новой вкладке": "Open Cable Car in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят шесть игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-six games already, with more to come.",
+"Тройка 3D": "Troika 3D",
+"Объёмный зимний лес в сумерках: тройка под расписной дугой мчит сани с гостями, из-под полозьев летит снег, в деревне горят окна и огоньки над улицей, а сзади скачут волки. Те же правила и рекорды, что в 2D.": "A 3D winter forest at dusk: a troika under a painted arch pulls a sleigh full of guests, snow flies from the runners, windows and lights glow in the village, and wolves gallop behind. The same rules and records as in 2D.",
+"Играть: Тройка 3D": "Play: Troika 3D"
 });

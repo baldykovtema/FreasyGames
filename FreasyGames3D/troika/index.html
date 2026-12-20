@@ -1,0 +1,616 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-troika"></script>
+<script src="../../shared/fx.js" data-mute="troika-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Тройка 3D — FreasyGames 3D</title>
+<meta name="description" content="Тройка 3D на FreasyGames: объёмная тройка с бубенцами мчит через зимний лес в сумерках. Подбирай Мишку, Лису и Зайца на остановках, вези их в деревню с огоньками в окнах, объезжай брёвна и сугробы — и не дай волкам догнать сани. Общие рекорды с обычной игрой Тройка.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Тройка <span>3D</span></h1>
+    <p>Сумерки над зимним лесом, под расписной дугой звенит колокольчик. Гони тройку по дороге, подбирай гостей на остановках в зоне «тише» и вези их в деревню, где уже горят окна.</p>
+    <p>Веди пальцем: в сторону — поворот, выше — быстрее. Объезжай ёлки, брёвна и сугробы, а при волках не мешкай — догонят. Рекорды общие с обычной игрой Тройка.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · дальше всего: <b id="distStart">0</b> м</p>
+    <button class="play" id="go" type="button">Запрягать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Палец или мышка: в сторону — поворот, выше — быстрее, ниже — тише · клавиши ← → — поворот, ↑ ↓ — скорость</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Тройка встала</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Проехано: <b id="distOver">0</b> м · довезено гостей: <b id="paxOver">0</b> · колокольчиков: <b id="bellsOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · дальше всего: <b id="distBestOver">0</b> м</p>
+    <button class="play" id="again" type="button">Ещё раз ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c');
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  // the guests who wait at the stops, and the villages along the road
+  const UM = window.FreasyI18n && FreasyI18n.lang === 'en' ? 'm' : 'м';
+  const GUESTS = [
+    { e: '🐻', n: 'Мишка' }, { e: '🦊', n: 'Лиса' }, { e: '🐰', n: 'Заяц' }, { e: '🦉', n: 'Сова' }, { e: '🦔', n: 'Ёжик' },
+    { e: '🐿️', n: 'Белка' }, { e: '🐧', n: 'Пингвин' }, { e: '🦌', n: 'Олень' }, { e: '🐱', n: 'Кот' }, { e: '🐭', n: 'Мышка' },
+  ];
+  const VILLAGES = ['Берёзовка', 'Сосновка', 'Снегирёво', 'Ёлкино', 'Морозово', 'Сугробино', 'Валенкино', 'Пряниково', 'Самоварово', 'Бубенцово'];
+  const VGAP = 520, SEATS = 3, VMIN = 1.5, PICKV = 6.5;
+  // the road through the forest, in metres: its middle and its half-width at distance d
+  const roadAmp = (d) => 5 + Math.min(24, Math.max(0, d - 60) / 70);
+  const rx = (d) => roadAmp(d) * (0.55 * Math.sin(d / 61) + 0.3 * Math.sin(d / 29 + 1.3) + 0.15 * Math.sin(d / 13 + 2.1));
+  const hw = (d) => Math.max(5.2, 8.5 - d / 900);
+  const villageNear = (d) => { const k = Math.round(d / VGAP); return k >= 1 ? k * VGAP : -1e9; };
+  const inVillage = (d, m = 70) => Math.abs(d - villageNear(d)) < m;
+
+  let best = +store.get('troika-best', 0) || 0, bestDist = +store.get('troika-best-dist', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('troika-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('troika-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  // sleighX: where the sleigh is on the screen, the pointer steers towards it
+  let W = 0, H = 0, dpr = 1, U = 1, TY = 500, sleighX = 0;
+  let state = 'start', time = 0, score = 0, bonus = 0, hearts = 3, overT = 0, why = '';
+  // the troika: x across the road and d along it in metres, v speed, vt the speed it is driven at
+  let T = null, camX = 0, things = [], nextThing = 0, nextStop = 0, nextBells = 0, pax = [], delivered = 0, bells = 0, villagesPassed = 0, lastVillage = 0;
+  let wolf = null, wolfWait = 0, parts = [], pops = [], msg = null, flash = 0, hurt = 0, ptr = null, keys = { l: 0, r: 0, u: 0, d: 0 };
+
+  // ——— Sound ———
+  let ac = null, bellPhase = 0;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  const quiet = () => muted || !ac || state === 'start';
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (quiet()) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (quiet()) return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const sfx = {
+    jingle: (v) => { tone(rnd(2400, 2900), 0.09, 'sine', 0.008 + v * 0.0012); tone(rnd(3300, 3700), 0.07, 'sine', 0.006 + v * 0.001, 1, 0.03); },
+    bell: (k) => { tone(1568 * Math.pow(2, (k % 5) * 2 / 12), 0.25, 'sine', 0.05); tone(3136 * Math.pow(2, (k % 5) * 2 / 12), 0.15, 'sine', 0.02); },
+    hop: () => [0, 4, 7, 12].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.1, 'triangle', 0.045, 1, i * 0.06)),
+    village: () => [0, 4, 7, 12, 7, 12].forEach((s, i) => tone(659 * Math.pow(2, s / 12), 0.14, 'triangle', 0.045, 1, i * 0.09)),
+    miss: () => { tone(392, 0.2, 'triangle', 0.035, 0.7); },
+    crash: () => { noise(0.4, 0.5, 600); tone(140, 0.3, 'sawtooth', 0.05, 0.5); },
+    drift: () => noise(0.35, 0.3, 1800, 'bandpass'),
+    howl: () => { tone(420, 0.9, 'sine', 0.025, 1.6); tone(620, 0.7, 'sine', 0.02, 0.8, 0.8); },
+    bite: () => { noise(0.2, 0.5, 1200); tone(220, 0.25, 'square', 0.04, 0.5); },
+    heart: () => [0, 7, 12].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.12, 'triangle', 0.045, 1, i * 0.07)),
+    over: () => [7, 4, 0, -5].forEach((s, i) => tone(392 * Math.pow(2, s / 12), 0.24, 'triangle', 0.05, 1, i * 0.13)),
+  };
+
+  // ——— The road ahead: logs, drifts, bells and stops with guests ———
+  const vmax = () => Math.min(16, 11 + T.d / 220);
+  function say(text, color, sub) { if (text) msg = { text, color, sub, t: 0 }; }
+  const clearOf = (d, m) => !inVillage(d, 80) && !things.some((t) => t.type === 'stop' && Math.abs(t.d - d) < m);
+  function spawnAhead() {
+    const far = T.d + 255;
+    while (nextStop < far) {
+      const d = nextStop; nextStop += rnd(170, 240);
+      if (inVillage(d, 100)) continue;
+      const side = Math.random() < 0.5 ? -1 : 1, gst = pick(GUESTS);
+      things.push({ type: 'stop', d, side, g: gst, st: 'wait', t: 0 });
+    }
+    while (nextThing < far) {
+      const d = nextThing; nextThing += Math.max(26, 64 - d / 55) * rnd(0.7, 1.3);
+      if (d < 140 || !clearOf(d, 22)) continue;
+      const w = hw(d), side = Math.random() < 0.5 ? -1 : 1;
+      if (Math.random() < clamp(0.35 + d / 4000, 0.35, 0.6)) {
+        // a log lies across part of the road, from one edge
+        const len = w * rnd(0.9, 1.25); things.push({ type: 'log', d, side, len, off: side * (w - len / 2) });
+      } else things.push({ type: 'drift', d, off: rnd(-0.7, 0.7) * w, r: rnd(1.6, 2.4) });
+    }
+    while (nextBells < far) {
+      const d = nextBells; nextBells += rnd(55, 85);
+      if (!clearOf(d, 30) || things.some((t) => (t.type === 'log' || t.type === 'drift') && Math.abs(t.d - d - 9) < 16)) continue;
+      const o0 = rnd(-0.6, 0.6), o1 = clamp(o0 + rnd(-0.5, 0.5), -0.65, 0.65);
+      for (let k = 0; k < 5; k++) things.push({ type: 'bell', d: d + k * 4.5, off: (o0 + (o1 - o0) * k / 4) * hw(d + k * 4.5), k });
+    }
+  }
+  function reset() {
+    state = 'play'; time = 0; score = 0; bonus = 0; hearts = 3; overT = 0; why = '';
+    T = { x: rx(0), d: 0, v: 4, vt: 9, lat: 0, ang: 0, gait: 0 }; camX = T.x;
+    things = []; nextThing = 60; nextStop = 110; nextBells = 40; pax = []; delivered = 0; bells = 0; villagesPassed = 0; lastVillage = 0;
+    wolf = null; wolfWait = 0; parts = []; pops = []; msg = null; flash = 0; hurt = 0; ptr = null; runSeenPick = false; runSeenWolf = false;
+    say('Но, родимые!', '#ffffff', 'веди пальцем — выше значит быстрее');
+  }
+  function loseHeart(text, sub) {
+    hearts--; flash = 1; hurt = 1.4; say(text, '#ff6b78', sub);
+    if (hearts <= 0) { why = text; setTimeout(end, 900); }
+  }
+  function crash(text, sub, x, d) {
+    if (hurt > 0 || state !== 'play') return;
+    sfx.crash(); T.v = VMIN; T.vt = Math.min(T.vt, 7);
+    for (let k = 0; k < 16; k++) parts.push({ x, d, vx: rnd(-6, 6), vd: rnd(-4, 6), t: 0, life: 0.7, snow: true });
+    loseHeart(text, sub);
+  }
+  // the sleigh: a circle round the horses and one round the sleigh, in metres
+  const TS = 1.3, body = () => { const s = Math.sin(T.ang); return [{ x: T.x + s * 3.4, d: T.d + 3.4, r: 2.4 }, { x: T.x - s * 3.0, d: T.d - 3.0, r: 1.6 }]; };
+  // the firs by the road: the same every time, worked out from the 8-metre piece they stand on
+  function treesIn(d0, d1, out) {
+    for (let i = Math.floor(d0 / 8); i <= Math.floor(d1 / 8); i++) {
+      for (const s of [-1, 1]) for (let j = 0; j < 4; j++) {
+        const h = hash(i * 7.13 + s * 3.7 + j * 1.91), h2 = hash(i * 3.31 + s * 5.3 + j * 7.7), h3 = hash(i * 1.7 + j * 11.3 + s);
+        if (h > (j === 0 ? 0.62 : 0.8)) continue;
+        const d = i * 8 + h2 * 8; if (d < -30) continue;
+        const gap = j === 0 ? 2.4 + h3 * 5 : 6 + j * 6 + h3 * 10;
+        if (inVillage(d, 72) && gap < 26) continue;
+        if (gap < 14 && things.some((t) => t.type === 'stop' && t.side === s && Math.abs(t.d - d) < 12)) continue;
+        out.push({ d, x: rx(d) + s * (hw(d) + gap), r: 1.7 + h3 * 1.4, birch: h2 > 0.86 });
+      }
+    }
+    return out;
+  }
+  // the houses of a village: both sides of the road, the same every time
+  function housesNear(d0, d1, out) {
+    const k0 = Math.max(1, Math.round(d0 / VGAP) - 1), k1 = Math.round(d1 / VGAP) + 1;
+    for (let k = k0; k <= k1; k++) {
+      const vc = k * VGAP;
+      for (let j = -2; j <= 2; j++) for (const s of [-1, 1]) {
+        const d = vc + j * 24 + s * 6; if (d < d0 - 10 || d > d1 + 10) continue;
+        const h = hash(k * 13.7 + j * 3.1 + s);
+        out.push({ d, x: rx(d) + s * (hw(d) + 6 + h * 3), w: 7 + h * 2, l: 6 + hash(k + j) * 2, roof: ['#b8483a', '#3a6aa8', '#5a8a4a', '#8a5aa8'][Math.floor(h * 4)], s, k });
+      }
+    }
+    return out;
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.3);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.d += p.vd * dt; p.vx *= 0.96; } parts = parts.filter((p) => p.t < p.life);
+    flash = Math.max(0, flash - dt * 2); hurt = Math.max(0, hurt - dt);
+    for (const t of things) if (t.type === 'stop') t.t += dt;
+    if (state !== 'play') { if (T) { T.v = Math.max(0, T.v - 10 * dt); T.d += T.v * dt; } return; }
+    // driving: the pointer steers like a rein and sets the pace; the keys do the same
+    const mx = vmax(), sx = sleighX;
+    let latIn = keys.r - keys.l;
+    if (ptr) {
+      latIn = clamp((ptr.x - sx) / (70 * U), -1, 1);
+      const ahead = (TY - ptr.y) / (TY * 0.72);
+      T.vt = VMIN + 0.5 + (mx - VMIN - 0.5) * clamp(ahead, 0, 1);
+    }
+    if (keys.u) T.vt = Math.min(mx, T.vt + 9 * dt); if (keys.d) T.vt = Math.max(VMIN, T.vt - 12 * dt);
+    T.vt = clamp(T.vt, VMIN, mx);
+    const road = Math.abs(T.x - rx(T.d)) <= hw(T.d) + 0.6;
+    const cap = road ? T.vt : Math.min(T.vt, 5);
+    T.v += clamp(cap - T.v, -14 * dt, (T.v < 5 ? 6 : 3.5) * dt);
+    if (!road && T.v > 5) T.v = Math.max(5, T.v - 12 * dt);
+    const latMax = 4 + T.v * 0.95;
+    T.lat += (latIn * latMax - T.lat) * Math.min(1, dt * 7);
+    T.x += T.lat * dt; T.d += T.v * dt; T.gait += T.v * dt;
+    T.ang = Math.atan2(T.lat, Math.max(2, T.v)) * 0.9;
+    camX += (T.x - camX) * Math.min(1, dt * 3);
+    if (!road && T.v > 2.5 && Math.random() < dt * 30) parts.push({ x: T.x + rnd(-2, 2), d: T.d - 2, vx: rnd(-3, 3), vd: rnd(-2, 2), t: 0, life: 0.5, snow: true });
+    bellPhase += T.v * dt; if (bellPhase > 2.2) { bellPhase = 0; sfx.jingle(T.v); }
+    score = Math.floor(T.d / 2) + bonus;
+    spawnAhead();
+    // what the troika runs into
+    const bd = body();
+    if (hurt <= 0) {
+      for (const tr of treesIn(T.d - 6, T.d + 6, [])) for (const c of bd) if (Math.hypot(c.x - tr.x, c.d - tr.d) < c.r + tr.r * 0.45) { crash('Врезались в ёлку!', 'держись дороги', tr.x, tr.d); break; }
+    }
+    if (hurt <= 0) for (const h of housesNear(T.d - 10, T.d + 10, [])) for (const c of bd) if (Math.abs(c.x - h.x) < h.w / 2 + c.r * 0.8 && Math.abs(c.d - h.d) < h.l / 2 + c.r * 0.8) { crash('Врезались в избу!', 'в деревне езжай по улице', c.x, c.d); break; }
+    for (const t of things) {
+      if (t.gone) continue;
+      const x = rx(t.d) + (t.off || 0);
+      if (t.type === 'bell') {
+        if (Math.abs(T.d + 3.4 - t.d) < 3.4 && Math.abs(T.x - x) < 3) { t.gone = true; bells++; bonus += 5; sfx.bell(t.k); pops.push({ x, d: t.d, text: '+5', t: 0, c: '#ffd23f' }); }
+      } else if (t.type === 'drift') {
+        if (!t.hit && bd.some((c) => Math.hypot(c.x - x, c.d - t.d) < c.r + t.r * 0.8)) {
+          t.hit = true; T.v *= 0.4; sfx.drift(); pops.push({ x, d: t.d, text: 'Сугроб!', t: 0, c: '#ffffff' });
+          for (let k = 0; k < 20; k++) parts.push({ x: x + rnd(-1, 1), d: t.d, vx: rnd(-7, 7), vd: rnd(-2, 8), t: 0, life: 0.8, snow: true });
+        }
+      } else if (t.type === 'log') {
+        if (!t.hit && hurt <= 0 && bd.some((c) => Math.abs(c.d - t.d) < c.r * 0.7 + 0.5 && Math.abs(c.x - x) < t.len / 2 + c.r * 0.7)) { t.hit = true; crash('Бревно на дороге!', 'объезжай с другой стороны', T.x, t.d); }
+      } else if (t.type === 'stop' && t.st === 'wait') {
+        const near = T.d > t.d - 9 && T.d < t.d + 7;
+        if (near && Math.abs(T.x - rx(t.d)) < hw(t.d) + 1 && T.v <= PICKV) {
+          if (pax.length >= SEATS) { if (!t.full) { t.full = true; pops.push({ x: rx(t.d) + t.side * hw(t.d), d: t.d, text: 'мест нет', t: 0, c: '#ffffff' }); } }
+          else { t.st = 'in'; t.t = 0; pax.push(t.g); sfx.hop(); bonus += 10; pops.push({ x: rx(t.d) + t.side * hw(t.d), d: t.d, text: `${t.g.e} +10`, t: 0, c: '#5df2a5' }); if (!runSeenPick) { runSeenPick = true; say(`${t.g.n} в санях!`, '#5df2a5', 'довези до деревни'); } }
+        }
+        if (T.d > t.d + 7 && t.st === 'wait') { t.st = 'left'; t.t = 0; if (!t.full) { sfx.miss(); say(`${t.g.n} ${t.g.n === 'Лиса' || t.g.n === 'Сова' || t.g.n === 'Белка' || t.g.n === 'Мышка' ? 'осталась' : 'остался'} ждать…`, '#ffffff', 'на остановке тормози — палец ниже'); } }
+      }
+    }
+    things = things.filter((t) => t.d > T.d - 40 && !(t.gone && t.type === 'bell'));
+    // the village: the guests get off, a heart every second village, the wolves turn back
+    const vc = villageNear(T.d);
+    if (vc > lastVillage && T.d >= vc) {
+      lastVillage = vc; villagesPassed++;
+      const name = VILLAGES[(Math.round(vc / VGAP) - 1) % VILLAGES.length];
+      if (pax.length) {
+        const pts = pax.length * 50 + (pax.length === SEATS ? 50 : 0); bonus += pts; delivered += pax.length; sfx.village();
+        say(`${name}: ${pax.map((p) => p.e).join('')} +${pts}`, '#ffd23f', pax.length === SEATS ? 'полные сани — бонус!' : 'гости говорят спасибо');
+        for (let k = 0; k < 14; k++) parts.push({ x: T.x + rnd(-3, 3), d: T.d, vx: rnd(-6, 6), vd: rnd(0, 10), t: 0, life: 1, heart: true });
+        pax = [];
+      } else say(name, '#ffffff', 'подбирай гостей на остановках');
+      if (villagesPassed % 2 === 0 && hearts < 3) { hearts++; setTimeout(() => { if (state === 'play') { sfx.heart(); say('+❤', '#ff8fa0', 'чай с баранками в деревне'); } }, 1200); }
+      if (wolf) { wolf.st = 'flee'; }
+    }
+    // the wolves: they come out of the forest behind and run at their own pace; stand still and they catch up
+    const vNext = Math.ceil((T.d + 1) / VGAP) * VGAP;
+    if (!wolf && T.d > 320 && T.d > lastVillage + 90 && vNext - T.d > 120) {
+      wolfWait -= dt;
+      if (wolfWait <= 0) { wolf = { d: T.d - 85, st: 'run', t: 0 }; sfx.howl(); if (!runSeenWolf) { runSeenWolf = true; say('Волки!', '#ff8a8a', 'не стой на месте — стая догонит'); } }
+    }
+    if (wolf) {
+      wolf.t += dt;
+      if (wolf.st === 'run') {
+        const vw = Math.min(13.8, 8.8 + T.d / 600) + (T.d - wolf.d > 70 ? 2 : 0);
+        wolf.d += vw * dt;
+        if (vNext - T.d < 90) { wolf.st = 'flee'; say('Волки отстали', '#5df2a5', 'деревня близко'); }
+        else if (wolf.d >= T.d - 4.5) { sfx.bite(); wolf.d = T.d - 65; T.v = Math.max(T.v, 6); hurt = 0; loseHeart('Волки догнали!', 'не стой подолгу'); hurt = 1.4; }
+      } else { wolf.d -= 8 * dt; if (T.d - wolf.d > 60) { wolf = null; wolfWait = rnd(4, 9); } }
+    }
+  }
+  let runSeenPick = false, runSeenWolf = false;
+  function end() {
+    if (state !== 'play') return;
+    state = 'over'; overT = 0; ptr = null; sfx.over();
+    const dist = Math.floor(T.d), run = { new_score: score, new_dist: dist }, record = score > best;
+    if (record) { best = score; store.set('troika-best', best); runs.score = run; setTimeout(() => FX.record(), 400); }
+    if (dist > bestDist) { bestDist = dist; store.set('troika-best-dist', bestDist); runs.dist = run; }
+    store.set('troika-runs', JSON.stringify(runs));
+    lb.submit(run);
+    $('final').textContent = score; $('overWhy').textContent = why || 'Тройка встала';
+    $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('distOver').textContent = dist; $('paxOver').textContent = delivered; $('bellsOver').textContent = bells;
+    showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 900);
+  }
+
+  // ——— 3D ———
+  // x runs across the road, z = T.d − d runs back to the camera, y is up; everything is placed relative to the sleigh.
+  const ov = $('ov'), g = ov.getContext('2d');
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Прокатись в обычной игре.</p><a class="play" style="text-decoration:none;display:block" href="../../troika/">Обычная Тройка ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(55, 1, 0.5, 900);
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  // dusk: a violet sky that glows over the forest
+  scene.background = canvasTex(16, 512, (c, w, h) => { const q = c.createLinearGradient(0, 0, 0, h); q.addColorStop(0, '#2a2f78'); q.addColorStop(0.16, '#6a5ab4'); q.addColorStop(0.3, '#d08fb8'); q.addColorStop(0.4, '#ffc2a0'); q.addColorStop(1, '#d8c4e4'); c.fillStyle = q; c.fillRect(0, 0, w, h); });
+  scene.fog = new THREE.Fog('#d9b4cc', 70, 235);
+  scene.add(new THREE.HemisphereLight('#e8e2ff', '#8f8cc8', 0.78));
+  const sun = new THREE.DirectionalLight('#ffd0a0', 0.62); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.05;
+  Object.assign(sun.shadow.camera, { left: -42, right: 42, top: 60, bottom: -30, near: 1, far: 190 }); scene.add(sun, sun.target);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra }), B = (color, extra) => new THREE.MeshBasicMaterial({ color, ...extra });
+  const sphG = new THREE.SphereGeometry(1, 16, 12), boxG = new THREE.BoxGeometry(1, 1, 1), cylG = new THREE.CylinderGeometry(1, 1, 1, 14), coneG = new THREE.ConeGeometry(1, 1, 12), torG = new THREE.TorusGeometry(1, 0.1, 8, 24), arcG = new THREE.TorusGeometry(1, 0.1, 8, 20, Math.PI), discG = new THREE.CircleGeometry(1, 24);
+  const bellG = new THREE.LatheGeometry([[0, 1], [0.3, 0.94], [0.48, 0.6], [0.56, 0.15], [0.8, -0.25], [0.8, -0.36], [0, -0.36]].map(([x, y]) => new THREE.Vector2(x, y)), 16);
+  const roofG = (() => { const s = new THREE.Shape(); s.moveTo(-0.5, 0); s.lineTo(0.5, 0); s.lineTo(0, 0.5); s.closePath(); const q = new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false }); q.translate(0, 0, -0.5); return q; })();
+  const C = {
+    snow: M('#f6f4ff'), white: M('#ffffff'), red: M('#c8283c'), dred: M('#86182a'), gold: M('#ffc933', { emissive: '#6a4400' }), wood: M('#8a5a34'), dwood: M('#4e3220'), log: M('#a87244'), bark: M('#6e452a'), cut: M('#ecc898'),
+    bay: M('#8a4e2a'), dark: M('#4a2c1c'), mane: M('#241610'), black: M('#1c1a26'), coat: M('#4a3324'), fur: M('#2e2018'), skin: M('#f2c49c'), grey: M('#6c7284'), dgrey: M('#4a4e5e'), lgrey: M('#a4aaba'), blue: M('#2f5fc0'), lamp: B('#ffe08a'), eye: B('#ffd23f'), smoke: B('#e8dcec', { transparent: true, opacity: 0.5, depthWrite: false }),
+  };
+  const P = (geo, m, sx, sy, sz, x, y, z, rx0 = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(geo, m); o.scale.set(sx, sy, sz); o.position.set(x, y, z); o.rotation.set(rx0, ry, rz); o.castShadow = true; o.receiveShadow = true; return o; };
+  const group = (...c) => { const q = new THREE.Group(); if (c.length) q.add(...c); return q; };
+  // a thin beam from one point to another
+  const beam = (m, a, b, r) => { const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b), o = new THREE.Mesh(cylG, m); o.scale.set(r, va.distanceTo(vb), r); o.position.copy(va).add(vb).multiplyScalar(0.5); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vb.sub(va).normalize()); o.castShadow = true; return o; };
+
+  // ——— The land: snow, the road with its banks, far hills ———
+  const snowTex = canvasTex(256, 256, (c, w, h) => { c.fillStyle = '#f4f2ff'; c.fillRect(0, 0, w, h); for (let k = 0; k < 26; k++) { c.fillStyle = k % 2 ? '#e6e3f7' : '#fbfaff'; c.beginPath(); c.ellipse(30 + hash(k) * 196, 24 + hash(k * 3) * 208, 10 + hash(k * 5) * 18, 5 + hash(k * 9) * 8, 0, 0, 7); c.fill(); } for (let k = 0; k < 120; k++) { c.fillStyle = k % 3 ? '#ffffff' : '#d4d2ee'; c.fillRect(hash(k) * w, hash(k * 7) * h, 2, 2); } });
+  snowTex.wrapS = snowTex.wrapT = THREE.RepeatWrapping; snowTex.repeat.set(50, 50);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), M('#ffffff', { map: snowTex })); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  const ROWS = 92, STEP = 3, BACK = 30;
+  const ribbon = (cols, mat) => { const geo = new THREE.BufferGeometry(), n = cols.length, idx = []; geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ROWS * n * 3), 3)); geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(ROWS * n * 2), 2)); for (let r = 0; r < ROWS - 1; r++) for (let k = 0; k < n - 1; k++) { const a = r * n + k; idx.push(a, a + 1, a + n, a + 1, a + n + 1, a + n); } geo.setIndex(idx); const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.receiveShadow = true; scene.add(m); return { geo, cols, n }; };
+  const roadTex = canvasTex(256, 256, (c, w, h) => {
+    c.fillStyle = '#c9c8e4'; c.fillRect(0, 0, w, h); for (let k = 0; k < 220; k++) { c.fillStyle = k % 2 ? '#d8d7ee' : '#b9b8d8'; c.fillRect(hash(k) * w, hash(k * 3) * h, 3 + hash(k * 5) * 9, 2); }
+    for (const o of [0.2, 0.32, 0.68, 0.8]) { c.fillStyle = '#a3a2c8'; c.fillRect(o * w - 4, 0, 8, h); c.fillStyle = '#e6e5f6'; c.fillRect(o * w + 4, 0, 3, h); }
+    for (let k = 0; k < 9; k++) { c.fillStyle = '#a3a2c8'; c.beginPath(); c.ellipse(w / 2 + (k % 2 ? 9 : -9), k * 28 + 12, 5, 8, 0, 0, 7); c.fill(); }
+  }); roadTex.wrapT = THREE.RepeatWrapping; roadTex.anisotropy = 8;
+  const road = ribbon([[-1, 0, 0.04], [0, 0, 0.06], [1, 0, 0.04]], M('#ffffff', { map: roadTex, side: THREE.DoubleSide }));
+  const banks = [-1, 1].map((s) => ribbon([[s, 0, 0.02], [s, s * 0.35, 0.42], [s, s * 1.0, 0.62], [s, s * 1.8, 0.4], [s, s * 3, -0.04]], M('#ffffff', { side: THREE.DoubleSide })));
+  function setRibbon(q) {
+    const p = q.geo.attributes.position.array, u = q.geo.attributes.uv.array, d0 = Math.floor((T.d - BACK) / STEP) * STEP;
+    for (let r = 0; r < ROWS; r++) { const d = d0 + r * STEP, c = rx(d), w = hw(d); for (let k = 0; k < q.n; k++) { const i = r * q.n + k, [a, b, y] = q.cols[k]; p[i * 3] = c + a * w + b; p[i * 3 + 1] = y * (y > 0.1 ? 0.8 + 0.35 * hash(Math.round(d / STEP) * 1.3 + k + a) : 1); p[i * 3 + 2] = T.d - d; u[i * 2] = (a + 1) / 2; u[i * 2 + 1] = (d % 360) / 9; } }
+    q.geo.attributes.position.needsUpdate = q.geo.attributes.uv.needsUpdate = true; q.geo.computeVertexNormals();
+  }
+  const far = group(); scene.add(far);
+  for (let k = 0; k < 15; k++) { const h = 34 + hash(k) * 46, m = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 7), B(k % 2 ? '#8a74b8' : '#9c82bf', { fog: false })); m.scale.set(h * 1.9, h, 30); m.position.set((k - 7) * 62 + hash(k * 3) * 30, h / 2 - 6, -430 - (k % 3) * 25); far.add(m); const s = new THREE.Mesh(m.geometry, B('#e8c8dc', { fog: false })); s.scale.set(h * 0.6, h * 0.32, 12); s.position.set(m.position.x, m.position.y + h * 0.345, m.position.z + 12); far.add(s); }
+  { const m = new THREE.Mesh(discG, B('#fff0d0', { fog: false })); m.scale.setScalar(17); m.position.set(-120, 118, -560); far.add(m); const h = new THREE.Mesh(discG, B('#ffe0c0', { fog: false, transparent: true, opacity: 0.22 })); h.scale.setScalar(30); h.position.set(-120, 118, -562); far.add(h); }
+
+  // ——— The forest: one instanced mesh per part, firs and birches ———
+  const inst = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, n); m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; scene.add(m); return m; };
+  const FN = 620, FIR = [[cylG, C.dwood, 0.13, 1, 0.13, 0.5], [coneG, M('#24584a'), 1.0, 1.7, 1.0, 1.55], [coneG, M('#2c6a56'), 0.78, 1.5, 0.78, 2.4], [coneG, M('#357c62'), 0.5, 1.2, 0.5, 3.2], [coneG, C.snow, 0.62, 0.62, 0.62, 2.16], [coneG, C.snow, 0.5, 0.56, 0.5, 2.92], [coneG, C.snow, 0.3, 0.72, 0.3, 3.5]].map(([geo, m, sx, sy, sz, y]) => ({ m: inst(geo, m, FN), sx, sy, sz, y }));
+  const birchTop = (() => { const c = canvasTex(256, 256, (q, w, h) => { q.strokeStyle = '#e9e2ee'; q.lineCap = 'round'; const br = (x, y, a, l, t) => { const x2 = x + Math.cos(a) * l, y2 = y - Math.sin(a) * l; q.lineWidth = t; q.beginPath(); q.moveTo(x, y); q.lineTo(x2, y2); q.stroke(); if (t > 1) for (const k of [-0.5, 0.45]) br(x2, y2, a + k, l * 0.72, t * 0.6); }; br(w / 2, h, Math.PI / 2, 70, 9); }); return M('#ffffff', { map: c, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide }); })();
+  const BN = 90, BIRCH = [{ m: inst(cylG, M('#f2eee8'), BN), sx: 0.1, sy: 2.6, sz: 0.1, y: 1.3 }, { m: inst(new THREE.PlaneGeometry(1, 1), birchTop, BN), sx: 3.2, sy: 3.4, sz: 1, y: 3.6 }, { m: inst(cylG, C.black, BN), sx: 0.105, sy: 0.08, sz: 0.105, y: 1.1 }, { m: inst(cylG, C.black, BN), sx: 0.105, sy: 0.06, sz: 0.105, y: 1.9 }];
+  const O = new THREE.Object3D();
+  function plant(parts0, i, x, z, s, ry) { for (const p of parts0) { O.position.set(x, p.y * s, z); O.rotation.set(0, ry, 0); O.scale.set(p.sx * s, p.sy * s, p.sz * s); O.updateMatrix(); p.m.setMatrixAt(i, O.matrix); } }
+  function forest() {
+    let f = 0, b = 0;
+    for (const tr of treesIn(T.d - 26, T.d + 225, [])) { const z = T.d - tr.d; if (z > 1 && Math.abs(tr.x - viewX) < tr.r + 3) continue; if (tr.birch) { if (b < BN) plant(BIRCH, b++, tr.x, z, tr.r * 0.95, 0); } else if (f < FN) plant(FIR, f++, tr.x, z, tr.r * 1.05, tr.d); }
+    // (a tree between the camera and the sleigh is not drawn)
+    // deeper rows that are only looked at
+    for (let i = Math.floor((T.d - 20) / 9); i <= (T.d + 220) / 9; i++) for (const s of [-1, 1]) for (let j = 0; j < 4; j++) { const h = hash(i * 5.17 + s * 2.3 + j * 8.1), d = i * 9 + h * 9; if (d < T.d - 20 || f >= FN) continue; plant(FIR, f++, rx(d) + s * (hw(d) + 36 + j * 13 + h * 12), T.d - d, 2.4 + h * 1.8, h * 6); }
+    for (const p of FIR) { p.m.count = f; p.m.instanceMatrix.needsUpdate = true; } for (const p of BIRCH) { p.m.count = b; p.m.instanceMatrix.needsUpdate = true; }
+  }
+
+  // ——— The troika ———
+  function horse(col, s) {
+    const body = group(P(sphG, col, 0.46, 0.5, 1.05, 0, 1.55, 0), P(sphG, col, 0.42, 0.48, 0.5, 0, 1.6, -0.62), P(sphG, col, 0.46, 0.52, 0.5, 0, 1.58, 0.6), P(cylG, col, 0.24, 1.0, 0.26, 0, 2.1, -1.05, -0.62), P(sphG, col, 0.2, 0.24, 0.42, 0, 2.5, -1.55, 0.45), P(sphG, C.mane, 0.15, 0.14, 0.14, 0, 2.36, -1.85));
+    for (const e of [-1, 1]) body.add(P(coneG, col, 0.07, 0.24, 0.07, e * 0.12, 2.78, -1.28, 0, 0, -e * 0.2), P(sphG, C.black, 0.05, 0.05, 0.05, e * 0.18, 2.58, -1.6));
+    for (let k = 0; k < 5; k++) body.add(P(sphG, C.mane, 0.1, 0.22, 0.2, 0, 2.72 - k * 0.2, -1.12 + k * 0.17, 0.5));
+    const tail = group(P(sphG, C.mane, 0.13, 0.5, 0.15, 0, -0.42, 0.1)); tail.position.set(0, 1.75, 1.05); tail.rotation.x = -0.5; body.add(tail);
+    // the collar and the harness with little bells
+    body.add(P(torG, C.red, 0.46, 0.54, 0.9, 0, 1.75, -0.82, 0.3), P(torG, C.dred, 0.48, 0.52, 0.5, 0, 1.55, 0.05)); for (const a of [-0.9, -0.45, 0, 0.45, 0.9]) body.add(P(sphG, C.gold, 0.06, 0.06, 0.06, Math.sin(a) * 0.46, 1.75 - Math.cos(a) * 0.52, -0.95));
+    const legs = []; for (const [x, z] of [[-0.26, -0.7], [0.26, -0.7], [-0.26, 0.7], [0.26, 0.7]]) { const l = group(P(cylG, col, 0.13, 0.8, 0.14, 0, -0.38, 0), P(cylG, C.mane, 0.09, 0.66, 0.09, 0, -1.02, 0.04), P(cylG, C.black, 0.13, 0.14, 0.14, 0, -1.34, 0.02)); l.position.set(x, 1.4, z); body.add(l); legs.push(l); }
+    const q = group(body); q.scale.setScalar(s); q.userData = { body, legs, tail }; return q;
+  }
+  function gallop(h, ph, v, gal) {
+    const k = clamp(v / 7, 0, 1), { body, legs, tail } = h.userData, off = gal ? [0, 0.5, 2.9, 3.4] : [0, Math.PI, Math.PI, 0];
+    legs.forEach((l, i) => { l.rotation.x = Math.sin(ph + off[i]) * 0.75 * k; }); body.position.y = Math.abs(Math.sin(ph)) * 0.14 * k; body.rotation.x = gal ? Math.sin(ph + 0.6) * 0.07 * k : 0; tail.rotation.x = -0.5 - 0.5 * k + Math.sin(ph) * 0.12;
+  }
+  // the guests: a round body, a head and what makes each of them who they are
+  const LOOK = { '🐻': ['#8a5a34', 'round', '#c89a6a'], '🦊': ['#e8762a', 'tri', '#ffffff'], '🐰': ['#e4e0ea', 'long', '#ffffff'], '🦉': ['#8a6a4e', 'tuft', '#e0c8a0'], '🦔': ['#7a6050', 'spike', '#e8d0b0'], '🐿️': ['#c4602a', 'tri', '#ffe0c0'], '🐧': ['#2a3048', 'none', '#ffffff'], '🦌': ['#a8703e', 'antler', '#ecd0a8'], '🐱': ['#f0a848', 'tri', '#fff0d8'], '🐭': ['#a8a4b4', 'big', '#e8d8e0'] };
+  function guest(e) {
+    const [col, ear, belly] = LOOK[e], m = M(col), bm = M(belly), q = group(P(sphG, m, 0.5, 0.62, 0.46, 0, 0.6, 0), P(sphG, bm, 0.34, 0.45, 0.2, 0, 0.56, 0.32), P(sphG, m, 0.43, 0.41, 0.41, 0, 1.42, 0), P(torG, C.red, 0.34, 0.34, 1.1, 0, 1.08, 0, Math.PI / 2), P(boxG, C.red, 0.15, 0.45, 0.08, 0.16, 0.86, 0.44, -0.15));
+    for (const s of [-1, 1]) {
+      q.add(P(sphG, C.black, 0.06, 0.07, 0.04, s * 0.16, 1.5, 0.38)); const arm = P(sphG, m, 0.13, 0.36, 0.14, s * 0.52, 0.78, 0.05, 0, 0, s * 0.5); q.add(arm); if (s > 0) q.userData.arm = arm;
+      if (ear === 'round') q.add(P(sphG, m, 0.15, 0.15, 0.09, s * 0.32, 1.78, 0)); if (ear === 'big') q.add(P(sphG, m, 0.25, 0.25, 0.08, s * 0.4, 1.8, 0), P(sphG, bm, 0.17, 0.17, 0.05, s * 0.4, 1.8, 0.06));
+      if (ear === 'tri' || ear === 'tuft') q.add(P(coneG, m, 0.15, ear === 'tri' ? 0.38 : 0.26, 0.1, s * 0.25, 1.86, 0, 0, 0, -s * 0.2)); if (ear === 'long') q.add(P(sphG, m, 0.1, 0.42, 0.08, s * 0.17, 2.1, 0, 0, 0, -s * 0.12), P(sphG, M('#ffc4d0'), 0.05, 0.3, 0.04, s * 0.17, 2.1, 0.06, 0, 0, -s * 0.12));
+      if (ear === 'antler') q.add(beam(C.wood, [s * 0.15, 1.75, 0], [s * 0.42, 2.35, 0], 0.045), beam(C.wood, [s * 0.28, 2.05, 0], [s * 0.6, 2.15, 0.05], 0.035));
+      if (ear === 'tuft') q.add(P(sphG, bm, 0.17, 0.17, 0.08, s * 0.16, 1.5, 0.32));
+    }
+    if (ear === 'spike') for (let k = 0; k < 26; k++) { const a = hash(k) * Math.PI, y = 0.35 + hash(k * 3) * 1.4; q.add(P(coneG, C.dwood, 0.06, 0.3, 0.06, -Math.cos(a) * 0.42, y, -0.1 - Math.sin(a) * 0.36, -1.2, 0, Math.cos(a))); }
+    const beak = e === '🐧' || e === '🦉'; q.add(beak ? P(coneG, C.gold, 0.08, 0.22, 0.08, 0, 1.38, 0.46, Math.PI / 2) : P(sphG, bm, 0.18, 0.13, 0.14, 0, 1.32, 0.36)); if (!beak) q.add(P(sphG, C.black, 0.06, 0.05, 0.05, 0, 1.38, 0.5));
+    if (e === '🐿️') q.add(P(sphG, m, 0.26, 0.6, 0.24, 0, 0.95, -0.55, -0.3)); if (e === '🦊') q.add(P(sphG, m, 0.2, 0.2, 0.5, 0.2, 0.35, -0.6, 0.4));
+    return q;
+  }
+  const TR = group(); scene.add(TR);
+  const sled = group(), SIDE = (() => { const s = new THREE.Shape(); s.moveTo(-1.9, 0.5); s.lineTo(1.7, 0.5); s.bezierCurveTo(2.4, 0.55, 2.7, 1.1, 2.5, 1.75); s.bezierCurveTo(2.35, 1.3, 1.9, 1.15, 1.2, 1.15); s.lineTo(-0.5, 1.2); s.bezierCurveTo(-1.3, 1.3, -1.6, 1.8, -2.2, 2.15); s.bezierCurveTo(-2.35, 1.5, -2.3, 0.8, -1.9, 0.5); return new THREE.ExtrudeGeometry(s, { depth: 0.12, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.04, bevelSegments: 1 }); })();
+  for (const s of [-1, 1]) {
+    // the profile runs along the sleigh: its front looks forward (−z)
+    const a = new THREE.Mesh(SIDE, C.red); a.rotation.y = Math.PI / 2; a.position.set(s * 1.15 - 0.06, 0, 0); a.castShadow = true; sled.add(a);
+    sled.add(beam(C.gold, [s * 1.24, 1.22, 0.4], [s * 1.24, 1.18, -1.3], 0.05), beam(C.gold, [s * 1.24, 1.22, 0.4], [s * 1.24, 2.14, 2.15], 0.05), P(boxG, C.dwood, 0.12, 0.1, 4.2, s * 0.95, 0.12, 0.2), P(arcG, C.dwood, 0.45, 0.5, 0.9, s * 0.95, 0.6, -1.9, 0, Math.PI / 2, 0)); for (const z of [-1.2, 0.2, 1.5]) sled.add(P(boxG, C.dwood, 0.1, 0.45, 0.1, s * 0.95, 0.34, z));
+    sled.add(P(sphG, C.gold, 0.14, 0.14, 0.04, s * 1.26, 0.86, 0.9), P(sphG, C.gold, 0.1, 0.1, 0.04, s * 1.26, 0.86, 0.3));
+  }
+  sled.add(P(boxG, C.dred, 2.2, 0.12, 4.0, 0, 0.58, 0), P(boxG, C.red, 2.2, 1.35, 0.14, 0, 1.35, 2.02, -0.22), P(boxG, C.dred, 2.1, 0.5, 0.7, 0, 0.85, 1.45), P(boxG, C.dred, 2.1, 0.45, 0.6, 0, 0.85, 0.3), P(boxG, C.wood, 2.0, 0.4, 0.6, 0, 0.9, -1.1), P(boxG, C.gold, 2.24, 0.1, 0.18, 0, 2.02, 2.16));
+  // the driver in a sheepskin coat and a fur hat
+  const driver = group(P(sphG, C.coat, 0.52, 0.66, 0.46, 0, 1.6, 0), P(sphG, C.skin, 0.3, 0.32, 0.3, 0, 2.4, 0), P(cylG, C.fur, 0.38, 0.4, 0.38, 0, 2.68, 0), P(sphG, C.fur, 0.38, 0.14, 0.38, 0, 2.88, 0), P(torG, C.red, 0.5, 0.45, 1.2, 0, 1.45, 0, Math.PI / 2), beam(C.coat, [-0.45, 1.9, 0], [-0.4, 1.6, -0.75], 0.14), beam(C.coat, [0.45, 1.9, 0], [0.4, 1.6, -0.75], 0.14)); driver.position.set(0, 0.15, -1.0); sled.add(driver);
+  // a lantern on the back of the sleigh lights the snow round it
+  sled.add(P(boxG, C.lamp, 0.2, 0.3, 0.2, 1.05, 2.45, 2.1), P(coneG, C.black, 0.2, 0.16, 0.2, 1.05, 2.68, 2.1)); const lampL = new THREE.PointLight('#ffb45a', 0.9, 17); lampL.position.set(0.6, 3.2, 1.4); sled.add(lampL);
+  sled.position.z = 3.0; sled.scale.setScalar(1.12); TR.add(sled);
+  const horses = [horse(C.dark, 1.1), horse(C.bay, 1.2), horse(C.dark, 1.1)]; horses[0].position.set(-1.65, 0, -3.1); horses[1].position.set(0, 0, -3.5); horses[2].position.set(1.65, 0, -3.1); horses[0].rotation.y = 0.1; horses[2].rotation.y = -0.1; TR.add(...horses);
+  // the arch with its bell, the shafts and the reins
+  TR.add(P(arcG, C.red, 0.82, 1.5, 1.1, 0, 2.25, -4.6), P(arcG, C.gold, 0.72, 1.36, 0.5, 0, 2.25, -4.6)); const archBell = P(bellG, C.gold, 0.28, 0.28, 0.28, 0, 3.4, -4.6); TR.add(archBell);
+  for (const s of [-1, 1]) TR.add(beam(C.wood, [s * 0.75, 0.9, 1.2], [s * 0.8, 2.2, -4.6], 0.06), beam(C.mane, [s * 0.35, 2.0, 1.0], [s * 0.25, 2.8, -5.3], 0.025), beam(C.mane, [s * 0.45, 2.0, 1.0], [s * 1.6, 2.6, -4.7], 0.025), beam(C.mane, [s * 1.0, 1.0, 1.2], [s * 1.65, 1.8, -3.0], 0.035));
+  let seated = [], seatKey = '';
+  function seat() {
+    const key = pax.map((p) => p.e).join(); if (key === seatKey) return; seatKey = key; for (const s of seated) sled.remove(s);
+    seated = pax.map((p, i) => { const q = guest(p.e); q.position.set(...[[-0.55, 0.95, 0.35], [0.55, 0.95, 0.35], [0, 1.0, 1.4]][i]); q.scale.setScalar(0.95); q.rotation.y = Math.PI + [0.5, -0.5, 0.25][i]; sled.add(q); return q; });
+  }
+
+  // ——— What stands by the road and on it ———
+  const zoneTex = (text, col) => canvasTex(256, 256, (c, w, h) => { c.fillStyle = col + '38'; c.fillRect(0, 0, w, h); c.strokeStyle = col; c.lineWidth = 10; c.setLineDash([30, 18]); c.strokeRect(6, 6, w - 12, h - 12); c.fillStyle = col; c.font = '800 46px Manrope, system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, w / 2, h / 2); });
+  const zoneM = (t) => new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  let zOk = null, zFull = null; const floorG = new THREE.PlaneGeometry(1, 1); floorG.rotateX(-Math.PI / 2);
+  function makeThing(t) {
+    const q = group();
+    if (t.type === 'bell') q.add(P(bellG, C.gold, 0.95, 0.95, 0.95, 0, 1.2, 0), P(sphG, C.dwood, 0.16, 0.16, 0.16, 0, 0.78, 0), P(torG, C.gold, 0.18, 0.18, 0.4, 0, 2.25, 0));
+    else if (t.type === 'drift') q.add(P(sphG, C.snow, t.r * 1.1, t.r * 0.62, t.r * 0.85, 0, 0.1, 0), P(sphG, C.snow, t.r * 0.65, t.r * 0.5, t.r * 0.6, -t.r * 0.55, 0.2, 0.3), P(sphG, C.snow, t.r * 0.6, t.r * 0.4, t.r * 0.55, t.r * 0.6, 0.1, -0.2));
+    else if (t.type === 'log') { const l = t.len; q.add(P(cylG, C.log, 0.6, l, 0.6, 0, 0.6, 0, 0, 0, Math.PI / 2), P(cylG, C.cut, 0.52, l + 0.04, 0.52, 0, 0.6, 0, 0, 0, Math.PI / 2), P(sphG, C.snow, l * 0.46, 0.2, 0.46, 0, 1.12, 0)); for (let k = 0; k < 3; k++) q.add(P(cylG, C.bark, 0.13, 0.6, 0.13, (hash(t.d + k) - 0.5) * l * 0.8, 1.2, 0.15, 0.5, 0, hash(k + t.d) - 0.5)); }
+    else {
+      zOk = zOk || zoneM(zoneTex('ТИШЕ', '#1f9a5e')); zFull = zFull || zoneM(zoneTex('МЕСТ НЕТ', '#8a86a8'));
+      const z = new THREE.Mesh(floorG, zOk), w = hw(t.d); z.scale.set(w * 2, 1, 16); const dz = t.d - 1, a = Math.atan2(rx(dz + 6) - rx(dz - 6), 12); z.position.set(rx(dz) - rx(t.d), 0.1, 1); z.rotation.y = -a; z.renderOrder = 1;
+      // the post with a lantern and a horseshoe board, and the guest by it
+      const px = t.side * (w + 2.6), post = group(P(cylG, C.wood, 0.14, 4, 0.14, 0, 2, 0), P(boxG, C.blue, 1.7, 1.0, 0.12, 0, 3.4, 0.1), P(arcG, C.gold, 0.28, 0.3, 0.5, 0, 3.45, 0.2, 0, 0, Math.PI), P(boxG, C.wood, 1.0, 0.1, 0.1, -t.side * 0.4, 4.0, 0), P(boxG, C.lamp, 0.34, 0.46, 0.34, -t.side * 0.8, 3.65, 0), P(coneG, C.snow, 0.34, 0.24, 0.34, -t.side * 0.8, 3.98, 0), P(sphG, C.snow, 0.9, 0.3, 0.7, 0, 0, 0)); post.position.set(px, 0.3, 0);
+      const gs = guest(t.g.e); gs.position.set(px + t.side * 1.7, 0.35, 0.3); gs.scale.setScalar(1.35); gs.rotation.y = -t.side * 0.7; q.add(z, post, gs); q.userData = { z, gs };
+    }
+    return q;
+  }
+  const views = new Map();
+  function showThings() {
+    const seen = new Set();
+    for (const t of things) {
+      if (t.gone || t.d > T.d + 232) continue; seen.add(t); let v = views.get(t); if (!v) { v = makeThing(t); scene.add(v); views.set(t, v); }
+      v.position.set(rx(t.d) + (t.off || 0), 0, T.d - t.d);
+      if (t.type === 'bell') { v.rotation.y = time * 2.2 + t.k * 0.5; v.position.y = Math.sin(time * 4 + t.k) * 0.14; }
+      else if (t.type === 'drift') v.scale.y = t.hit ? 0.4 : 1; else if (t.type === 'log') v.rotation.y = t.hit ? -t.side * 0.25 : 0;
+      else { const { z, gs } = v.userData, wait = t.st === 'wait'; z.visible = wait; z.material = t.full ? zFull : zOk; gs.visible = t.st !== 'in'; gs.position.y = 0.35 + (wait ? Math.abs(Math.sin(time * 4 + t.d)) * 0.45 : 0); gs.rotation.x = t.st === 'left' ? 0.2 : 0; gs.userData.arm.rotation.z = wait ? 2.5 + Math.sin(time * 9) * 0.35 : 0.3; gs.userData.arm.position.y = wait ? 1.15 : 0.78; }
+    }
+    for (const [t, v] of views) if (!seen.has(t)) { scene.remove(v); views.delete(t); }
+  }
+  // the village: log houses with lit windows, smoke, a sign at the entrance and lights across the street
+  const homes = new Map(), wallTex = canvasTex(64, 128, (c, w, h) => { for (let k = 0; k < 8; k++) { c.fillStyle = k % 2 ? '#a56e42' : '#93603a'; c.fillRect(0, k * 16, w, 16); c.fillStyle = '#5e3a20'; c.fillRect(0, k * 16 + 14, w, 2); } }), wallM = M('#ffffff', { map: wallTex }), roofM = {};
+  function makeHouse(h) {
+    const q = group(), w = h.w * 0.86, l = h.l * 0.86, rm = roofM[h.roof] = roofM[h.roof] || M(h.roof), win = (x, y, z, ry) => { const v = group(P(boxG, C.white, 1.35, 1.35, 0.1, 0, 0, 0), P(boxG, C.lamp, 1.05, 1.05, 0.12, 0, 0, 0.01), P(boxG, C.white, 0.1, 1.1, 0.14, 0, 0, 0.01), P(boxG, C.white, 1.1, 0.1, 0.14, 0, 0, 0.01)); v.position.set(x, y, z); v.rotation.y = ry; v.traverse((m) => { m.castShadow = false; }); return v; };
+    q.add(P(boxG, wallM, w, 3.4, l, 0, 1.7, 0), P(roofG, rm, w * 1.22, w * 0.95, l * 1.16, 0, 3.3, 0), P(roofG, C.snow, w * 1.24, w * 0.96, l * 1.08, 0, 3.5, 0), P(boxG, M('#8a4a3e'), 0.8, 2.2, 0.8, w * 0.24, 3.4 + w * 0.36, -l * 0.1), P(boxG, C.snow, 0.95, 0.2, 0.95, w * 0.24, 4.6 + w * 0.36, -l * 0.1), P(sphG, C.snow, w * 0.64, 0.5, l * 0.66, 0, 0, 0));
+    q.add(win(-w * 0.24, 1.9, l / 2 + 0.05, 0), win(w * 0.24, 1.9, l / 2 + 0.05, 0), win(-h.s * (w / 2 + 0.05), 1.9, l * 0.22, -h.s * Math.PI / 2), P(boxG, C.dwood, 0.1, 2.2, 1.2, -h.s * (w / 2 + 0.04), 1.2, -l * 0.22), P(boxG, C.lamp, 0.9, 0.9, 0.1, 0, 3.3 + w * 0.16, l * 0.58));
+    const sm = []; for (let k = 0; k < 4; k++) { const o = new THREE.Mesh(sphG, C.smoke); q.add(o); sm.push(o); } q.userData = { sm, x: w * 0.24, y: 4.7 + w * 0.36, z: -l * 0.1 }; return q;
+  }
+  function showHomes() {
+    const seen = new Set(); for (const h of housesNear(T.d - 24, T.d + 225, [])) {
+      const key = h.d + '/' + h.s; seen.add(key); let v = homes.get(key); if (!v) { v = makeHouse(h); scene.add(v); homes.set(key, v); } v.position.set(h.x, 0, T.d - h.d);
+      v.userData.sm.forEach((o, k) => { const u = (time * 0.3 + k / 4 + h.d) % 1, { x, y, z } = v.userData; o.position.set(x + u * u * 2.2, y + u * 4.5, z); o.scale.setScalar(0.35 + u * 1.0); });
+    }
+    for (const [k, v] of homes) if (!seen.has(k)) { scene.remove(v); homes.delete(k); }
+  }
+  const signs = {}, gates = new Map(), bulbC = ['#ff5a68', '#ffd23f', '#5df2a5', '#6ab8ff'].map((c) => B(c));
+  function showGates() {
+    const seen = new Set(), k0 = Math.max(1, Math.floor((T.d - 100) / VGAP));
+    for (let k = k0; k <= k0 + 2; k++) {
+      const vc = k * VGAP; if (vc - 75 > T.d + 232 || vc + 60 < T.d - 25) continue; seen.add(k); let v = gates.get(k);
+      if (!v) {
+        v = group(); const name = VILLAGES[(k - 1) % VILLAGES.length], ds = vc - 75;
+        const st = signs[name] = signs[name] || canvasTex(512, 128, (c, w, h) => { c.fillStyle = '#2f5fc0'; c.fillRect(0, 0, w, h); c.strokeStyle = '#ffffff'; c.lineWidth = 8; c.strokeRect(8, 8, w - 16, h - 16); c.fillStyle = '#ffffff'; c.font = '800 62px Manrope, system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(name, w / 2, h / 2 + 4, w - 40); });
+        const board = P(boxG, B('#ffffff', { map: st }), 6.4, 1.6, 0.15, 0, 4, 0), sg = group(P(cylG, C.wood, 0.14, 4, 0.14, -2.4, 2, -0.15), P(cylG, C.wood, 0.14, 4, 0.14, 2.4, 2, -0.15), board, P(boxG, C.snow, 6.5, 0.2, 0.4, 0, 4.88, 0)); sg.position.set(rx(ds) + hw(ds) + 5.2, 0, -(ds - vc)); v.add(sg);
+        for (const o of [-40, -14, 14, 40]) { const d = vc + o, c = rx(d), w = hw(d) + 2.2; for (const s of [-1, 1]) v.add(P(cylG, C.wood, 0.13, 7, 0.13, c + s * w, 3.5, -o)); let pv = null; for (let i = 0; i <= 12; i++) { const u = i / 12, pt = [c + (u * 2 - 1) * w, 6.8 - 1.5 * 4 * u * (1 - u) * 0.7, -o]; if (pv) v.add(beam(C.black, pv, pt, 0.03)); if (i % 12) { const b = new THREE.Mesh(sphG, bulbC[i % 4]); b.scale.setScalar(0.2); b.position.set(pt[0], pt[1] - 0.2, pt[2]); v.add(b); } pv = pt; } }
+        v.traverse((m) => { m.castShadow = false; }); scene.add(v); gates.set(k, v);
+      }
+      v.position.z = T.d - vc;
+    }
+    for (const [k, v] of gates) if (!seen.has(k)) { scene.remove(v); gates.delete(k); }
+  }
+  // the pack
+  const pack = [0, 1, 2].map((k) => {
+    const m = [C.grey, C.dgrey, C.grey][k], q = group(P(sphG, m, 0.36, 0.4, 0.85, 0, 1.0, 0), P(sphG, m, 0.4, 0.46, 0.42, 0, 1.1, -0.5), P(sphG, C.lgrey, 0.26, 0.3, 0.4, 0, 0.85, -0.5), P(sphG, m, 0.28, 0.27, 0.32, 0, 1.5, -1.0), P(coneG, C.lgrey, 0.16, 0.5, 0.15, 0, 1.42, -1.42, -Math.PI / 2), P(sphG, C.black, 0.07, 0.06, 0.06, 0, 1.45, -1.66), P(sphG, m, 0.14, 0.15, 0.55, 0, 1.05, 1.1, 0.35));
+    for (const s of [-1, 1]) q.add(P(coneG, m, 0.1, 0.32, 0.07, s * 0.16, 1.84, -0.92), P(sphG, C.eye, 0.055, 0.055, 0.04, s * 0.13, 1.58, -1.26)); const legs = []; for (const [x, z] of [[-0.2, -0.5], [0.2, -0.5], [-0.2, 0.55], [0.2, 0.55]]) { const l = group(P(cylG, m, 0.09, 0.85, 0.1, 0, -0.42, 0)); l.position.set(x, 0.88, z); q.add(l); legs.push(l); } q.userData.legs = legs; q.scale.setScalar(1.35); q.visible = false; scene.add(q); return q;
+  });
+  function showWolves() {
+    pack.forEach((q, k) => { q.visible = !!wolf; if (!wolf) return; const [ox, od] = [[-2.2, 0], [2.4, -1.8], [0, -3.8]][k], d = wolf.d + od, ph = wolf.t * 14 + k; q.position.set(rx(d) + ox + Math.sin(time * 2 + k) * 0.8, Math.abs(Math.sin(ph / 2)) * 0.3, T.d - d); q.rotation.y = (wolf.st === 'flee' ? Math.PI : 0) - Math.atan2(rx(d + 3) - rx(d - 3), 6); q.userData.legs.forEach((l, i) => { l.rotation.x = Math.sin(ph + (i < 2 ? 0 : 2.6)) * 0.8; }); });
+  }
+  // snow: puffs from the runners and crashes, flakes in the air
+  const PN = 240, pPos = new Float32Array(PN * 3), pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3)); const puffT = canvasTex(32, 32, (c) => { const q = c.createRadialGradient(16, 16, 0, 16, 16, 16); q.addColorStop(0, '#ffffff'); q.addColorStop(1, '#ffffff00'); c.fillStyle = q; c.fillRect(0, 0, 32, 32); });
+  const puffs = new THREE.Points(pGeo, new THREE.PointsMaterial({ map: puffT, size: 1.3, transparent: true, depthWrite: false, color: '#ffffff' })); puffs.frustumCulled = false; scene.add(puffs);
+  const NF = 650, fPos = new Float32Array(NF * 3), fGeo = new THREE.BufferGeometry(); fGeo.setAttribute('position', new THREE.BufferAttribute(fPos, 3)); const flakes = new THREE.Points(fGeo, new THREE.PointsMaterial({ map: puffT, size: 0.3, transparent: true, depthWrite: false })); flakes.frustumCulled = false; scene.add(flakes);
+  const spray = []; let snapped = false, viewX = 0, back = 0; const V = new THREE.Vector3(), mod = (a, n) => ((a % n) + n) % n;
+  const scr = (x, d, y = 0) => { V.set(x, y, T.d - d).project(camera); return [(V.x + 1) / 2 * W, (1 - V.y) / 2 * H]; };
+  let lastDraw = 0;
+  function draw() {
+    const dt = clamp(time - lastDraw, 0, 0.05); lastDraw = time;
+    setRibbon(road); banks.forEach(setRibbon); forest(); showThings(); showHomes(); showGates(); showWolves(); seat();
+    // the sleigh sways and leans into the turn, the horses run in step with the road
+    TR.position.set(T.x, 0, 0); TR.rotation.y = -T.ang; TR.visible = !(hurt > 0 && Math.floor(time * 12) % 2); sled.rotation.z = clamp(-T.lat * 0.012, -0.14, 0.14); sled.position.x = -Math.sin(T.ang) * 0.5;
+    const ph = T.gait * 1.15; gallop(horses[0], ph + 1.6, T.v, true); gallop(horses[1], ph, T.v, false); gallop(horses[2], ph + 0.4, T.v, true); archBell.rotation.z = Math.sin(time * 9) * 0.3 * clamp(T.v / 8, 0, 1);
+    // snow flies from under the runners
+    if (dt && T.v > 4) for (const s of [-1, 1]) if (Math.random() < T.v / 14) spray.push({ x: T.x + s * 1.1, d: T.d - 5, y: 0.2, vx: s * rnd(0.3, 2), vy: rnd(0.8, 2.6), t: 0 });
+    for (let i = spray.length - 1; i >= 0; i--) { const p = spray[i]; p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy -= 5 * dt; if (p.t > 0.8) spray.splice(i, 1); }
+    let n = 0; for (const p of spray) if (n < PN) pPos.set([p.x, p.y, T.d - p.d], 3 * n++); for (const p of parts) if (!p.heart && n < PN) pPos.set([p.x, 0.5 + Math.sin(Math.PI * p.t / p.life) * 2.2, T.d - p.d], 3 * n++); pGeo.setDrawRange(0, n); pGeo.attributes.position.needsUpdate = true;
+    // the camera rides behind, a little further off while the wolves are close; on a tall phone it stands higher
+    const tall = clamp((1.2 - W / H) / 0.7, 0, 1), chase = wolf && wolf.st === 'run' ? clamp((34 - (T.d - wolf.d)) / 22, 0, 1) : 0, k = snapped ? 1 - Math.exp(-dt * 4) : 1; snapped = true;
+    viewX += (T.x - viewX) * (snapped ? 1 - Math.exp(-dt * 5) : 1); if (Math.abs(T.x - viewX) > 12) viewX = T.x; back += (chase - back) * k;
+    camera.position.set(viewX, 8.2 + tall * 4 + back * 3, 15.5 + tall * 5 + back * 6); camera.lookAt(viewX + clamp((rx(T.d + 30) - viewX) * 0.3, -5, 5), 1.6, -13 - tall * 4); camera.updateMatrixWorld();
+    ground.position.set(viewX, 0, -250); snowTex.offset.set(mod(viewX / 18, 1), mod(T.d / 18, 1)); far.position.x = viewX * 0.96;
+    sun.target.position.set(viewX, 0, -16); sun.position.set(viewX - 52, 46, -62);
+    for (let i = 0; i < NF; i++) { fPos[i * 3] = viewX + mod(hash(i) * 70 + Math.sin(time * 0.7 + i) * 1.5 - viewX, 70) - 35; fPos[i * 3 + 1] = mod(hash(i * 3) * 26 - time * (1.6 + (i % 4) * 0.4), 26); fPos[i * 3 + 2] = 14 - mod(hash(i * 7) * 70 - T.d, 70); } fGeo.attributes.position.needsUpdate = true;
+    renderer.render(scene, camera); [sleighX] = scr(T.x, T.d, 1);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (flash > 0) { g.fillStyle = `rgba(255, 70, 90, ${flash * 0.25})`; g.fillRect(0, 0, W, H); }
+    g.textAlign = 'center'; for (const p of parts) if (p.heart) { const [x, y] = scr(p.x, p.d, 2 + p.t * 3); g.globalAlpha = 1 - p.t / p.life; g.fillStyle = '#ff6a8a'; g.font = '800 22px system-ui'; g.fillText('♥', x, y); } g.globalAlpha = 1;
+    if (state !== 'start') hud();
+  }
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function hud() {
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    const ty = W < 560 ? 96 : 44;
+    g.font = '800 30px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.strokeText(String(score), W / 2, ty); g.fillStyle = '#fff'; g.fillText(String(score), W / 2, ty);
+    const seats = pax.map((p) => p.e).join('') + '·'.repeat(SEATS - pax.length);
+    const line = `${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · ${Math.floor(T.d)} ${UM} · 🛷 ${seats}`;
+    g.font = '800 15px Manrope, system-ui'; g.lineWidth = 4; g.strokeText(line, W / 2, ty + 22); g.fillStyle = '#ffd0da'; g.fillText(line, W / 2, ty + 22);
+    // the speed gauge on the left: green below the pick-up speed
+    const gx = 18, gy0 = H * 0.32, gh = H * 0.36, mx = vmax();
+    g.fillStyle = '#1d2a5599'; rr(gx - 7, gy0 - 7, 14, gh + 14, 7); g.fill();
+    g.fillStyle = '#5df2a555'; g.fillRect(gx - 4, gy0 + gh * (1 - PICKV / mx), 8, gh * PICKV / mx);
+    const fv = clamp(T.v / mx, 0, 1); g.fillStyle = T.v <= PICKV ? '#5df2a5' : '#ffd23f'; rr(gx - 4, gy0 + gh * (1 - fv), 8, gh * fv, 4); g.fill();
+    g.strokeStyle = '#ffffff'; g.lineWidth = 2; const ty2 = gy0 + gh * (1 - clamp(T.vt / mx, 0, 1)); g.beginPath(); g.moveTo(gx - 9, ty2); g.lineTo(gx + 9, ty2); g.stroke();
+    g.font = '800 11px Manrope, system-ui'; g.textAlign = 'left'; g.lineWidth = 3; g.strokeStyle = '#1d2a55'; g.strokeText(`${Math.round(T.v * 3.6)} км/ч`, gx - 6, gy0 + gh + 22); g.fillStyle = '#fff'; g.fillText(`${Math.round(T.v * 3.6)} км/ч`, gx - 6, gy0 + gh + 22);
+    // the wolves behind: a warning at the bottom while they are off the screen
+    if (wolf && wolf.st === 'run') {
+      const gap = Math.max(0, T.d - wolf.d), seen = false;
+      if (!seen) { const p = 0.6 + 0.4 * Math.sin(time * (gap < 25 ? 14 : 6)); g.globalAlpha = p; g.textAlign = 'center'; g.font = '800 17px Manrope, system-ui'; g.lineWidth = 5; const t = `🐺 ${Math.round(gap)} ${UM}`; g.strokeText(t, W / 2, H - 22); g.fillStyle = gap < 25 ? '#ff6b78' : '#ffd0da'; g.fillText(t, W / 2, H - 22); g.globalAlpha = 1; }
+    }
+    // the next village
+    const vNext = Math.ceil((T.d + 1) / VGAP) * VGAP;
+    g.textAlign = 'right'; g.font = '800 12px Manrope, system-ui'; g.lineWidth = 3; const vt = `🏘 ${Math.round(vNext - T.d)} ${UM}`; g.strokeText(vt, W - 14, ty + 46); g.fillStyle = '#fff'; g.fillText(vt, W - 14, ty + 46);
+    g.textAlign = 'center';
+    for (const p of pops) { g.globalAlpha = 1 - p.t / 1.3; g.font = `800 ${Math.round(17 * U + 2)}px Manrope, system-ui`; g.lineWidth = 5; g.strokeStyle = '#1d2a55'; const [x, y0] = scr(p.x, p.d, 2.5), y = y0 - p.t * 40; g.strokeText(p.text, x, y); g.fillStyle = p.c; g.fillText(p.text, x, y); } g.globalAlpha = 1;
+    if (msg && msg.t < 2.6) {
+      const a = Math.min(1, (2.6 - msg.t) * 3), my = W < 560 ? H * 0.27 : 120; g.globalAlpha = a; g.font = '800 26px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d2a55';
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 22); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 22); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.033, (now - last) / 1000)); last = now; update(dt); if (state === 'start' && T) { T.d += 9 * dt; T.gait += 9 * dt; T.x = rx(T.d); camX = T.x; } draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr;
+    camera.aspect = W / H; camera.fov = W < H ? 66 : 52; camera.updateProjectionMatrix(); U = clamp(Math.min(W / 420, H / 700), 0.62, 1.4); TY = H * 0.74; sleighX = W / 2;
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('distStart').textContent = $('distBestOver').textContent = bestDist; }
+
+  const lb = FreasyLeaderboard({
+    key: 'troika',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну поездку: путь, колокольчики и довезённые гости.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'dist', title: 'Путь', column: 'best_dist', order: 'desc', note: 'Дальше всего проехано за одну поездку.', format: (v) => `${v} ${UM}` },
+    ],
+    bests: () => [runs.score, runs.dist].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: the pointer is the rein — to the side to turn, higher to go faster ———
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; ptr = { id: e.pointerId, x: e.clientX, y: e.clientY }; try { cv.setPointerCapture(e.pointerId); } catch {} });
+  cv.addEventListener('pointermove', (e) => { if (ptr && e.pointerId === ptr.id) { ptr.x = e.clientX; ptr.y = e.clientY; } else if (!ptr && e.pointerType === 'mouse' && e.buttons === 0 && state === 'play' && mouseFollow) { ptr = { id: e.pointerId, x: e.clientX, y: e.clientY, hover: true }; } });
+  const lift = (e) => { if (ptr && e.pointerId === ptr.id && !ptr.hover) ptr = null; };
+  cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift);
+  cv.addEventListener('pointerleave', (e) => { if (ptr && ptr.hover) ptr = null; });
+  const mouseFollow = matchMedia('(hover: hover) and (pointer: fine)').matches;
+  const KEYS = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd' };
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); begin(); return; }
+    const k = KEYS[e.code]; if (k) { e.preventDefault(); keys[k] = 1; if (ptr && ptr.hover) ptr = null; }
+  });
+  addEventListener('keyup', (e) => { const k = KEYS[e.code]; if (k) keys[k] = 0; });
+  addEventListener('blur', () => { keys = { l: 0, r: 0, u: 0, d: 0 }; ptr = null; });
+  function begin() { unlockAudio(); $('start').hidden = true; $('over').hidden = true; reset(); snapped = false; viewX = T.x; }
+  $('go').addEventListener('click', begin);
+  $('again').addEventListener('click', begin);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('troika-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  // the words on the signs are drawn once, so wait for the font
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { for (const m of [views, gates]) { for (const v of m.values()) scene.remove(v); m.clear(); } for (const k in signs) delete signs[k]; zOk = zFull = null; });
+  resize(); showBests();
+  T = { x: rx(0), d: 0, v: 9, vt: 9, lat: 0, ang: 0, gait: 0 }; camX = viewX = T.x;
+  // #preview: two guests in the sleigh, a bear waving at the stop ahead, bells on the road, the wolves behind.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; reset(); msg = null;
+    T.d = 1192; T.x = rx(1192) - 1.2; camX = T.x + 0.5; T.v = 12; T.vt = 12; T.lat = -1.5; T.ang = -0.1; T.gait = 3; bonus = 735; score = Math.floor(T.d / 2) + bonus; hearts = 2; lastVillage = 1040; villagesPassed = 2; delivered = 5;
+    pax = [GUESTS[1], GUESTS[2]];
+    things = [{ type: 'stop', d: T.d + 26, side: 1, g: GUESTS[0], st: 'wait', t: 0 }, { type: 'log', d: T.d + 17, side: 1, len: hw(T.d + 17) * 1.05, off: hw(T.d + 17) * (1 - 1.05 / 2) }, { type: 'drift', d: T.d + 46, off: -2.4, r: 2 }];
+    for (let k = 0; k < 5; k++) things.push({ type: 'bell', d: T.d + 6 + k * 4.5, off: -2.6 + k * 0.4, k });
+    wolf = { d: T.d - 10.5, st: 'run', t: 1 };
+    viewX = T.x; update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__troika3d = { draw, camera, renderer, scene, snap: () => { snapped = false; viewX = T.x; }, get state() { return state; }, get msg() { return msg; }, get T() { return T; }, get things() { return things; }, get pax() { return pax; }, get wolf() { return wolf; }, get score() { return score; }, get hearts() { return hearts; }, set hearts(v) { hearts = v; }, get delivered() { return delivered; }, get bells() { return bells; }, set ptr(v) { ptr = v; }, keys, rx, hw, treesIn, housesNear, begin, end, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

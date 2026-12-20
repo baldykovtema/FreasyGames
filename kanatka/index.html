@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="kanatka"></script>
+<script src="../shared/fx.js" data-mute="kanatka-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Канатка — FreasyGames</title>
+<meta name="description" content="Канатка на FreasyGames: веди кабинку канатной дороги над зимними горами. Она раскачивается от газа, тормоза и ветра, а мимо опор надо пройти ровно. Мягко тормози на станциях, вози лыжников, пропускай гусей и не дай кабинке остыть. Таблицы лидеров по очкам и пассажирам.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🚡 Новая игра</div>
+    <h1><span>Канатка</span></h1>
+    <p>Ты — машинист канатной дороги. Кабинка висит на тросе и качается: дал газ — её уводит назад, затормозил — вперёд. Мимо опоры надо пройти ровно, иначе удар и минус сердечко.</p>
+    <p>На станциях мягко остановись у платформы: лыжники выйдут, новые сядут, а печка снова согреет кабинку. Дальше в горах летают гуси и дует ветер.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · больше всего пассажиров: <b id="paxStart">0</b></p>
+    <button class="play" id="go" type="button">Поехали ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Держи правую половину экрана — газ, левую — тормоз и назад · клавиши → и ← или D и A</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Канатка закрыта</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Пассажиров: <b id="paxOver">0</b> · станций: <b id="stOver">0</b> · проехано: <b id="distOver">0</b> м</p>
+    <p>Рекорд: <b id="bestOver">0</b> · больше всего пассажиров: <b id="paxBestOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё раз ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, u) => a + (b - a) * u;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  const paxWord = (n) => plural(n, 'пассажир', 'пассажира', 'пассажиров');
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const UM = window.FreasyI18n && FreasyI18n.lang === 'en' ? 'm' : 'м';
+  const RAD = Math.PI / 180;
+  const SKIERS = ['🐻', '🦊', '🐰', '🐱', '🐼', '🐨', '🐯', '🐸', '🐷', '🐧'];
+  const STATIONS = ['Подножная', 'Ёлочная', 'Снежинка', 'Ветреная', 'Гусиная', 'Облачная', 'Ледниковая', 'Орлиная', 'Звёздная', 'Вершина'];
+  // the cabin hangs L metres under the cable; SEATS skiers fit in
+  const L = 5.5, GR = 15, SEATS = 4, VMAX = 11, SPANS = 4;
+
+  let best = +store.get('kanatka-best', 0) || 0, bestPax = +store.get('kanatka-best-pax', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('kanatka-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('kanatka-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, U = 1, PPM = 20;
+  let state = 'start', time = 0, score = 0, bonus = 0, hearts = 3, warm = 1, why = '';
+  // the cabin: x along the line in metres, v speed, a drive, th the swing (forward is +), om its speed
+  let C = null, nodes = [], stations = [], items = [], geese = [], winds = [], pax = [], delivered = 0, served = 0, maxSwing = 0, cleanRow = 0;
+  let startX = 0, camX = 0, camY = 0, parts = [], pops = [], msg = null, flash = 0, hurt = 0, shake = 0, hold = 0, press = new Map(), keys = { l: 0, r: 0 }, told = {};
+
+  // ——— Sound ———
+  let ac = null, motor = null, humT = -1;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  const quiet = () => muted || !ac || state === 'start';
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (quiet()) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'lowpass', delay = 0) {
+    if (quiet()) return;
+    const b = ac.createBuffer(1, Math.max(1, ac.sampleRate * d), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  // the hum of the cable, higher with speed
+  function hum() {
+    if (!ac) return;
+    if (!motor) { const o = ac.createOscillator(), gn = ac.createGain(), f = ac.createBiquadFilter(); o.type = 'sawtooth'; f.type = 'lowpass'; f.frequency.value = 320; gn.gain.value = 0; o.connect(f).connect(gn).connect(ac.destination); o.start(); motor = { o, gn }; }
+    // at most ten changes a second, the old ones dropped: queued up on every frame they slow the game down
+    const on = !muted && state === 'play', v = C ? Math.abs(C.v) : 0;
+    if (on && Math.abs(time - humT) < 0.1) return; humT = time;
+    for (const [p, to] of [[motor.gn.gain, on ? Math.min(0.022, v * 0.004) : 0], [motor.o.frequency, 45 + v * 7]]) { p.cancelScheduledValues(ac.currentTime); p.setTargetAtTime(to, ac.currentTime, 0.1); }
+  }
+  const sfx = {
+    clean: (k) => { tone(660 * Math.pow(2, Math.min(k, 12) / 12), 0.1, 'triangle', 0.045); noise(0.08, 0.15, 900); },
+    item: (k) => tone(1175 * Math.pow(2, (k % 5) * 2 / 12), 0.12, 'sine', 0.05),
+    star: () => [0, 4, 7, 12].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.12, 'triangle', 0.045, 1, i * 0.05)),
+    bang: () => { noise(0.4, 0.6, 700); tone(130, 0.35, 'sawtooth', 0.06, 0.5); tone(520, 0.5, 'square', 0.015, 0.98); },
+    honk: () => { tone(330, 0.16, 'sawtooth', 0.04, 1.25); tone(290, 0.2, 'sawtooth', 0.04, 1.2, 0.18); },
+    door: () => { tone(988, 0.16, 'sine', 0.05); tone(784, 0.25, 'sine', 0.05, 1, 0.16); },
+    heart: () => [0, 7, 12].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.12, 'triangle', 0.045, 1, i * 0.07)),
+    cold: () => tone(440, 0.12, 'square', 0.02),
+    wind: () => noise(1.2, 0.18, 700, 'bandpass'),
+    over: () => [7, 4, 0, -5].forEach((s, i) => tone(392 * Math.pow(2, s / 12), 0.24, 'triangle', 0.05, 1, i * 0.13)),
+  };
+
+  // ——— The line: the mountain, the towers, the stations ———
+  const ground = (x) => 0.09 * x + 5 * Math.sin(x / 60) + 1.5 * Math.sin(x / 17 + 1);
+  function seg(x) { let i = nodes.length - 2; while (i > 0 && nodes[i].x > x) i--; return Math.max(0, i); }
+  function cable(x) {
+    const a = nodes[seg(x)], b = nodes[seg(x) + 1], w = b.x - a.x, u = clamp((x - a.x) / w, 0, 1);
+    return lerp(a.y, b.y, u) - (a.flat ? 0 : w * 0.03) * 4 * u * (1 - u);
+  }
+  // the biggest swing that still passes a tower, smaller further up the mountain
+  const limitAt = (sec) => Math.max(15, 25 - sec * 1.1) * RAD;
+  const heatTime = (sec) => Math.max(40, 64 - sec * 2.4);
+  function addNode(dx, extra) {
+    const p = nodes[nodes.length - 1], x = p.x + dx; let y = Math.max(ground(x) + 16 + hash(x) * 5, p.y - 12);
+    const n = { x, y, ...extra }; nodes.push(n);
+    // lift the tower until the cable clears the mountain everywhere on this span
+    for (let k = 0; k < 20; k++) { let ok = true; for (let u = 0.1; u < 1; u += 0.1) { const q = lerp(p.x, x, u); if (cable(q) - ground(q) < 12.5) ok = false; } if (ok) break; n.y += 1; }
+    return n;
+  }
+  function addStation(dx) {
+    const a = addNode(dx, { flat: true, st: true }), b = { x: a.x + 12, y: a.y, st: true }; nodes.push(b);
+    const i = stations.length, n = i === 0 ? 3 : 1 + Math.floor(Math.random() * SEATS);
+    const s = { x: a.x + 6, y: a.y, i, wait: [], done: false, name: STATIONS[i % STATIONS.length], t: 0, out: [] };
+    for (let k = 0; k < n; k++) s.wait.push(pick(SKIERS));
+    stations.push(s); return s;
+  }
+  // one section: a few spans between towers with things on the way, then a station
+  function addSection() {
+    const sec = stations.length - 1;
+    const spans = [];
+    for (let k = 0; k < SPANS; k++) {
+      const x0 = nodes[nodes.length - 1].x, dx = rnd(48, 66);
+      if (k < SPANS - 1) addNode(dx, { tower: true, lim: limitAt(sec) }); else addStation(dx);
+      spans.push([x0, x0 + dx]);
+    }
+    const kinds = [];
+    if (sec >= 1) kinds.push('goose'); if (sec >= 2) kinds.push('wind'); if (sec >= 4) kinds.push('goose'); if (sec >= 7) kinds.push('wind');
+    const free = spans.map((s, i) => i).filter((i) => i > 0 || sec > 4);
+    const used = new Set();
+    for (const k of kinds) {
+      const left = free.filter((i) => !used.has(i)); if (!left.length) break;
+      const i = pick(left); used.add(i); const [a, b] = spans[i], m = lerp(a, b, rnd(0.35, 0.6));
+      if (k === 'goose') geese.push({ x: m, ph: rnd(0, 6), w: rnd(1.0, 1.35) + Math.min(0.5, sec * 0.04), hit: false });
+      else winds.push({ x0: a + 8, x1: b - 14, f: (Math.random() < 0.5 ? -1 : 1) * Math.min(4.2, 2.2 + sec * 0.15) });
+    }
+    spans.forEach(([a, b], i) => {
+      if (geese.some((q) => q.x > a && q.x < b)) return;
+      const m = lerp(a, b, rnd(0.4, 0.6));
+      // a star above the roof: only a swinging cabin reaches it
+      if (i === 1 + (sec % 2) && sec > 0) items.push({ type: 'star', x: m, up: 2.75 });
+      else if (i === 2 && sec > 2 && Math.random() < 0.5) items.push({ type: 'tea', x: m, up: 0 });
+      else for (let k = 0; k < 4; k++) items.push({ type: 'gift', x: m + (k - 1.5) * 5, up: 0, k });
+    });
+  }
+  const itemY = (t) => cable(t.x) - L + t.up;
+  const gooseY = (q) => cable(q.x) - L - 2.6 + 5.8 * Math.sin(time * q.w + q.ph);
+  const cabin = () => ({ x: C.x + Math.sin(C.th) * L, y: cable(C.x) - Math.cos(C.th) * L });
+
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  const pop = (x, y, text, c) => pops.push({ x, y, text, c, t: 0 });
+  function reset() {
+    state = 'play'; score = 0; bonus = 0; hearts = 3; warm = 1; why = ''; time = 0;
+    nodes = [{ x: -70, y: ground(-70) + 18 }]; stations = []; items = []; geese = []; winds = []; addStation(64); addSection(); addSection();
+    const s0 = stations[0]; C = { x: s0.x, v: 0, a: 0, th: 0, om: 0 }; startX = C.x; camX = C.x; camY = cable(C.x);
+    pax = s0.wait; s0.wait = []; s0.done = true;
+    delivered = 0; served = 0; maxSwing = 0; cleanRow = 0; parts = []; pops = []; flash = 0; hurt = 0; shake = 0; hold = 0; press.clear(); keys.l = keys.r = 0; told = {};
+    say('Поехали!', '#ffffff', 'газ — справа, тормоз — слева');
+  }
+  function loseHeart(text, sub) {
+    hearts--; flash = 1; shake = 1; hurt = 1.6; cleanRow = 0; say(text, '#ff6b78', sub);
+    if (hearts <= 0) { why = text; state = 'stop'; hum(); setTimeout(end, 900); }
+  }
+  // the pull on the cabin: gas to the right, brake and reverse to the left
+  function drive() {
+    let r = keys.r, l = keys.l;
+    for (const side of press.values()) if (side > 0) r = 1; else l = 1;
+    return l ? -1 : r ? 1 : 0;
+  }
+  function swing(dt, acc, w, damp) {
+    C.om += (-(GR / L) * Math.sin(C.th) + (w - acc) / L * Math.cos(C.th) - damp * C.om) * dt;
+    C.th += C.om * dt; if (Math.abs(C.th) > 1.25) { C.th = clamp(C.th, -1.25, 1.25); C.om *= -0.3; }
+  }
+  const windAt = (x) => { for (const w of winds) if (x > w.x0 && x < w.x1) return w.f * (0.75 + 0.25 * Math.sin(time * 1.7)) * clamp(Math.min(x - w.x0, w.x1 - x) / 6, 0, 1); return 0; };
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.3);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy -= 9 * dt; } parts = parts.filter((p) => p.t < p.life);
+    flash = Math.max(0, flash - dt * 2); hurt = Math.max(0, hurt - dt); shake = Math.max(0, shake - dt * 2.5);
+    for (const s of stations) { s.t += dt; for (const o of s.out) o.t += dt; s.out = s.out.filter((o) => o.t < 3); }
+    if (state !== 'play') { if (C && state !== 'start') { C.v *= 1 - Math.min(1, dt * 2); C.x += C.v * dt; swing(dt, 0, 0, 0.5); } return; }
+    const u = drive(), cur = stations.find((s) => Math.abs(C.x - s.x) < 9);
+    let want = 0;
+    if (u > 0) want = C.v < VMAX ? (C.v < 0 ? 5 : 3.4) : 0;
+    else if (u < 0) want = C.v > 0.05 ? -4.6 : C.v > -4 ? -2.2 : 0;
+    else want = -clamp(C.v * 3, -0.7, 0.7);
+    C.a += (want - C.a) * Math.min(1, dt * 7);
+    const v0 = C.v, x0 = C.x; C.v = clamp(C.v + C.a * dt, -4, VMAX);
+    if (u <= 0 && v0 > 0 && C.v < 0 && u === 0) { C.v = 0; C.a = 0; }
+    // the line ends behind the first station
+    if (C.x < stations[0].x - 4 && C.v < 0) { C.v = 0; C.a = 0; }
+    C.x += C.v * dt;
+    const wn = windAt(C.x), still = cur && Math.abs(C.v) < 1.2 && u <= 0 && Math.abs(C.x - cur.x) < 3;
+    swing(dt, (C.v - v0) / dt, wn, still ? 2.6 : 0.42);
+    maxSwing = Math.max(maxSwing, Math.abs(C.th));
+    camX += (C.x + C.v * 0.5 - camX) * Math.min(1, dt * 3); camY += (cable(C.x) - camY) * Math.min(1, dt * 3);
+    const c = cabin();
+    if (wn && !told.wind) { told.wind = true; sfx.wind(); say('Боковой ветер!', '#bfe0ff', 'кабинку сносит — сбавь ход у опоры'); }
+    // the towers: the cabin must hang straight at the moment it goes by
+    for (const n of nodes) if (n.tower && (x0 - n.x) * (C.x - n.x) <= 0 && x0 !== C.x) {
+      if (Math.abs(C.th) > n.lim) {
+        if (hurt <= 0) {
+          sfx.bang(); C.x = n.x - Math.sign(C.x - x0) * 0.4; C.v *= -0.25; C.a = 0; C.om *= -0.3; C.th *= 0.8;
+          for (let k = 0; k < 18; k++) parts.push({ x: n.x, y: n.y - 2, vx: rnd(-7, 7), vy: rnd(-2, 7), t: 0, life: rnd(0.4, 0.9), c: k % 3 ? '#ffffff' : '#ffd23f' });
+          loseHeart('Удар об опору!', 'проходи, когда кабинка висит ровно'); break;
+        }
+      } else if (!n.done && C.x > n.x) {
+        n.done = true; cleanRow++; const p = 5 + Math.min(cleanRow - 1, 10) * 2; bonus += p; sfx.clean(cleanRow); pop(n.x, n.y - 1, `ровно +${p}`, '#5df2a5');
+      }
+    }
+    if (state !== 'play') return;
+    for (const t of items) if (!t.gone && Math.hypot(c.x - t.x, c.y - itemY(t)) < 2.2) {
+      t.gone = true; const y = itemY(t);
+      if (t.type === 'gift') { bonus += 5; sfx.item(t.k); pop(t.x, y, '+5', '#ffd23f'); }
+      else if (t.type === 'tea') { warm = Math.min(1, warm + 0.35); bonus += 5; sfx.star(); pop(t.x, y, '☕ тепло', '#ffb27a'); }
+      else { bonus += 40; sfx.star(); pop(t.x, y + 1, '⭐ +40', '#ffd23f'); for (let k = 0; k < 14; k++) parts.push({ x: t.x, y, vx: rnd(-6, 6), vy: rnd(0, 8), t: 0, life: 0.8, c: '#ffd23f' }); }
+    }
+    for (const q of geese) {
+      if (!told.goose && q.x - C.x < 26 && q.x > C.x) { told.goose = true; sfx.honk(); say('Гуси!', '#ffffff', 'подожди, пока пролетит выше или ниже'); }
+      if (hurt <= 0 && Math.hypot(c.x - q.x, c.y - gooseY(q)) < 2.35) {
+        sfx.honk(); for (let k = 0; k < 14; k++) parts.push({ x: q.x, y: gooseY(q), vx: rnd(-5, 5), vy: rnd(-1, 5), t: 0, life: 1, c: '#ffffff' });
+        C.v *= 0.3; loseHeart('Врезались в гуся!', 'га-га-га!'); if (state !== 'play') return;
+      }
+    }
+    // the stove cools down on the way; stations warm it up
+    const next = stations.find((s) => !s.done), sec = next ? next.i - 1 : 0;
+    if (!cur || !cur.done) warm -= dt / heatTime(sec);
+    if (warm < 0.25 && !told.cold) { told.cold = true; sfx.cold(); say('Кабинка остывает!', '#9fd0ff', 'скорее на станцию'); }
+    if (warm <= 0) { warm = 0.5; told.cold = false; loseHeart('Все замёрзли!', 'печка топится на станциях'); if (state !== 'play') return; }
+    // a station: stop by the platform, the skiers change
+    if (cur && !cur.done && Math.abs(C.x - cur.x) < 2.6 && Math.abs(C.v) < 0.7 && Math.abs(C.th) < 12 * RAD) {
+      hold += dt; if (hold >= 0.7) serve(cur);
+    } else hold = 0;
+    for (const s of stations) if (!s.done && !s.missed && C.x > s.x + 9) { s.missed = true; say('Мимо станции!', '#ffd0a0', 'держи тормоз — можно сдать назад'); }
+    score = Math.floor(Math.max(0, C.x - startX) / 2) + bonus;
+    if (stations[stations.length - 1].x - C.x < 260) addSection();
+    // far behind things are forgotten
+    while (nodes.length > 4 && nodes[2].x < C.x - 120 && stations[0].x < C.x - 130) { nodes.shift(); if (stations[0].x < nodes[0].x) stations.shift(); }
+    items = items.filter((t) => !t.gone && t.x > C.x - 100); geese = geese.filter((q) => q.x > C.x - 100); winds = winds.filter((w) => w.x1 > C.x - 100);
+    hum();
+  }
+  function serve(s) {
+    hold = 0; s.done = true; served++; warm = 1; told.cold = false; sfx.door(); C.v = 0; C.a = 0;
+    const n = pax.length, smooth = n && maxSwing < 24 * RAD;
+    if (n) { const pts = n * 20 + (smooth ? n * 10 : 0); bonus += pts; delivered += n; say(`${s.name}: +${pts}`, '#ffd23f', smooth ? 'ехали как по маслу — чаевые!' : 'довезли, но покачало'); }
+    else say(s.name, '#ffffff', 'принимай лыжников');
+    s.out = pax.map((e, i) => ({ e, i, t: 0 })); pax = s.wait; s.wait = []; maxSwing = 0;
+    if (served % 3 === 0 && hearts < 3) { hearts++; setTimeout(() => { if (state === 'play') { sfx.heart(); say('+❤', '#ff8fa0', 'механик подлатал кабинку'); } }, 1200); }
+  }
+  function end() {
+    if (state !== 'stop' && state !== 'play') return;
+    state = 'over'; hum(); sfx.over();
+    const dist = Math.max(0, Math.floor(C.x - startX)), run = { new_score: score, new_pax: delivered }, record = score > best;
+    if (record) { best = score; store.set('kanatka-best', best); runs.score = run; setTimeout(() => FX.record(), 400); }
+    if (delivered > bestPax) { bestPax = delivered; store.set('kanatka-best-pax', bestPax); runs.pax = run; }
+    store.set('kanatka-runs', JSON.stringify(runs));
+    lb.submit(run);
+    $('final').textContent = score; $('overWhy').textContent = why || 'Канатка закрыта';
+    $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('paxOver').textContent = delivered; $('stOver').textContent = served; $('distOver').textContent = dist;
+    showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 500);
+  }
+
+  // ——— Drawing ———
+  const AX = () => W * (W < 560 ? 0.36 : 0.38), AY = () => H * (W < 560 ? 0.33 : 0.36);
+  const SX = (x) => AX() + (x - camX) * PPM, SY = (y) => AY() - (y - camY) * PPM;
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  // the time of day changes as the line climbs: morning, day, sunset, night and round again
+  const DAY = [
+    { s0: '#6f9be8', s1: '#ffd9c8', m: ['#b9c3ea', '#95a6dc', '#7388c4'], snow: '#f3f7ff', sh: '#cfdcf2', fir: '#2c5f56', sun: '#fff1c9', n: 0 },
+    { s0: '#3f87ee', s1: '#cfe8ff', m: ['#c3d9f5', '#9bbce8', '#7a9fd6'], snow: '#ffffff', sh: '#d5e4f7', fir: '#256349', sun: '#fffbe0', n: 0 },
+    { s0: '#5a4aa8', s1: '#ffae86', m: ['#d59ac0', '#a678b8', '#7a5aa6'], snow: '#ffe9e6', sh: '#d9bfe0', fir: '#3b4670', sun: '#ffd08a', n: 0.1 },
+    { s0: '#0d1438', s1: '#3a4f96', m: ['#46589c', '#34457f', '#263468'], snow: '#b9c8ee', sh: '#8ea2d6', fir: '#182848', sun: '#f4f1d8', n: 1 },
+  ];
+  const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  const mix = (a, b, u) => { const p = hex(a), q = hex(b); return `rgb(${p.map((v, i) => Math.round(lerp(v, q[i], u))).join(',')})`; };
+  function light() {
+    const p = Math.max(0, camX) / 520, i = Math.floor(p), u = clamp((p - i - 0.55) / 0.45, 0, 1), a = DAY[i % 4], b = DAY[(i + 1) % 4], o = {};
+    for (const k of ['s0', 's1', 'snow', 'sh', 'fir', 'sun']) o[k] = mix(a[k], b[k], u);
+    o.m = a.m.map((c, j) => mix(c, b.m[j], u)); o.n = lerp(a.n, b.n, u); return o;
+  }
+  function ridge(par, base, amp, f, col, snowCol) {
+    const off = camX * par, up = camY * par * 0.35; g.fillStyle = col; g.beginPath(); g.moveTo(0, H);
+    const pk = (x) => { const q = (x / PPM + off) * f; return Math.abs(Math.sin(q)) * 0.6 + Math.abs(Math.sin(q * 2.3 + 1)) * 0.28 + Math.abs(Math.sin(q * 5.1)) * 0.12; };
+    const ys = []; for (let x = 0; x <= W + 8; x += 8) { const y = base + up * 0 - pk(x) * amp; ys.push([x, y, pk(x)]); g.lineTo(x, y); }
+    g.lineTo(W, H); g.fill();
+    if (snowCol) { g.fillStyle = snowCol; g.beginPath(); for (const [x, y, p] of ys) g.lineTo(x, y); for (let i = ys.length - 1; i >= 0; i--) { const [x, y, p] = ys[i]; g.lineTo(x, y + Math.max(0, p - 0.42) * amp * (0.62 + 0.2 * Math.sin(i * 0.5 + off) + 0.12 * Math.sin(i * 0.93))); } g.fill(); }
+  }
+  function fir(px, py, h, col, snow) {
+    g.fillStyle = '#4a3428'; g.fillRect(px - h * 0.035, py - h * 0.14, h * 0.07, h * 0.16);
+    for (const [k, w] of [[0.12, 0.3], [0.36, 0.23], [0.6, 0.15]]) {
+      g.fillStyle = col; g.beginPath(); g.moveTo(px - h * w, py - h * k); g.lineTo(px, py - h * (k + 0.4)); g.lineTo(px + h * w, py - h * k); g.fill();
+      g.fillStyle = snow; g.beginPath(); g.moveTo(px - h * w * 0.62, py - h * (k + 0.15)); g.lineTo(px, py - h * (k + 0.4)); g.lineTo(px + h * w * 0.4, py - h * (k + 0.24)); g.lineTo(px, py - h * (k + 0.2)); g.fill();
+    }
+  }
+  // the skis' way down the slope, the huts and the forest stand on the mountain under the line
+  function mountain(li) {
+    const x0 = camX - AX() / PPM - 4, x1 = camX + (W - AX()) / PPM + 4, pts = [];
+    for (let x = x0; x <= x1 + 1; x += 1) pts.push([SX(x), SY(ground(x))]);
+    for (let i = Math.floor(x0 / 4); i <= x1 / 4; i++) { const h = hash(i * 1.7); if (h < 0.55) { const x = i * 4 + h * 5; if (nearSt(x, 11)) continue; fir(SX(x), SY(ground(x) - 0.3), (3.4 + hash(i * 3) * 2.6) * PPM, li.fir, li.snow); } }
+    const gr = g.createLinearGradient(0, SY(ground(camX)) - 4 * PPM, 0, SY(ground(camX)) + 14 * PPM); gr.addColorStop(0, li.snow); gr.addColorStop(1, li.sh);
+    g.fillStyle = gr; g.beginPath(); g.moveTo(pts[0][0], H + 9); for (const p of pts) g.lineTo(p[0], p[1]); g.lineTo(pts[pts.length - 1][0], H + 9); g.fill();
+    g.strokeStyle = li.sh; g.lineWidth = 2 * U; for (const d of [2.2, 3.1]) { g.beginPath(); pts.forEach(([x, y], i) => { const yy = y + (d + Math.sin((x / PPM + camX) / 9) * 0.5) * PPM; i ? g.lineTo(x, yy) : g.moveTo(x, yy); }); g.stroke(); }
+    // skiers racing down towards us
+    for (let i = 0; i < 4; i++) {
+      const span = x1 - x0 + 30, x = x1 + 10 - ((time * (7 + i) + i * 23 - camX + 1e5) % span + span) % span, sl = Math.atan2(ground(x + 1) - ground(x - 1), 2);
+      g.save(); g.translate(SX(x), SY(ground(x)) + (2.2 + (i % 2) * 0.9) * PPM); g.rotate(-sl); const s = PPM * 0.55;
+      g.strokeStyle = '#2a2440'; g.lineWidth = 2 * U; g.beginPath(); g.moveTo(-s * 1.5, 0); g.lineTo(s * 1.3, 0); g.stroke();
+      g.fillStyle = ['#e0303f', '#ffd23f', '#3a6bff', '#2ea86a'][i]; rr(-s * 0.4, -s * 1.5, s * 0.8, s * 1.4, s * 0.35); g.fill(); g.fillStyle = '#ffd9b8'; g.beginPath(); g.arc(-s * 0.1, -s * 1.8, s * 0.36, 0, 7); g.fill(); g.fillStyle = '#2a2440'; g.beginPath(); g.arc(-s * 0.1, -s * 1.92, s * 0.36, Math.PI, 0); g.fill();
+      g.restore();
+    }
+    for (let i = Math.floor(x0 / 18); i <= x1 / 18; i++) { const h = hash(i * 9.1); if (h > 0.6) continue; const x = i * 18 + h * 16; fir(SX(x), SY(ground(x)) + (5.5 + h * 5) * PPM, (4.6 + h * 3) * PPM, li.fir, li.snow); }
+  }
+  const nearSt = (x, m) => stations.some((s) => Math.abs(s.x - x) < m);
+  function tower(n, li) {
+    const px = SX(n.x), py = SY(n.y), gy = SY(ground(n.x)) + 4, s = PPM, near = Math.abs(n.x - C.x) < 36 && n.x > C.x - 1;
+    // a lattice mast, the arm with rollers and the lamp: green when the swing is fine
+    g.strokeStyle = '#5b678c'; g.lineWidth = 0.24 * s; const top = py - 1.3 * s, wb = 1.5 * s, wt = 0.55 * s;
+    g.beginPath(); g.moveTo(px - wb, gy); g.lineTo(px - wt, top); g.moveTo(px + wb, gy); g.lineTo(px + wt, top); g.stroke();
+    g.lineWidth = 0.11 * s; const kN = Math.max(2, Math.round((gy - top) / (2.4 * s))); g.beginPath();
+    for (let k = 0; k < kN; k++) { const a = k / kN, b = (k + 1) / kN, wa = lerp(wb, wt, a), wc = lerp(wb, wt, b), ya = lerp(gy, top, a), yb = lerp(gy, top, b); g.moveTo(px - wa, ya); g.lineTo(px + wc, yb); g.moveTo(px + wa, ya); g.lineTo(px - wc, yb); g.moveTo(px - wc, yb); g.lineTo(px + wc, yb); } g.stroke();
+    g.fillStyle = '#d8404c'; rr(px - 2.3 * s, top - 0.35 * s, 4.6 * s, 0.6 * s, 0.2 * s); g.fill(); g.fillStyle = '#ffffff'; rr(px - 2.2 * s, top - 0.6 * s, 4.4 * s, 0.35 * s, 0.17 * s); g.fill();
+    g.fillStyle = '#39425f'; for (const o of [-1.5, -0.5, 0.5, 1.5]) { g.beginPath(); g.arc(px + o * s * 0.8, py - 0.32 * s, 0.3 * s, 0, 7); g.fill(); }
+    const ok = Math.abs(C.th) <= n.lim, col = !near ? '#8a94b4' : ok ? '#5df2a5' : '#ff5a68';
+    if (near) { g.fillStyle = ok ? '#5df2a540' : '#ff5a6850'; g.beginPath(); g.arc(px, top - 1.2 * s, 0.95 * s, 0, 7); g.fill(); }
+    g.fillStyle = col; g.beginPath(); g.arc(px, top - 1.2 * s, 0.45 * s, 0, 7); g.fill();
+  }
+  function station(s, li) {
+    const px = SX(s.x), py = SY(s.y), k = PPM, fl = py + (L + 1.75) * k, gy = Math.max(fl + k, SY(ground(s.x)) + 6);
+    // the house of the station behind the line: concrete legs, the platform, a roof with snow
+    g.fillStyle = '#6c7696'; for (const o of [-6, 6]) g.fillRect(px + (o - 0.5) * k, fl, k, gy - fl + 2 * k);
+    g.fillStyle = '#b98a5c'; g.fillRect(px - 7.2 * k, py - 0.9 * k, 14.4 * k, fl - py + 0.9 * k); g.strokeStyle = '#9a6e44'; g.lineWidth = 1.5 * U; for (let q = 1; q < 9; q++) { g.beginPath(); g.moveTo(px - 7.2 * k, py - 0.9 * k + q * (fl - py + 0.9 * k) / 9); g.lineTo(px + 7.2 * k, py - 0.9 * k + q * (fl - py + 0.9 * k) / 9); g.stroke(); }
+    for (const o of [-5.2, 0, 5.2]) { g.fillStyle = '#5d3d26'; rr(px + (o - 1.05) * k, py + 2.2 * k, 2.1 * k, 2.1 * k, 4 * U); g.fill(); g.fillStyle = '#ffe09a'; rr(px + (o - 0.88) * k, py + 2.37 * k, 1.76 * k, 1.76 * k, 3 * U); g.fill(); g.fillStyle = '#5d3d26'; g.fillRect(px + (o - 0.06) * k, py + 2.3 * k, 0.12 * k, 1.9 * k); }
+    g.fillStyle = '#a8323f'; g.beginPath(); g.moveTo(px - 8.6 * k, py - 0.7 * k); g.lineTo(px - 5.4 * k, py - 3.8 * k); g.lineTo(px + 5.4 * k, py - 3.8 * k); g.lineTo(px + 8.6 * k, py - 0.7 * k); g.fill();
+    g.fillStyle = li.snow; g.beginPath(); g.moveTo(px - 8 * k, py - 1.4 * k); g.lineTo(px - 5.5 * k, py - 4.3 * k); g.lineTo(px + 5.5 * k, py - 4.3 * k); g.lineTo(px + 8 * k, py - 1.4 * k); for (let q = 8; q >= -8; q--) g.lineTo(px + q * 0.96 * k, py - (2.3 + 0.35 * Math.sin(q * 2)) * k); g.fill();
+    for (let q = 0; q < 12; q++) { g.fillStyle = ['#ff5a68', '#ffd23f', '#5df2a5', '#6ab8ff'][(q + Math.floor(time * 2)) % 4]; g.beginPath(); g.arc(px + (q - 5.5) * 1.4 * k, py - (0.5 - 0.3 * Math.sin(q * Math.PI / 1.5)) * k, 0.17 * k, 0, 7); g.fill(); }
+    g.font = `800 ${Math.round(0.95 * k)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; const tw = g.measureText(s.name).width + 1.2 * k;
+    g.fillStyle = '#2f5fc0'; rr(px - tw / 2, py - 6.2 * k, tw, 1.5 * k, 0.3 * k); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2 * U; g.stroke(); g.fillStyle = '#fff'; g.fillText(s.name, px, py - 5.42 * k);
+    g.fillStyle = '#7f89a8'; g.fillRect(px - 8 * k, fl, 16 * k, 0.8 * k); g.fillStyle = li.snow; g.fillRect(px - 8 * k, fl - 0.16 * k, 16 * k, 0.3 * k);
+    // where to stop
+    if (!s.done) { const a = 0.5 + 0.3 * Math.sin(time * 4); g.globalAlpha = a; g.fillStyle = '#5df2a5'; g.fillRect(px - 2.6 * k, fl - 0.2 * k, 5.2 * k, 0.4 * k); g.globalAlpha = 1; g.strokeStyle = '#5df2a5'; g.lineWidth = 3 * U; g.setLineDash([7 * U, 6 * U]); rr(px - 2.6 * k, fl - 4.4 * k, 5.2 * k, 4.2 * k, 8 * U); g.stroke(); g.setLineDash([]); }
+    g.fillStyle = '#000'; g.font = `${Math.round(1.7 * k)}px system-ui`;
+    s.wait.forEach((e, i) => { const hop = Math.abs(Math.sin(time * 4 + i)) * 0.25 * k; g.fillText(e, px + [-6.6, -4.9, 4.9, 6.6][i] * k, fl - 1.05 * k - hop); });
+    for (const o of s.out) { g.globalAlpha = clamp(3 - o.t, 0, 1); g.fillText(o.e, px + (o.i % 2 ? 1 : -1) * (2.6 + o.t * 1.6 + o.i * 0.4) * k, fl - 1.05 * k - Math.abs(Math.sin(o.t * 7)) * 0.35 * k); } g.globalAlpha = 1;
+  }
+  function wire() {
+    const x0 = camX - AX() / PPM - 2, x1 = camX + (W - AX()) / PPM + 2; g.strokeStyle = '#2b3350'; g.lineWidth = Math.max(2, 0.16 * PPM); g.beginPath();
+    for (let x = x0; x <= x1 + 1; x += 1) { const y = SY(cable(x)); x === x0 ? g.moveTo(SX(x), y) : g.lineTo(SX(x), y); } g.stroke();
+  }
+  // the cabin, hanging from the pivot: also the faded empty ones that go back down
+  function drawCabin(px, py, th, s, body, dark, heads, ghost) {
+    g.save(); g.translate(px, py); if (ghost) g.globalAlpha = 0.45;
+    g.fillStyle = '#2b3350'; rr(-0.9 * s, -0.35 * s, 1.8 * s, 0.5 * s, 0.2 * s); g.fill(); for (const o of [-0.55, 0.55]) { g.beginPath(); g.arc(o * s, -0.28 * s, 0.28 * s, 0, 7); g.fill(); }
+    g.rotate(-th);
+    g.strokeStyle = '#39425f'; g.lineWidth = 0.26 * s; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, (L - 1.6) * s); g.stroke();
+    const top = (L - 1.65) * s, w = 3.9 * s, h = 3.35 * s;
+    g.fillStyle = body; rr(-w / 2, top, w, h, 0.75 * s); g.fill(); g.fillStyle = dark; rr(-w / 2, top + h * 0.66, w, h * 0.34, [0, 0, 0.75 * s, 0.75 * s]); g.fill();
+    g.fillStyle = '#ffffff'; g.fillRect(-w / 2, top + h * 0.62, w, 0.16 * s);
+    g.fillStyle = '#cfeaff'; rr(-w * 0.43, top + 0.35 * s, w * 0.86, h * 0.46, 0.35 * s); g.fill();
+    if (heads) {
+      g.save(); rr(-w * 0.43, top + 0.35 * s, w * 0.86, h * 0.46, 0.35 * s); g.clip();
+      const glow = g.createLinearGradient(0, top, 0, top + h * 0.6); glow.addColorStop(0, '#ffe7a8'); glow.addColorStop(1, '#ffc27a'); g.globalAlpha = warm; g.fillStyle = glow; g.fillRect(-w / 2, top, w, h); g.globalAlpha = 1;
+      g.fillStyle = '#000'; g.font = `${Math.round(1.05 * s)}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      heads.forEach((e, i) => g.fillText(e, (i - (heads.length - 1) / 2) * 0.86 * s + Math.sin(th * 2) * 0.2 * s, top + 1.28 * s + Math.abs(Math.sin(time * 3 + i)) * 0.06 * s));
+      if (warm < 0.4) { g.fillStyle = `rgba(190, 225, 255, ${(0.4 - warm) * 1.6})`; g.fillRect(-w / 2, top, w, h); }
+      g.restore();
+    }
+    g.strokeStyle = dark; g.lineWidth = 0.13 * s; g.beginPath(); g.moveTo(0, top + 0.35 * s); g.lineTo(0, top + h * 0.6); g.stroke(); rr(-w * 0.43, top + 0.35 * s, w * 0.86, h * 0.46, 0.35 * s); g.stroke();
+    g.fillStyle = '#ffffff'; rr(-w * 0.46, top - 0.26 * s, w * 0.92, 0.5 * s, 0.25 * s); g.fill();
+    if (heads) { g.fillStyle = '#ffd23f'; g.beginPath(); for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, r = (k % 2 ? 0.2 : 0.44) * s; g.lineTo(Math.cos(a) * r, top + h * 0.84 + Math.sin(a) * r); } g.fill(); }
+    g.restore();
+  }
+  function goose(q) {
+    const px = SX(q.x), y = gooseY(q), py = SY(y), s = PPM * 0.95, fl = Math.sin(time * 11 + q.ph), up = Math.cos(time * q.w + q.ph) > 0;
+    g.save(); g.translate(px, py); g.scale(-1, 1); g.rotate(up ? -0.35 : 0.25);
+    g.fillStyle = '#d5dceb'; g.beginPath(); g.moveTo(-0.2 * s, 0); g.lineTo(-1.2 * s, -fl * 1.5 * s); g.lineTo(0.5 * s, -0.1 * s); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(0, 0, 1.05 * s, 0.55 * s, 0, 0, 7); g.fill(); g.beginPath(); g.moveTo(-0.9 * s, -0.1 * s); g.lineTo(-1.55 * s, -0.35 * s); g.lineTo(-0.9 * s, 0.25 * s); g.fill();
+    g.strokeStyle = '#ffffff'; g.lineWidth = 0.34 * s; g.lineCap = 'round'; g.beginPath(); g.moveTo(0.75 * s, -0.1 * s); g.quadraticCurveTo(1.25 * s, -0.25 * s, 1.4 * s, -0.85 * s); g.stroke(); g.lineCap = 'butt';
+    g.strokeStyle = '#e0303f'; g.lineWidth = 0.26 * s; g.beginPath(); g.moveTo(0.98 * s, -0.42 * s); g.lineTo(1.5 * s, -0.22 * s); g.stroke();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(1.45 * s, -0.95 * s, 0.3 * s, 0, 7); g.fill(); g.fillStyle = '#ff8a1f'; g.beginPath(); g.moveTo(1.7 * s, -1.05 * s); g.lineTo(2.2 * s, -0.88 * s); g.lineTo(1.7 * s, -0.78 * s); g.fill(); g.fillStyle = '#1d1e2a'; g.beginPath(); g.arc(1.52 * s, -1.02 * s, 0.07 * s, 0, 7); g.fill();
+    g.fillStyle = '#eef2fb'; g.beginPath(); g.moveTo(0.35 * s, -0.1 * s); g.lineTo(-0.5 * s, -fl * 1.9 * s); g.lineTo(-0.7 * s, 0.05 * s); g.fill();
+    g.restore();
+    // which way it goes
+    g.strokeStyle = '#ffffff70'; g.lineWidth = 2 * U; g.setLineDash([4 * U, 7 * U]); const mid = cable(q.x) - L - 2.6; g.beginPath(); g.moveTo(px, SY(mid + 5.8)); g.lineTo(px, SY(mid - 5.8)); g.stroke(); g.setLineDash([]);
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const li = light(), gr = g.createLinearGradient(0, 0, 0, H * 0.8); gr.addColorStop(0, li.s0); gr.addColorStop(1, li.s1); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    if (li.n > 0.05) { g.fillStyle = '#ffffff'; for (let i = 0; i < 70; i++) { g.globalAlpha = li.n * (0.4 + 0.6 * Math.abs(Math.sin(time + i))); g.fillRect(hash(i) * W, hash(i * 5) * H * 0.5, 2, 2); } g.globalAlpha = 1; }
+    const sx = W * 0.78, sy = H * 0.2; g.globalAlpha = 0.25; g.fillStyle = li.sun; g.beginPath(); g.arc(sx, sy, 62 * U, 0, 7); g.fill(); g.globalAlpha = 1; g.beginPath(); g.arc(sx, sy, 34 * U, 0, 7); g.fill();
+    if (shake > 0) g.translate(Math.sin(time * 60) * shake * 7, Math.cos(time * 47) * shake * 5);
+    ridge(0.06, H * 0.66, H * 0.36, 0.045, li.m[0], '#ffffff55'); ridge(0.13, H * 0.74, H * 0.3, 0.06, li.m[1], '#ffffff3a');
+    g.fillStyle = '#ffffff'; for (let i = 0; i < 6; i++) { const sp = W + 400, x = ((hash(i) * sp - camX * PPM * 0.1 - time * 6) % sp + sp) % sp - 200, y = H * (0.5 + hash(i * 3) * 0.16); g.globalAlpha = 0.3 * (1 - li.n * 0.6); for (const [o, r] of [[-40, 18], [0, 28], [38, 20]]) { g.beginPath(); g.ellipse(x + o * U * 1.4, y, r * U * 2, r * U * 0.7, 0, 0, 7); g.fill(); } } g.globalAlpha = 1;
+    ridge(0.28, H * 0.86, H * 0.24, 0.09, li.m[2], null);
+    if (!C) return;
+    mountain(li);
+    const x0 = camX - AX() / PPM, x1 = camX + (W - AX()) / PPM;
+    for (const s of stations) if (s.x > x0 - 12 && s.x < x1 + 12) station(s, li);
+    // the line on the far side, with empty cabins going down
+    g.strokeStyle = '#2b335055'; g.lineWidth = Math.max(1, 0.1 * PPM); g.beginPath(); for (let x = x0 - 2; x <= x1 + 2; x += 1) g.lineTo(SX(x), SY(cable(x) + 1.1)); g.stroke();
+    for (let i = 0; i < 4; i++) { const sp = 46 * 4, x = ((i * 46 - time * 5 - camX) % sp + sp) % sp + camX - 60; if (!nearSt(x, 10)) drawCabin(SX(x), SY(cable(x) + 1.1), Math.sin(time + i) * 0.04, PPM * 0.72, '#7f9fd8', '#5f7fba', null, true); }
+    for (const n of nodes) if (n.tower && n.x > x0 - 4 && n.x < x1 + 4) tower(n, li);
+    wire();
+    // the wind: streaks blowing across its part of the line
+    for (const w of winds) {
+      const a = Math.max(w.x0, x0 - 5), b = Math.min(w.x1, x1 + 5); if (a >= b) continue;
+      g.strokeStyle = '#ffffff'; g.lineWidth = 2 * U; const len = w.x1 - w.x0, d = Math.sign(w.f);
+      for (let i = 0; i < 16; i++) { const q = ((hash(i) * len + d * time * (13 + i % 5)) % len + len) % len, x = w.x0 + q, y = cable(x) + 1 - hash(i * 7) * 13, fade = Math.min(q, len - q) / 8; g.globalAlpha = clamp(fade, 0, 0.75); g.beginPath(); g.moveTo(SX(x), SY(y)); g.quadraticCurveTo(SX(x - d * 2), SY(y + 0.4), SX(x - d * 4.5), SY(y)); g.stroke(); }
+      g.globalAlpha = 1;
+    }
+    for (const t of items) {
+      if (t.gone || t.x < x0 - 2 || t.x > x1 + 2) continue; const px = SX(t.x), py = SY(itemY(t)) + Math.sin(time * 3 + t.x) * 2 * U;
+      if (t.type === 'star') { g.globalAlpha = 0.35; g.fillStyle = '#fff2b0'; g.beginPath(); g.arc(px, py, (1.1 + 0.12 * Math.sin(time * 5)) * PPM, 0, 7); g.fill(); g.globalAlpha = 1; }
+      g.fillStyle = '#000'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `${Math.round((t.type === 'gift' ? 1.15 : 1.5) * PPM)}px system-ui`; g.fillText(t.type === 'gift' ? '🎁' : t.type === 'tea' ? '☕' : '⭐', px, py);
+    }
+    for (const q of geese) if (q.x > x0 - 4 && q.x < x1 + 4) goose(q);
+    // the swing gauge: a fan under the cable as wide as the next tower lets through
+    const px = SX(C.x), py = SY(cable(C.x)), nt = nodes.find((n) => n.tower && n.x > C.x - 0.5);
+    if (nt && state !== 'start' && nt.x - C.x < 36) {
+      const r = (L - 1.9) * PPM, ok = Math.abs(C.th) <= nt.lim; g.fillStyle = ok ? '#5df2a538' : '#ff5a6848'; g.beginPath(); g.moveTo(px, py); g.arc(px, py, r, Math.PI / 2 - nt.lim, Math.PI / 2 + nt.lim); g.fill();
+      g.strokeStyle = ok ? '#2fc27c' : '#ff5a68'; g.lineWidth = 2.5 * U; g.beginPath(); g.arc(px, py, r, Math.PI / 2 - nt.lim, Math.PI / 2 + nt.lim); g.stroke();
+    }
+    if (!(hurt > 0 && Math.floor(time * 12) % 2)) drawCabin(px, py, C.th, PPM, '#e0384a', '#a81f34', pax, false);
+    if (hold > 0) { g.strokeStyle = '#5df2a5'; g.lineWidth = 5 * U; g.beginPath(); g.arc(px, py - 1.6 * PPM, 0.9 * PPM, -Math.PI / 2, -Math.PI / 2 + hold / 0.7 * Math.PI * 2); g.stroke(); }
+    for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(SX(p.x), SY(p.y), 3.5 * U, 0, 7); g.fill(); } g.globalAlpha = 1;
+    g.fillStyle = '#ffffffd8'; for (let i = 0; i < 60; i++) { const x = ((hash(i) * W - camX * PPM * 0.6 + Math.sin(time * 0.8 + i) * 10) % W + W) % W, y = ((hash(i * 3) * H + time * (28 + (i % 5) * 9) + camY * PPM * 0.5) % H + H) % H; g.beginPath(); g.arc(x, y, 1.2 + (i % 3) * 0.8, 0, 7); g.fill(); }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (warm < 0.25 && state === 'play') { const v = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.7); v.addColorStop(0, '#bfe0ff00'); v.addColorStop(1, `rgba(190, 225, 255, ${(0.25 - warm) * 3})`); g.fillStyle = v; g.fillRect(0, 0, W, H); }
+    if (flash > 0) { g.fillStyle = `rgba(255, 70, 90, ${flash * 0.25})`; g.fillRect(0, 0, W, H); }
+    if (state !== 'start') hud();
+  }
+  function hud() {
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; const ty = W < 560 ? 96 : 44;
+    g.font = '800 30px Manrope, system-ui'; g.lineWidth = 6; g.strokeStyle = '#1d2a55'; g.strokeText(String(score), W / 2, ty); g.fillStyle = '#fff'; g.fillText(String(score), W / 2, ty);
+    const next = stations.find((s) => !s.done && s.x > C.x - 30), d = next ? Math.round(next.x - C.x) : 0;
+    const line = `${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · 🎿 ${delivered} · ${d < -3 ? '←' : '🏠'} ${Math.abs(d)} ${UM}`;
+    g.font = '800 15px Manrope, system-ui'; g.lineWidth = 4; g.strokeText(line, W / 2, ty + 22); g.fillStyle = '#ffd0da'; g.fillText(line, W / 2, ty + 22);
+    // the stove
+    const bw = 150, bx = W / 2 - bw / 2, by = ty + 34; g.fillStyle = '#1d2a55b0'; rr(bx - 3, by - 3, bw + 6, 14, 7); g.fill();
+    const hot = warm > 0.5 ? '#ffa04a' : warm > 0.25 ? '#ffd23f' : Math.sin(time * 10) > 0 ? '#ffffff' : '#7cc4ff'; g.fillStyle = hot; if (warm > 0.02) { rr(bx, by, bw * warm, 8, 4); g.fill(); }
+    g.fillStyle = '#000'; g.font = '15px system-ui'; g.fillText(warm > 0.25 ? '🔥' : '🥶', bx - 16, by + 9);
+    // the pedals at the bottom
+    const u = state === 'play' ? drive() : 0, pw = Math.min(130, W * 0.3), py = H - 64;
+    for (const [s, text, x] of [[-1, '◀ тормоз', 16], [1, 'газ ▶', W - pw - 16]]) { g.globalAlpha = u === s ? 0.95 : 0.5; g.fillStyle = u === s ? (s > 0 ? '#2fc27c' : '#ff6b78') : '#1d2a55'; rr(x, py, pw, 44, 22); g.fill(); g.globalAlpha = 1; g.fillStyle = '#ffffff'; g.font = '800 15px Manrope, system-ui'; g.fillText(text, x + pw / 2, py + 27); }
+    g.font = '800 14px Manrope, system-ui'; g.lineWidth = 4; const sp = `${Math.round(Math.abs(C.v) * 3.6)} км/ч`; g.strokeText(sp, W / 2, H - 36); g.fillStyle = '#fff'; g.fillText(sp, W / 2, H - 36);
+    for (const p of pops) { g.globalAlpha = 1 - p.t / 1.3; g.font = `800 ${Math.round(17 * U + 2)}px Manrope, system-ui`; g.lineWidth = 5; const x = SX(p.x), y = SY(p.y) - p.t * 40; g.strokeText(p.text, x, y); g.fillStyle = p.c; g.fillText(p.text, x, y); } g.globalAlpha = 1;
+    if (msg && msg.t < 2.6) {
+      const my = H * 0.72; g.globalAlpha = Math.min(1, (2.6 - msg.t) * 3); g.font = '800 26px Manrope, system-ui'; g.lineWidth = 6; g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 15px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 22); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 22); } g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.033, (now - last) / 1000)); last = now; update(dt); if (state === 'start') { C.x = startX + Math.sin(time * 0.25) * 2; C.th = Math.sin(time * 1.6) * 0.09; camX = C.x + 8; camY = cable(C.x); } draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; U = clamp(Math.min(W / 420, H / 700), 0.62, 1.4); PPM = clamp(Math.min(W / 27, H / 27), 9, 34); }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('paxStart').textContent = $('paxBestOver').textContent = bestPax; }
+
+  const lb = FreasyLeaderboard({
+    key: 'kanatka',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну смену: путь, ровные опоры, подарки и довезённые лыжники.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'pax', title: 'Пассажиры', column: 'best_pax', order: 'desc', note: 'Больше всего лыжников довезено за одну смену.', format: (v) => `${v} ${paxWord(v)}` },
+    ],
+    bests: () => [runs.score, runs.pax].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: the right half of the screen is the gas, the left one the brake ———
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; press.set(e.pointerId, e.clientX > W / 2 ? 1 : -1); try { cv.setPointerCapture(e.pointerId); } catch {} });
+  cv.addEventListener('pointermove', (e) => { if (press.has(e.pointerId)) press.set(e.pointerId, e.clientX > W / 2 ? 1 : -1); });
+  const lift = (e) => press.delete(e.pointerId); cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift);
+  cv.addEventListener('contextmenu', (e) => e.preventDefault());
+  const KEYS = { ArrowLeft: 'l', KeyA: 'l', ArrowDown: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'r' };
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); if (!e.repeat) begin(); return; }
+    const k = KEYS[e.code]; if (k) { e.preventDefault(); keys[k] = 1; }
+  });
+  addEventListener('keyup', (e) => { const k = KEYS[e.code]; if (k) keys[k] = 0; });
+  addEventListener('blur', () => { keys.l = keys.r = 0; press.clear(); });
+  function begin() { unlockAudio(); $('start').hidden = true; $('over').hidden = true; reset(); }
+  $('go').addEventListener('click', begin);
+  $('again').addEventListener('click', begin);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('kanatka-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; hum(); $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset(); state = 'start'; msg = null;
+  // #preview: the cabin swings past presents towards a tower, a goose and the next station, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; reset(); msg = null; state = 'play';
+    const n = nodes.filter((q) => q.tower)[2], s = stations[1];
+    C.x = n.x - 13; C.v = 8; C.th = 0.24; camX = C.x + 3; camY = cable(C.x); time = 2; hearts = 2; warm = 0.72; pax = ['🐻', '🦊', '🐰', '🐼']; score = 1240; delivered = 23;
+    items = [0, 1, 2].map((k) => ({ type: 'gift', x: C.x + 4.5 + k * 3.2, up: 0, k })); geese = [{ x: n.x + 9, ph: 5.2, w: 1.2 }];
+    update = () => {};
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__kanatka = { get state() { return state; }, get C() { return C; }, get nodes() { return nodes; }, get stations() { return stations; }, get geese() { return geese; }, gooseY, cabin, cable, ground, windAt, get score() { return score; }, get hearts() { return hearts; }, set hearts(v) { hearts = v; }, get warm() { return warm; }, set warm(v) { warm = v; }, get time() { return time; }, get delivered() { return delivered; }, get served() { return served; }, get msg() { return msg; }, get why() { return why; }, keys, setKeys: (l, r) => { keys.l = l; keys.r = r; }, begin, end, draw, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
