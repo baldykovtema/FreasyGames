@@ -1066,5 +1066,14 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят шесть игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-six games already, with more to come.",
 "Тройка 3D": "Troika 3D",
 "Объёмный зимний лес в сумерках: тройка под расписной дугой мчит сани с гостями, из-под полозьев летит снег, в деревне горят окна и огоньки над улицей, а сзади скачут волки. Те же правила и рекорды, что в 2D.": "A 3D winter forest at dusk: a troika under a painted arch pulls a sleigh full of guests, snow flies from the runners, windows and lights glow in the village, and wolves gallop behind. The same rules and records as in 2D.",
-"Играть: Тройка 3D": "Play: Troika 3D"
+"Играть: Тройка 3D": "Play: Troika 3D",
+"92 бесплатные игры": "92 free games",
+"Пряники": "Gingerbread",
+"Скриншот Пряников: противень с раскатанным имбирным тестом, разрезанным на прямоугольные пряники, в каждом конфетка с числом, один прямоугольник ещё вырезается пунктиром": "Gingerbread screenshot: a baking tray of rolled gingerbread dough cut into rectangular cookies, each with a numbered candy, one rectangle still being cut along a dashed line",
+"Нарежь имбирное тесто на прямоугольные пряники: в каждом ровно одна конфетка, а число на ней — сколько клеточек в прянике. Готовый противень уходит в печь, и пряники покрываются глазурью. У каждого уровня одно решение.": "Cut the gingerbread dough into rectangular cookies: each holds exactly one candy, and its number is how many squares the cookie has. The finished tray goes into the oven and the cookies get their icing. Every level has exactly one solution.",
+"Открыть Пряники в новой вкладке": "Open Gingerbread in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят семь игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-seven games already, with more to come.",
+"Паровозики 3D": "Little Trains 3D",
+"Объёмная игрушечная железная дорога в заснеженной деревне: из туннеля в горе выезжают паровозики с вагонами подарков, у станций цветные крыши, а стрелки покрываются льдом. Те же правила и рекорды, что в 2D.": "A 3D toy railway in a snowy village: little engines with wagons of gifts come out of a tunnel in the hill, the stations have coloured roofs and the switches ice over. The same rules and records as in 2D.",
+"Играть: Паровозики 3D": "Play: Little Trains 3D"
 });

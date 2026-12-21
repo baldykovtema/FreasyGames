@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="pryaniki"></script>
+<script src="../shared/fx.js" data-mute="pryaniki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Пряники — FreasyGames</title>
+<meta name="description" content="Пряники на FreasyGames: головоломка на праздничной кухне. Нарежь раскатанное имбирное тесто на прямоугольные пряники: в каждом ровно одна конфетка, а число на ней — сколько клеточек в прянике. Готовый противень уходит в печь, и пряники покрываются глазурью. У каждого уровня одно решение, противень растёт от 5×5 до 10×10.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 460px) { .bar { gap: 5px; } .bar button { padding: 11px 9px; font-size: 13px; min-width: 40px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button" aria-label="Заново">⟲</button>
+  <button id="undo" type="button">↶ Назад</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🍪 Новая игра</div>
+    <h1><span>Пряники</span></h1>
+    <p>К празднику на противне раскатали имбирное тесто и разложили конфетки. Нарежь тесто на пряники — тогда противень пойдёт в печь.</p>
+    <p>Каждый пряник — прямоугольник, в нём ровно одна конфетка, а число на ней говорит, сколько в прянике клеточек. Тесто должно уйти целиком, без обрезков. У каждого уровня одно решение.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Резать тесто ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Проведи пальцем или мышкой от угла до угла — вырежется пряник · нажми на пряник — он снова станет тестом · Z — назад · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const sizeFor = (lv) => lv <= 2 ? 5 : lv <= 5 ? 6 : lv <= 9 ? 7 : lv <= 14 ? 8 : lv <= 20 ? 9 : 10;
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('pryaniki-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('pryaniki-level', 1) || 1);
+  let muted = store.get('pryaniki-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1, cs = 50, gx = 0, gy = 0;
+  // clue: the number on the candy in every cell (-1 — none); sol: the answer's pieces [r, c, h, w]; cut: the pieces the player made
+  let state = 'start', N = 5, clue = [], sol = [], cut = [], owner = [];
+  let time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, drag = null, undo = [], flashes = [], okT = [];
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'bandpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, Math.floor(ac.sampleRate * d)), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const sfx = {
+    cut: () => { noise(0.09, 0.25, 3200, 'highpass'); tone(420, 0.06, 'triangle', 0.03, 0.7, 0.03); },
+    off: () => { noise(0.08, 0.15, 500, 'lowpass'); tone(260, 0.08, 'sine', 0.03, 0.8); },
+    ok: (k) => tone(784 * Math.pow(2, (k % 7) * 2 / 12), 0.1, 'sine', 0.035),
+    bad: () => tone(180, 0.16, 'square', 0.025, 0.8),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => { tone(1568, 0.6, 'sine', 0.05); tone(2093, 0.5, 'sine', 0.03, 1, 0.02); [0, 4, 7, 12, 7, 12, 16, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.045, 1, 0.5 + i * 0.09)); },
+  };
+
+  // ——— Levels: the tray is cut into random rectangles, a candy goes into each, and the answer must be the only one ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  // every rectangle of the right size round a candy that holds no other candy
+  function candidates(n, clue, i) {
+    const r = Math.floor(i / n), c = i % n, a = clue[i], list = [];
+    for (let h = 1; h <= a; h++) {
+      if (a % h) continue; const w = a / h; if (h > n || w > n) continue;
+      for (let r0 = Math.max(0, r - h + 1); r0 <= Math.min(r, n - h); r0++) for (let c0 = Math.max(0, c - w + 1); c0 <= Math.min(c, n - w); c0++) {
+        let ok = true;
+        for (let rr = r0; rr < r0 + h && ok; rr++) for (let cc = c0; cc < c0 + w; cc++) { const j = rr * n + cc; if (j !== i && clue[j] > 0) { ok = false; break; } }
+        if (ok) list.push([r0, c0, h, w]);
+      }
+    }
+    return list;
+  }
+  // counts the ways to cut the tray (up to `limit`): the candy with the fewest pieces left that fit goes first
+  function solve(n, clue, limit = 2) {
+    const C = n * n, clues = [], cand = [];
+    for (let i = 0; i < C; i++) if (clue[i] > 0) { clues.push(i); cand.push(candidates(n, clue, i)); }
+    const own = new Int16Array(C).fill(-1), used = new Uint8Array(clues.length), pick = new Array(clues.length);
+    let found = 0, first = null, nodes = 0;
+    const fits = (q) => { for (let rr = q[0]; rr < q[0] + q[2]; rr++) for (let cc = q[1]; cc < q[1] + q[3]; cc++) if (own[rr * n + cc] >= 0) return false; return true; };
+    const put = (q, v) => { for (let rr = q[0]; rr < q[0] + q[2]; rr++) for (let cc = q[1]; cc < q[1] + q[3]; cc++) own[rr * n + cc] = v; };
+    function rec(placed) {
+      if (found >= limit) return; nodes++;
+      if (placed === clues.length) { for (let i = 0; i < C; i++) if (own[i] < 0) return; found++; if (!first) first = pick.slice(); return; }
+      let bk = -1, bl = null;
+      for (let k = 0; k < clues.length; k++) { if (used[k]) continue; const l = cand[k].filter(fits); if (!l.length) return; if (!bl || l.length < bl.length) { bk = k; bl = l; if (l.length === 1) break; } }
+      used[bk] = 1;
+      for (const q of bl) { put(q, bk); pick[bk] = q; rec(placed + 1); put(q, -1); if (found >= limit) break; }
+      used[bk] = 0;
+    }
+    rec(0);
+    return { found, first, nodes };
+  }
+  const maxArea = (n) => (n <= 5 ? 6 : n <= 7 ? 8 : n <= 8 ? 9 : 12);
+  function generate(n, seed) {
+    const R = rng(seed), C = n * n;
+    for (let tries = 0; tries < 300; tries++) {
+      const own = new Int16Array(C).fill(-1), rects = [];
+      // fill the tray from the top left: each free corner gets a rectangle, little ones are rare
+      for (let i = 0; i < C; i++) {
+        if (own[i] >= 0) continue;
+        const r = Math.floor(i / n), c = i % n; let wmax = 0; while (c + wmax < n && own[r * n + c + wmax] < 0) wmax++;
+        const opts = [];
+        for (let h = 1; r + h <= n; h++) for (let w = 1; w <= wmax; w++) { const a = h * w; if (a > maxArea(n)) continue; opts.push([h, w, (a === 1 ? 0.03 : a === 2 ? 0.45 : a <= 6 ? 1.3 : 1) * (Math.min(h, w) === 1 && a >= 4 ? 0.3 : 1) / (1 + Math.abs(h - w) * 0.25)]); }
+        let sum = 0; for (const o of opts) sum += o[2]; let x = R() * sum, pk = opts[0]; for (const o of opts) { x -= o[2]; if (x <= 0) { pk = o; break; } }
+        const id = rects.length; rects.push([r, c, pk[0], pk[1]]);
+        for (let rr = r; rr < r + pk[0]; rr++) for (let cc = c; cc < c + pk[1]; cc++) own[rr * n + cc] = id;
+      }
+      // too many one-cell pieces make it too easy
+      if (rects.filter((q) => q[2] * q[3] === 1).length > Math.floor(n / 4)) continue;
+      for (let k = 0; k < 8; k++) {
+        const cl = new Array(C).fill(-1);
+        for (const q of rects) { const rr = q[0] + Math.floor(R() * q[2]), cc = q[1] + Math.floor(R() * q[3]); cl[rr * n + cc] = q[2] * q[3]; }
+        if (solve(n, cl, 2).found === 1) return { clue: cl, sol: rects };
+      }
+    }
+    return null;
+  }
+  function load(lv) {
+    cur = lv; store.set('pryaniki-level', lv); N = sizeFor(lv);
+    let lvl = null; for (let k = 0; !lvl && k < 20; k++) lvl = generate(N, lv * 7919 + 101 + k * 31);
+    clue = lvl.clue; sol = lvl.sol; cut = []; rebuild(); okT = clue.map(() => 0);
+    undo = []; hints = 0; played = 0; won = 0; parts = []; drag = null; flashes = [];
+    state = 'play'; $('win').hidden = true; layout(); updateBar();
+    if (lv === 1) say('Нарежь пряники', '#ffffff', 'веди от угла до угла — по числу на конфетке');
+    else if (sizeFor(lv) !== sizeFor(lv - 1)) say('Противень побольше', '#ffd23f', `${N}×${N}`);
+    else msg = null;
+  }
+  function layout() {
+    const top = W < 560 ? 130 : 86, bottom = 84;
+    cs = Math.max(26, Math.min(72, (W - 40) / N, (H - top - bottom) / N));
+    gx = (W - cs * N) / 2; gy = top + Math.max(0, (H - top - bottom - cs * N) / 2);
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  // which piece every cell belongs to (-1 — still dough)
+  function rebuild() { owner = new Array(N * N).fill(-1); cut.forEach((q, k) => { for (let r = q[0]; r < q[0] + q[2]; r++) for (let c = q[1]; c < q[1] + q[3]; c++) owner[r * N + c] = k; }); }
+  // the candies inside a piece
+  const candiesIn = (q) => { const out = []; for (let r = q[0]; r < q[0] + q[2]; r++) for (let c = q[1]; c < q[1] + q[3]; c++) if (clue[r * N + c] > 0) out.push(r * N + c); return out; };
+  // a good piece: one candy, and its number is the piece's size
+  const good = (q) => { const k = candiesIn(q); return k.length === 1 && clue[k[0]] === q[2] * q[3]; };
+  const same = (p, q) => p[0] === q[0] && p[1] === q[1] && p[2] === q[2] && p[3] === q[3];
+  const overlap = (p, q) => p[0] < q[0] + q[2] && q[0] < p[0] + p[2] && p[1] < q[1] + q[3] && q[1] < p[1] + p[3];
+  function solved() { return owner.every((o) => o >= 0) && cut.every(good); }
+  // puts a piece on the tray; the pieces under it turn back into dough. Returns the change for the undo list
+  function place(q) {
+    const before = cut.slice(); cut = cut.filter((p) => !overlap(p, q)); cut.push(q); rebuild();
+    return before;
+  }
+  function removeAt(i) { const k = owner[i]; if (k < 0) return null; const before = cut.slice(); cut.splice(k, 1); rebuild(); return before; }
+  function crumbs(q, col) {
+    const x0 = gx + q[1] * cs, y0 = gy + q[0] * cs, w = q[3] * cs, h = q[2] * cs;
+    for (let s = 0; s < 6 + q[2] * q[3]; s++) { const e = Math.random() < 0.5, t = Math.random(), x = e ? x0 + t * w : x0 + (Math.random() < 0.5 ? 0 : w), y = e ? y0 + (Math.random() < 0.5 ? 0 : h) : y0 + t * h; parts.push({ x, y, vx: (Math.random() - 0.5) * 70, vy: -Math.random() * 70, t: 0, life: 0.5, c: col }); }
+  }
+  function after(q, quiet) {
+    updateBar();
+    if (q && !quiet) { if (good(q)) { const k = candiesIn(q)[0]; okT[k] = 1; sfx.ok(k); } }
+    if (solved()) { win(); return; }
+    if (!quiet && owner.every((o) => o >= 0)) say('Что-то не так', '#ffd23f', 'в каждом прянике одна конфетка и столько клеточек, сколько на ней');
+  }
+  function cutPiece(q) {
+    if (state !== 'play') return;
+    const was = cut.find((p) => same(p, q)); if (was) return;
+    undo.push(place(q)); sfx.cut(); crumbs(q, '#f3d6a6'); after(q);
+  }
+  function undoMove() { const b = undo.pop(); if (!b || state !== 'play') return; cut = b; rebuild(); sfx.off(); after(null, true); }
+  function hint() {
+    if (state !== 'play') return;
+    // first a piece that is wrong goes back to dough, then a piece of the answer is cut — the candy with the fewest ways first
+    const wrong = cut.findIndex((p) => !sol.some((q) => same(p, q)));
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    if (wrong >= 0) { const q = cut[wrong]; undo.push(cut.slice()); cut.splice(wrong, 1); rebuild(); flashes.push({ q, t: 0, bad: true }); after(null, true); return; }
+    const todo = sol.filter((q) => !cut.some((p) => same(p, q)));
+    const ways = (q) => { const k = candiesIn(q)[0]; return candidates(N, clue, k).filter((p) => !cut.some((o) => overlap(o, p))).length; };
+    todo.sort((p, q) => ways(p) - ways(q)); const q = todo[0]; if (!q) return;
+    undo.push(place(q)); flashes.push({ q, t: 0 }); crumbs(q, '#ffd23f'); after(q, true);
+  }
+  const par = () => [Math.round(N * N * 1.2 + 15), Math.round(N * N * 3.5 + 45)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; drag = null; msg = null;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('pryaniki-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — пряники как у бабушки!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 2300);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    if (state === 'play' && cut.length) played += dt;
+    if (state === 'won') won += dt;
+    for (let i = 0; i < okT.length; i++) okT[i] = Math.max(0, okT[i] - dt * 2.5);
+    for (const f of flashes) f.t += dt; while (flashes.length && flashes[0].t > 1.2) flashes.shift();
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 160 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— Drawing ———
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  const mix = (a, b, t) => { const p = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16)), x = p(a), y = p(b); return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(',')})`; };
+  const CANDY = ['#e5383b', '#2fa35a', '#2f7de1', '#8e4fd8', '#f2762a', '#12b0b5'];
+  function candy(i, x, y, r, n, state0) {
+    const col = CANDY[Math.floor(hash(i * 1.7 + cur) * CANDY.length)];
+    g.fillStyle = '#00000030'; g.beginPath(); g.ellipse(x + r * 0.1, y + r * 0.25, r * 1.05, r * 0.8, 0, 0, 7); g.fill();
+    // the wrapper ends
+    g.fillStyle = col; for (const s of [-1, 1]) { g.beginPath(); g.moveTo(x + s * r * 0.8, y); g.lineTo(x + s * r * 1.45, y - r * 0.5); g.lineTo(x + s * r * 1.35, y); g.lineTo(x + s * r * 1.45, y + r * 0.5); g.closePath(); g.fill(); }
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    g.strokeStyle = '#ffffff70'; g.lineWidth = r * 0.16; g.beginPath(); g.arc(x, y, r * 0.78, -2.6, -1.2); g.stroke();
+    g.fillStyle = state0 === 'bad' ? '#ffdede' : '#ffffff'; g.font = `800 ${Math.round(r * 1.25)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(n, x, y + r * 0.06);
+    if (state0 === 'ok') { g.strokeStyle = '#5df2a5'; g.lineWidth = Math.max(2, r * 0.14); g.beginPath(); g.arc(x, y, r * 1.12, 0, 7); g.stroke(); }
+    if (state0 === 'bad') { g.strokeStyle = '#ff5a6e'; g.lineWidth = Math.max(2, r * 0.14); g.beginPath(); g.arc(x, y, r * 1.12, 0, 7); g.stroke(); }
+  }
+  // the icing a baked piece gets: a border and something in the middle
+  function icing(q, k, a) {
+    const x = gx + q[1] * cs, y = gy + q[0] * cs, w = q[3] * cs, h = q[2] * cs, m = cs * 0.17;
+    g.globalAlpha = a; g.strokeStyle = '#ffffff'; g.lineWidth = Math.max(1.5, cs * 0.05); g.lineCap = 'round'; g.lineJoin = 'round';
+    // a wavy border
+    g.beginPath(); const per = 2 * (w + h - 4 * m), steps = Math.max(12, Math.round(per / (cs * 0.18)));
+    for (let s = 0; s <= steps; s++) {
+      let d = (s / steps) * per, px, py, nx, ny; const ww = w - 2 * m, hh = h - 2 * m;
+      if (d < ww) { px = x + m + d; py = y + m; nx = 0; ny = -1; } else if ((d -= ww) < hh) { px = x + w - m; py = y + m + d; nx = 1; ny = 0; } else if ((d -= hh) < ww) { px = x + w - m - d; py = y + h - m; nx = 0; ny = 1; } else { d -= ww; px = x + m; py = y + h - m - d; nx = -1; ny = 0; }
+      const o = Math.sin(s * 2.4) * cs * 0.035; if (s) g.lineTo(px + nx * o, py + ny * o); else g.moveTo(px + nx * o, py + ny * o);
+    }
+    g.closePath(); g.stroke();
+    // a snowflake, a heart, a star or dots, away from the candy
+    const kind = Math.floor(hash(k * 3.1 + cur * 0.7) * 4), ci = candiesIn(q)[0], cr = Math.floor(ci / N), cc = ci % N;
+    let fx = x + w / 2, fy = y + h / 2; if (q[2] * q[3] > 1) { const far = []; for (let r = q[0]; r < q[0] + q[2]; r++) for (let c = q[1]; c < q[1] + q[3]; c++) far.push([Math.abs(r - cr) + Math.abs(c - cc), r, c]); far.sort((p, o) => o[0] - p[0]); fx = gx + (far[0][2] + 0.5) * cs; fy = gy + (far[0][1] + 0.5) * cs; } else { g.globalAlpha = 1; return; }
+    const s = cs * 0.26; g.fillStyle = '#ffffff';
+    if (kind === 0) { g.beginPath(); for (let i = 0; i < 6; i++) { const an = i * Math.PI / 3, ex = fx + Math.cos(an) * s, ey = fy + Math.sin(an) * s; g.moveTo(fx, fy); g.lineTo(ex, ey); const bx = fx + Math.cos(an) * s * 0.6, by = fy + Math.sin(an) * s * 0.6; for (const t of [-0.6, 0.6]) { g.moveTo(bx, by); g.lineTo(bx + Math.cos(an + t) * s * 0.3, by + Math.sin(an + t) * s * 0.3); } } g.stroke(); }
+    else if (kind === 1) { g.beginPath(); g.moveTo(fx, fy + s * 0.8); g.bezierCurveTo(fx - s * 1.5, fy - s * 0.2, fx - s * 0.6, fy - s * 1.1, fx, fy - s * 0.35); g.bezierCurveTo(fx + s * 0.6, fy - s * 1.1, fx + s * 1.5, fy - s * 0.2, fx, fy + s * 0.8); g.stroke(); }
+    else if (kind === 2) { g.beginPath(); for (let i = 0; i < 10; i++) { const an = -Math.PI / 2 + i * Math.PI / 5, rr0 = i % 2 ? s * 0.42 : s; g.lineTo(fx + Math.cos(an) * rr0, fy + Math.sin(an) * rr0); } g.closePath(); g.stroke(); }
+    else for (const [dx, dy] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]]) { g.beginPath(); g.arc(fx + dx * s * 0.6, fy + dy * s * 0.6, Math.max(1.6, cs * 0.04), 0, 7); g.fill(); }
+    g.globalAlpha = 1;
+  }
+  function piece(q, k) {
+    const x = gx + q[1] * cs, y = gy + q[0] * cs, w = q[3] * cs, h = q[2] * cs, gap = cs * 0.055, ok = good(q);
+    const bake = state === 'won' ? Math.min(1, won * 1.1) : 0, rise = Math.sin(Math.min(1, bake) * Math.PI) * cs * 0.04;
+    g.fillStyle = '#00000038'; rr(x + gap + 1, y + gap + 4, w - gap * 2, h - gap * 2, cs * 0.16); g.fill();
+    const raw = ok ? '#e7b87a' : '#e9c08e', baked = ['#b8692e', '#a85d28', '#c27434'][k % 3];
+    g.fillStyle = mix(raw, baked, bake); rr(x + gap, y + gap - rise, w - gap * 2, h - gap * 2, cs * 0.16); g.fill();
+    // the top lighter, like a rounded cookie
+    g.fillStyle = bake ? `rgba(255, 220, 160, ${0.18 * bake})` : '#ffffff26'; rr(x + gap * 2, y + gap * 2 - rise, w - gap * 4, Math.min(h * 0.35, cs * 0.4), cs * 0.12); g.fill();
+    if (!bake) { g.strokeStyle = ok ? '#a8743c' : '#d9483b'; g.lineWidth = ok ? Math.max(1.5, cs * 0.035) : Math.max(2, cs * 0.05); rr(x + gap, y + gap, w - gap * 2, h - gap * 2, cs * 0.16); g.stroke(); }
+    if (bake) icing(q, k, clampN((won - 0.9) * 2, 0, 1));
+  }
+  const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // a cosy kitchen in the evening: a warm wall, a wooden table
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#2b1830'); bg.addColorStop(0.5, '#4a2632'); bg.addColorStop(1, '#5c3426'); g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 9; i++) { g.fillStyle = i % 2 ? '#ffffff06' : '#00000010'; g.fillRect(0, (i / 9) * H, W, H / 18); }
+    // the oven glow on one side once the tray is done
+    if (state === 'won') { const q = g.createRadialGradient(W / 2, H, 0, W / 2, H, Math.max(W, H)); q.addColorStop(0, `rgba(255, 150, 60, ${0.35 * Math.min(1, won)})`); q.addColorStop(1, 'rgba(255, 150, 60, 0)'); g.fillStyle = q; g.fillRect(0, 0, W, H); }
+    if (state !== 'start') {
+      const gw = N * cs, pad = cs * 0.38;
+      // the baking tray: dark metal with a raised rim
+      g.fillStyle = '#00000055'; rr(gx - pad - 3, gy - pad + 8, gw + pad * 2 + 6, gw + pad * 2, 18); g.fill();
+      const tr = g.createLinearGradient(0, gy - pad, 0, gy + gw + pad); tr.addColorStop(0, '#7b7f92'); tr.addColorStop(1, '#4b4e60'); g.fillStyle = tr; rr(gx - pad, gy - pad, gw + pad * 2, gw + pad * 2, 16); g.fill();
+      g.fillStyle = '#3a3c4c'; rr(gx - pad * 0.55, gy - pad * 0.55, gw + pad * 1.1, gw + pad * 1.1, 10); g.fill();
+      // the rolled dough with flour on it
+      g.fillStyle = '#f0cf9e'; rr(gx, gy, gw, gw, 6); g.fill();
+      for (let i = 0; i < N * N * 3; i++) { g.fillStyle = i % 3 ? '#fff6e480' : '#d8b07a60'; g.beginPath(); g.arc(gx + hash(i * 1.3 + cur) * gw, gy + hash(i * 2.9 + cur) * gw, 1 + hash(i) * 1.6, 0, 7); g.fill(); }
+      // the dotted lines where the knife may go
+      g.strokeStyle = '#c99c6488'; g.lineWidth = 1; g.setLineDash([3, 5]); g.beginPath();
+      for (let k = 1; k < N; k++) { g.moveTo(gx + k * cs, gy); g.lineTo(gx + k * cs, gy + gw); g.moveTo(gx, gy + k * cs); g.lineTo(gx + gw, gy + k * cs); }
+      g.stroke(); g.setLineDash([]);
+      cut.forEach((q, k) => piece(q, k));
+      // the piece being cut
+      if (drag && drag.q) {
+        const q = drag.q, x = gx + q[1] * cs, y = gy + q[0] * cs, w = q[3] * cs, h = q[2] * cs, ok = good(q);
+        g.fillStyle = ok ? '#5df2a538' : '#ffd23f30'; rr(x + 2, y + 2, w - 4, h - 4, cs * 0.14); g.fill();
+        g.strokeStyle = ok ? '#2fa36b' : '#ffb020'; g.lineWidth = 3; g.setLineDash([8, 6]); rr(x + 2, y + 2, w - 4, h - 4, cs * 0.14); g.stroke(); g.setLineDash([]);
+      }
+      for (const f of flashes) { const q = f.q, x = gx + q[1] * cs, y = gy + q[0] * cs; g.strokeStyle = f.bad ? `rgba(255, 90, 110, ${1 - f.t / 1.2})` : `rgba(255, 210, 63, ${1 - f.t / 1.2})`; g.lineWidth = cs * 0.14; rr(x, y, q[3] * cs, q[2] * cs, cs * 0.16); g.stroke(); }
+      // the candies
+      for (let i = 0; i < N * N; i++) {
+        if (clue[i] < 0) continue;
+        const r = Math.floor(i / N), c = i % N, x = gx + (c + 0.5) * cs, y = gy + (r + 0.5) * cs, k = owner[i], s = 1 + okT[i] * 0.3;
+        const st = state === 'won' ? '' : k < 0 ? '' : good(cut[k]) ? 'ok' : (candiesIn(cut[k]).length > 1 || cut[k][2] * cut[k][3] > clue[i] || owner.every((o) => o >= 0)) ? 'bad' : '';
+        candy(i, x, y - (state === 'won' ? Math.sin(Math.min(1, won * 1.1) * Math.PI) * cs * 0.04 : 0), cs * 0.25 * s, clue[i], st);
+      }
+      // the size of the piece being cut, by the finger
+      if (drag && drag.q) {
+        const q = drag.q, t = `${q[3]}×${q[2]} = ${q[2] * q[3]}`, x = gx + (q[1] + q[3] / 2) * cs, y = gy + q[0] * cs - 12;
+        g.font = '800 16px Manrope, system-ui'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; g.lineWidth = 5; g.strokeStyle = '#1d1430'; g.strokeText(t, x, Math.max(18, y)); g.fillStyle = good(q) ? '#5df2a5' : '#ffd23f'; g.fillText(t, x, Math.max(18, y));
+      }
+      for (const p of parts) { g.globalAlpha = 1 - p.t / p.life; g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, 2.2, 0, 7); g.fill(); } g.globalAlpha = 1;
+      // steam over the hot gingerbread
+      if (state === 'won') for (let i = 0; i < 10; i++) { const u = (won * 0.5 + i / 10) % 1, x = gx + hash(i * 5) * gw + Math.sin(won * 2 + i) * 10, y = gy + gw * 0.7 - u * gw * 0.9; g.globalAlpha = Math.sin(u * Math.PI) * 0.25 * Math.min(1, won); g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x, y, cs * (0.2 + u * 0.4), 0, 7); g.fill(); } g.globalAlpha = 1;
+    }
+    // snow behind the window falls over everything
+    g.fillStyle = '#ffffff70'; for (let i = 0; i < 46; i++) { const x = hash(i) * W, y = (hash(i * 3) * H + time * (14 + (i % 5) * 6)) % H; g.beginPath(); g.arc(x + Math.sin(time * 0.8 + i) * 8, y, 1 + (i % 3) * 0.6, 0, 7); g.fill(); }
+    if (state === 'start') return;
+    if (state === 'won') { g.font = '18px system-ui'; g.textAlign = 'center'; for (let i = 0; i < 20; i++) { const x = (i * 97) % W, y = ((i * 53 + won * (60 + (i % 4) * 20)) % (H + 40)) - 20; g.globalAlpha = Math.min(1, won); g.fillStyle = ['#ffd23f', '#ff8a8a', '#ffe0b0', '#5df2a5'][i % 4]; g.fillText(['✦', '❄', '★'][i % 3], x + Math.sin(won + i) * 12, y); } g.globalAlpha = 1; }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '', all = sol.length, okN = cut.filter(good).length;
+    g.fillText(`🍪 ${N}×${N} · пряников ${okN} из ${all} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.6) {
+      const a = Math.min(1, (2.6 - msg.t) * 3); g.globalAlpha = a; g.font = '800 24px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = Math.min(H - 110, gy + N * cs + cs * 0.38 + 40);
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 14px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 21); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 21); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; layout(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; $('undo').disabled = state !== 'play' || !undo.length; }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'pryaniki',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🍪 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: drag from one corner cell to the other to cut a piece; a tap on a piece turns it back into dough ———
+  function cellAt(x, y, clampIt) {
+    let c = Math.floor((x - gx) / cs), r = Math.floor((y - gy) / cs);
+    if (clampIt) { c = clampN(c, 0, N - 1); r = clampN(r, 0, N - 1); }
+    return c < 0 || r < 0 || c >= N || r >= N ? -1 : r * N + c;
+  }
+  const rectOf = (a, b) => { const r0 = Math.floor(a / N), c0 = a % N, r1 = Math.floor(b / N), c1 = b % N; return [Math.min(r0, r1), Math.min(c0, c1), Math.abs(r1 - r0) + 1, Math.abs(c1 - c0) + 1]; };
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const a = cellAt(e.clientX, e.clientY); if (a < 0) return;
+    drag = { id: e.pointerId, a, b: a, q: null, moved: false, sx: e.clientX, sy: e.clientY };
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id || state !== 'play') return;
+    const b = cellAt(e.clientX, e.clientY, true);
+    if (b !== drag.b || (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > cs * 0.3)) { drag.moved = drag.moved || b !== drag.a; drag.b = b; drag.q = drag.moved ? rectOf(drag.a, b) : null; }
+  });
+  cv.addEventListener('pointerup', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag; drag = null; if (state !== 'play') return;
+    if (d.moved && d.q) { cutPiece(d.q); return; }
+    // a tap: a piece goes back to dough; on plain dough a one-cell piece is cut
+    if (owner[d.a] >= 0) { const q = cut[owner[d.a]]; undo.push(removeAt(d.a)); sfx.off(); crumbs(q, '#f0cf9e'); after(null, true); }
+    else cutPiece(rectOf(d.a, d.a));
+  });
+  cv.addEventListener('pointercancel', () => { drag = null; });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play' && e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    if (state === 'play' && e.code === 'KeyZ') { e.preventDefault(); undoMove(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('undo').addEventListener('click', (e) => { undoMove(); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('pryaniki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // #preview: an 8×8 tray with most pieces cut and one being cut, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(8); msg = null;
+    sol.forEach((q, k) => { if (hash(k * 1.3) > 0.3) cut.push(q); });
+    rebuild();
+    const rest = sol.filter((q) => !cut.some((p) => same(p, q))); if (rest[0]) drag = { q: rest[0], a: 0, b: 0, moved: true };
+    played = 52;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__pryaniki = { get state() { return state; }, get N() { return N; }, get clue() { return clue; }, get sol() { return sol; }, get cut() { return cut; }, get owner() { return owner; }, get cell() { return [gx, gy, cs]; }, cutPiece, solved, hint, load, begin, undoMove, generate, solve, candidates, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

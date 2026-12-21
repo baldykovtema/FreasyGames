@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-parovoziki"></script>
+<script src="../../shared/fx.js" data-mute="parovoziki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Паровозики 3D — FreasyGames 3D</title>
+<meta name="description" content="Паровозики 3D на FreasyGames: объёмная игрушечная железная дорога в заснеженной деревне. Из туннеля в горе выезжают цветные паровозы с вагонами подарков, а ты переводишь стрелки, чтобы каждый приехал к станции своего цвета. Стрелки замерзают, паровозы выезжают в снегу. Общие рекорды с обычной игрой Паровозики.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Паровозики <span>3D</span></h1>
+    <p>Игрушечная железная дорога в заснеженной деревне: из туннеля в горе выезжают паровозики с вагонами подарков, и каждому нужна станция своего цвета.</p>
+    <p>Нажимай на круглые стрелки — они переводят рельсы. Поезда не ждут, готовь путь заранее. Приехал не туда — минус сердечко, смена без ошибок сердечко возвращает. Рекорды общие с обычной игрой Паровозики.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · больше всего поездов: <b id="trainsStart">0</b></p>
+    <button class="play" id="go" type="button">Дать гудок ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на стрелку — путь переключится · на компьютере ещё клавиши 1–7</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow">Движение остановлено</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Поездов доехало: <b id="trainsOver">0</b> · смена: <b id="shiftOver">1</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · больше всего поездов: <b id="trainsBestOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё раз ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c');
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  const trainsWord = (n) => plural(n, 'поезд', 'поезда', 'поездов');
+  // every colour has its own sign too, so the trains can be told apart without colours
+  const COL = [
+    { c: '#e5383b', d: '#98202a', s: 'star' }, { c: '#2f7de1', d: '#1b4c94', s: 'circle' }, { c: '#f2b21b', d: '#a8740a', s: 'triangle' }, { c: '#2fa35a', d: '#1a6437', s: 'square' },
+    { c: '#8e4fd8', d: '#572a8e', s: 'moon' }, { c: '#f2762a', d: '#a1450f', s: 'diamond' }, { c: '#12b0b5', d: '#0a6a6e', s: 'cross' }, { c: '#f067a6', d: '#a3386a', s: 'heart' },
+  ];
+
+  let best = +store.get('parovoziki-best', 0) || 0, bestTrains = +store.get('parovoziki-best-trains', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('parovoziki-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('parovoziki-muted', '0') === '1';
+  let W = 0, H = 0, dpr = 1, cs = 60, ox = 0, oy = 0, flip = false;
+  // state: start → play → over; phase of a shift: intro → run → done
+  let state = 'start', phase = 'intro', pt = 0, time = 0, score = 0, served = 0, combo = 0, hearts = 3, shift = 1, errors = 0;
+  let map = null, trains = [], queue = [], gap = 0, iceT = 0, pops = [], sparks = [], smoke = [], msg = null, flash = 0, shake = 0, seen = {}, bg = null;
+  FX.muted = () => muted || state === 'start';
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  const quiet = () => muted || !ac || state === 'start';
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (quiet()) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'bandpass', delay = 0) {
+    if (quiet()) return;
+    const b = ac.createBuffer(1, Math.max(1, Math.floor(ac.sampleRate * d)), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const sfx = {
+    whistle: () => { for (const [d, l] of [[0, 0.14], [0.2, 0.3]]) { tone(740, l, 'triangle', 0.03, 1.02, d); tone(932, l, 'triangle', 0.022, 1.02, d); } },
+    chug: () => noise(0.07, 0.05, 420),
+    click: () => { noise(0.04, 0.3, 1900); tone(240, 0.07, 'square', 0.03, 0.7, 0.02); },
+    ice: () => { noise(0.14, 0.3, 4200, 'highpass'); tone(2100, 0.09, 'sine', 0.03, 0.6); },
+    freeze: () => [0, 5, 9].forEach((s, i) => tone(1800 * Math.pow(2, s / 12), 0.12, 'sine', 0.018, 1, i * 0.06)),
+    good: (c) => [0, 4, 7].forEach((s, i) => tone(587 * Math.pow(2, (s + Math.min(c, 9)) / 12), 0.13, 'triangle', 0.045, 1, i * 0.06)),
+    gold: () => [0, 4, 7, 12, 16].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.14, 'triangle', 0.045, 1, i * 0.06)),
+    bad: () => { tone(300, 0.22, 'sawtooth', 0.04, 0.6); tone(225, 0.32, 'sawtooth', 0.035, 0.6, 0.12); },
+    shift: () => [0, 4, 7, 12, 7, 12].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.17, 'triangle', 0.045, 1, i * 0.09)),
+    over: () => [7, 4, 0, -5].forEach((s, i) => tone(392 * Math.pow(2, s / 12), 0.24, 'triangle', 0.05, 1, i * 0.13)),
+  };
+
+  // ——— The railway: a tree of rails on a grid, from the tunnel to the stations ———
+  // the grid is always longer along `a`; on tall screens it is drawn turned (flip), so the map survives a rotation
+  const DIR = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  const stationsFor = (n) => Math.min(8, 3 + Math.floor(n / 2));
+  const gridFor = (k) => k <= 3 ? [7, 4] : k <= 4 ? [8, 5] : k <= 6 ? [9, 5] : [10, 6];
+  function buildMap(K) {
+    const [A, B] = gridFor(K);
+    for (let tries = 0; tries < 4000; tries++) {
+      const at = new Map(), key = (a, b) => a * 100 + b;
+      const rb = Math.floor(rnd(0.5, B - 0.5));
+      // the cells beside the tunnel stay empty: the board with the next train stands there
+      const free = (a, b) => a >= 0 && b >= 0 && a < A && b < B && !(a === 0 && Math.abs(b - rb) === 1) && !at.has(key(a, b));
+      const around = (a, b) => DIR.reduce((s, [x, y]) => s + (at.has(key(a + x, b + y)) ? 1 : 0), 0);
+      const add = (a, b, din, par) => { const c = { a, b, din, outs: [], next: [], par, st: -1, cur: 0, dep: par ? par.dep + 1 : 0, ice: false, t: 9, n: 0 }; at.set(key(a, b), c); return c; };
+      // a wandering line of rails of `len` cells; returns the cells or null when it runs into something
+      function walk(from, d, len, bias) {
+        const out = []; let c = from, dir = d;
+        for (let k = 0; k < len; k++) {
+          const a = c.a + DIR[dir][0], b = c.b + DIR[dir][1];
+          if (!free(a, b)) { for (const o of out) at.delete(key(o.a, o.b)); return null; }
+          const n = add(a, b, dir, c); out.push(n); n.via = dir; c = n;
+          if (k === len - 1) break;
+          const opts = [0, 1, 2, 3].filter((q) => q !== (dir + 2) % 4 && free(a + DIR[q][0], b + DIR[q][1]));
+          if (!opts.length) { for (const o of out) at.delete(key(o.a, o.b)); return null; }
+          let sum = 0; const w = opts.map((q) => { const v = (q === dir ? 1.6 : 1) * (q === 0 ? bias : q === 2 ? 0.5 : 1) / (1 + around(a + DIR[q][0], b + DIR[q][1])); sum += v; return v; });
+          let x = Math.random() * sum; dir = opts[0]; for (let i = 0; i < opts.length; i++) { x -= w[i]; if (x <= 0) { dir = opts[i]; break; } }
+        }
+        let p = from; for (const o of out) { p.outs.push(o.via); p.next.push(o); p = o; }
+        return out;
+      }
+      const root = add(0, rb, 0, null);
+      const trunk = walk(root, 0, A - 1 + Math.floor(Math.random() * 3), 2.2); if (!trunk) continue;
+      const ends = [trunk[trunk.length - 1]]; let fail = 0;
+      while (ends.length < K && fail < 60) {
+        const cells = [...at.values()].filter((c) => c.dep >= 3 && c.outs.length === 1 && c.par.outs.length === 1 && c.next[0].outs.length === 1);
+        if (!cells.length) break;
+        const c = pick(cells), dirs = [0, 1, 2, 3].filter((d) => d !== (c.din + 2) % 4 && d !== c.outs[0] && free(c.a + DIR[d][0], c.b + DIR[d][1]));
+        if (!dirs.length) { fail++; continue; }
+        const br = walk(c, pick(dirs), 2 + Math.floor(Math.random() * 4), 1); if (!br) { fail++; continue; }
+        ends.push(br[br.length - 1]);
+      }
+      if (ends.length < K) continue;
+      const cells = [...at.values()], sw = cells.filter((c) => c.outs.length === 2).sort((p, q) => p.dep - q.dep || p.b - q.b);
+      if (sw.some((s) => s.dep > 12)) continue;
+      sw.forEach((s, i) => { s.n = i + 1; s.cur = Math.random() < 0.5 ? 1 : 0; });
+      const ids = COL.map((_, i) => i).slice(0, K); for (let i = K - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+      ends.forEach((e, i) => { e.st = ids[i]; e.hop = 0; e.bad = 0; });
+      return { A, B, K, root, cells, sw, ends, first: sw[0].dep, seed: Math.random() * 1000, has: (a, b) => at.has(key(a, b)) };
+    }
+    return null;
+  }
+  // which way a switch must look for a train of this colour (-1 — the station isn't behind it)
+  const leads = (c, st) => c.st === st || c.next.some((n) => leads(n, st));
+  const wantOf = (s, st) => s.next.findIndex((n) => leads(n, st));
+  // the point on the rails inside one cell: t 0 — the way in, 1 — the way out
+  function cellPos(c, dout, t) {
+    const i = DIR[c.din], o = DIR[dout];
+    if (c.din === dout) return [c.a + i[0] * (t - 0.5), c.b + i[1] * (t - 0.5)];
+    const q = t * Math.PI / 2, u = Math.cos(q) * 0.5, v = Math.sin(q) * 0.5;
+    return [c.a - i[0] * 0.5 + o[0] * 0.5 - o[0] * u + i[0] * v, c.b - i[1] * 0.5 + o[1] * 0.5 - o[1] * u + i[1] * v];
+  }
+  function trainPos(tr, s) { const i = clamp(Math.floor(s), 0, tr.way.length - 1), w = tr.way[i]; return cellPos(w.c, w.o, clamp(s - i, 0, 1)); }
+
+  // ——— One shift: a map, a list of trains, the stations waiting ———
+  const speed = () => Math.min(2.1, 1.02 + 0.085 * shift);
+  const trainsIn = (n) => Math.min(24, 6 + n * 2);
+  const WAG = 0.58;
+  function startShift(n) {
+    shift = n; map = buildMap(stationsFor(n)); trains = []; smoke = []; errors = 0; phase = 'intro'; pt = 0; gap = 0; iceT = rnd(4, 7);
+    queue = []; let last = -1, rep = 0;
+    for (let k = 0; k < trainsIn(n); k++) {
+      let c; do c = Math.floor(Math.random() * map.K); while (c === last && rep >= 1); rep = c === last ? rep + 1 : 0; last = c;
+      queue.push({ col: c, gold: n >= 2 && k % 6 === 4, snow: n >= 3 && k > 0 && Math.random() < 0.22, wag: 1 + (Math.random() < 0.6 ? 1 : 0) });
+    }
+    layout();
+    const K = map.K, grown = n > 1 && stationsFor(n) > stationsFor(n - 1);
+    say(`Смена ${n}`, '#ffffff', n === 1 ? 'нажимай на стрелки — веди поезда по цветам' : n === 3 ? 'осторожно: паровозы в снегу!' : n === 4 ? 'мороз: стрелки замерзают — сбей лёд' : grown ? `станций теперь ${K}` : 'поезда быстрее');
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function reset() { state = 'play'; score = 0; served = 0; combo = 0; hearts = 3; pops = []; sparks = []; flash = 0; shake = 0; seen = {}; startShift(1); }
+  function toggle(s) {
+    if (state !== 'play' || !s) return;
+    if (s.ice) { s.ice = false; s.t = 0; sfx.ice(); burst(s.a, s.b, ['#dff4ff', '#a8dcff', '#ffffff'], 14); return; }
+    s.cur = 1 - s.cur; s.t = 0; sfx.click();
+  }
+  function burst(a, b, cols, n) { for (let k = 0; k < n; k++) { const q = rnd(0, 6.28), v = rnd(0.6, 2.4); sparks.push({ a, b, va: Math.cos(q) * v, vb: Math.sin(q) * v, t: 0, life: rnd(0.4, 0.8), c: pick(cols) }); } }
+  function arrive(tr) {
+    const e = tr.way[tr.way.length - 1].c; tr.in = true;
+    if (e.st === tr.col) {
+      combo++; served++; e.hop = 1;
+      const pts = 10 + Math.min(combo - 1, 10) * 2 + (tr.gold ? 50 : 0); score += pts;
+      pops.push({ a: e.a, b: e.b, text: `+${pts}`, c: tr.gold ? '#ffd23f' : '#5df2a5', t: 0 });
+      burst(e.a, e.b, [COL[tr.col].c, '#ffffff', '#ffd23f'], tr.gold ? 24 : 10); if (tr.gold) sfx.gold(); else sfx.good(combo);
+    } else {
+      combo = 0; hearts--; errors++; e.bad = 1; flash = 1; shake = 1; sfx.bad();
+      pops.push({ a: e.a, b: e.b, text: '−❤', c: '#ff6b78', t: 0 });
+      if (hearts <= 0) { setTimeout(end, 900); } else say('Не та станция!', '#ff8a94', 'смотри на цвет и знак на паровозе');
+    }
+  }
+  function end() {
+    if (state !== 'play') return;
+    state = 'over'; sfx.over();
+    const run = { new_score: score, new_trains: served }, record = score > best;
+    if (record) { best = score; store.set('parovoziki-best', best); runs.score = run; setTimeout(() => FX.record(), 400); }
+    if (served > bestTrains) { bestTrains = served; store.set('parovoziki-best-trains', bestTrains); runs.trains = run; }
+    store.set('parovoziki-runs', JSON.stringify(runs));
+    lb.submit(run);
+    $('final').textContent = score;
+    $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('trainsOver').textContent = served; $('shiftOver').textContent = shift;
+    showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 600);
+  }
+
+  let chugT = 0;
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    for (const p of sparks) { p.t += dt; p.a += p.va * dt; p.b += p.vb * dt; p.va *= 1 - 2 * dt; p.vb *= 1 - 2 * dt; } sparks = sparks.filter((p) => p.t < p.life);
+    for (const p of smoke) p.t += dt; smoke = smoke.filter((p) => p.t < 1.1);
+    flash = Math.max(0, flash - dt * 2); shake = Math.max(0, shake - dt * 3);
+    if (!map) return;
+    for (const s of map.sw) s.t += dt;
+    for (const e of map.ends) { e.hop = Math.max(0, e.hop - dt * 2.2); e.bad = Math.max(0, e.bad - dt * 1.4); }
+    if (state !== 'play' || hearts <= 0) return;
+    pt += dt;
+    if (phase === 'intro') { if (pt > 1.5) { phase = 'run'; pt = 0; } return; }
+    if (phase === 'done') { if (pt > 2.3) startShift(shift + 1); return; }
+    const v = speed();
+    gap -= dt;
+    if (queue.length && gap <= 0) {
+      const q = queue.shift(); trains.push({ ...q, s: 0.5, way: [{ c: map.root, o: map.root.outs[0] }], in: false, show: !q.snow, puff: 0 });
+      // trains run at one speed, so a gap longer than a train is enough for them never to touch
+      gap = Math.max(2.35 / v, Math.max(1.3, 3.3 - 0.19 * shift) * rnd(0.85, 1.2)); sfx.whistle();
+      if (q.snow && !seen.snow) { seen.snow = 1; say('Паровоз в снегу!', '#cfe6ff', 'цвет видно, когда снег осыплется'); }
+      if (q.gold && !seen.gold) { seen.gold = 1; say('Золотой поезд!', '#ffd23f', 'довези — и +50 очков'); }
+    }
+    for (const tr of trains) {
+      tr.s += v * dt; tr.puff -= dt;
+      while (!tr.in && Math.floor(tr.s) >= tr.way.length) { const w = tr.way[tr.way.length - 1], k = w.c.outs.indexOf(w.o), c = w.c.next[k]; tr.way.push({ c, o: c.st >= 0 ? c.din : c.outs[c.outs.length === 2 ? c.cur : 0] }); }
+      const last = tr.way[tr.way.length - 1].c;
+      if (!tr.in && last.st >= 0 && tr.s >= tr.way.length - 0.5) arrive(tr);
+      if (!tr.show && tr.s > map.first - 1.3) { tr.show = true; const [a, b] = trainPos(tr, tr.s); burst(a, b, ['#ffffff', '#dfe9ff'], 16); noise(0.2, 0.12, 900); }
+      if (tr.puff <= 0 && !tr.in && tr.s > 0.9) { tr.puff = 0.17; const [a, b] = trainPos(tr, tr.s + 0.16); smoke.push({ a, b, t: 0, k: Math.random() * 6 }); }
+    }
+    trains = trains.filter((tr) => !(tr.in && tr.s - WAG * tr.wag > tr.way.length - 0.4));
+    chugT -= dt * v; if (chugT <= 0 && trains.length) { chugT = 0.3; sfx.chug(); }
+    // frost: now and then a switch no train is close to freezes over
+    if (shift >= 4) {
+      iceT -= dt;
+      if (iceT <= 0) {
+        iceT = rnd(3.5, 7) * Math.max(0.55, 1 - shift * 0.03);
+        const near = (s) => trains.some((tr) => !tr.in && tr.way.length - 1 <= s.dep && s.dep - tr.s < 2.6 && leads(tr.way[tr.way.length - 1].c, firstSt(s)));
+        const c = map.sw.filter((s) => !s.ice && !near(s));
+        if (c.length && map.sw.filter((s) => s.ice).length < (shift >= 8 ? 2 : 1)) { const s = pick(c); s.ice = true; s.t = 0; sfx.freeze(); }
+      }
+    }
+    if (!queue.length && !trains.length) {
+      phase = 'done'; pt = 0;
+      const bonus = 50 + shift * 10 + (errors ? 0 : 50); score += bonus;
+      const back = !errors && hearts < 3; if (back) hearts++;
+      say(errors ? 'Смена окончена!' : 'Смена без ошибок!', errors ? '#ffd23f' : '#5df2a5', back ? `+${bonus} и сердечко` : `+${bonus}`);
+      sfx.shift(); for (const s of map.sw) s.ice = false; for (const e of map.ends) e.hop = 1;
+      if (!errors && shift % 3 === 0) FX.win();
+    }
+  }
+  const firstSt = (c) => (c.st >= 0 ? c.st : firstSt(c.next[0]));
+
+  // ——— 3D ———
+  // the grid lies on the ground: a cell is one unit, x to the right, z towards the camera; on tall screens the grid is turned (flip), as in 2D
+  const ov = $('ov'), g = ov.getContext('2d');
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Сыграй в обычные Паровозики.</p><a class="play" style="text-decoration:none;display:block" href="../../parovoziki/">Обычные Паровозики ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.3, 300);
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+  scene.background = new THREE.Color('#c4d1f2'); scene.fog = new THREE.Fog('#c4d1f2', 26, 70);
+  scene.add(new THREE.HemisphereLight('#ffffff', '#9aa8d8', 0.72));
+  const sun = new THREE.DirectionalLight('#fff2dc', 0.62); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.02;
+  Object.assign(sun.shadow.camera, { left: -10, right: 10, top: 10, bottom: -10, near: 1, far: 50 }); sun.position.set(-7, 16, 9); scene.add(sun, sun.target);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra }), B = (color, extra) => new THREE.MeshBasicMaterial({ color, ...extra });
+  const sphG = new THREE.SphereGeometry(1, 16, 12), boxG = new THREE.BoxGeometry(1, 1, 1), cylG = new THREE.CylinderGeometry(1, 1, 1, 18), coneG = new THREE.ConeGeometry(1, 1, 12), torG = new THREE.TorusGeometry(1, 0.08, 8, 32);
+  const roofG = (() => { const s = new THREE.Shape(); s.moveTo(-0.5, 0); s.lineTo(0.5, 0); s.lineTo(0, 0.5); s.closePath(); const q = new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false }); q.translate(0, 0, -0.5); return q; })();
+  const arrowG = (() => { const s = new THREE.Shape(); s.moveTo(0.72, 0); s.lineTo(0.08, -0.55); s.lineTo(0.08, -0.2); s.lineTo(-0.62, -0.2); s.lineTo(-0.62, 0.2); s.lineTo(0.08, 0.2); s.lineTo(0.08, 0.55); s.closePath(); const q = new THREE.ExtrudeGeometry(s, { depth: 0.12, bevelEnabled: false }); q.rotateX(Math.PI / 2); return q; })();
+  const C = {
+    snow: M('#f6f8ff'), white: M('#ffffff'), wood: M('#7b5233'), dwood: M('#5a3a24'), rail: M('#4a5370'), railOff: M('#9aa3c0'), bed: M('#dfe5f6'), dark: M('#2b3048'), metal: M('#5a6284'),
+    lamp: B('#fff3b0'), win: B('#ffc94d'), wall: M('#f4e3c6'), door: M('#3a2a3c'), rock: M('#7d84a0'), hole: B('#10142c'), disc: M('#1d1e31'), yellow: M('#ffd23f', { emissive: '#3a2a00' }),
+    ice: new THREE.MeshLambertMaterial({ color: '#bfe8ff', transparent: true, opacity: 0.78, emissive: '#204060' }), glow: B('#ffd23f', { transparent: true, opacity: 0.45, depthWrite: false }), pond: M('#8ec4ea'),
+    teach: B('#ff5a3c', { transparent: true, opacity: 0.9, depthWrite: false }), halo: B('#fff2b0', { transparent: true, opacity: 0.5, depthWrite: false }),
+  };
+  const colM = COL.map((q) => ({ c: M(q.c), d: M(q.d) }));
+  const P = (geo, m, sx, sy, sz, x, y, z, rx0 = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(geo, m); o.scale.set(sx, sy, sz); o.position.set(x, y, z); o.rotation.set(rx0, ry, rz); o.castShadow = true; o.receiveShadow = true; return o; };
+  const group = (...c) => { const q = new THREE.Group(); if (c.length) q.add(...c); return q; };
+
+  // a sign (the colour's shape) as a picture, for sprites
+  function signShape(c, kind, x, y, r) {
+    c.beginPath();
+    if (kind === 'circle') c.arc(x, y, r * 0.8, 0, 7);
+    else if (kind === 'square') c.rect(x - r * 0.7, y - r * 0.7, r * 1.4, r * 1.4);
+    else if (kind === 'triangle') { c.moveTo(x, y - r * 0.95); c.lineTo(x + r * 0.95, y + r * 0.7); c.lineTo(x - r * 0.95, y + r * 0.7); }
+    else if (kind === 'diamond') { c.moveTo(x, y - r); c.lineTo(x + r * 0.8, y); c.lineTo(x, y + r); c.lineTo(x - r * 0.8, y); }
+    else if (kind === 'cross') { const q = r * 0.32; c.rect(x - q, y - r * 0.9, q * 2, r * 1.8); c.rect(x - r * 0.9, y - q, r * 1.8, q * 2); }
+    else if (kind === 'star') for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, q = k % 2 ? r * 0.46 : r; c.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); }
+    else if (kind === 'moon') { c.arc(x, y, r * 0.9, 0.9, 5.4); c.arc(x + r * 0.42, y, r * 0.72, 4.9, 1.4, true); }
+    else { c.moveTo(x, y + r * 0.85); c.bezierCurveTo(x - r * 1.7, y - r * 0.2, x - r * 0.7, y - r * 1.2, x, y - r * 0.35); c.bezierCurveTo(x + r * 0.7, y - r * 1.2, x + r * 1.7, y - r * 0.2, x, y + r * 0.85); }
+    c.closePath(); c.fill();
+  }
+  const rrc = (c, x, y, w, h, r) => { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); };
+  const texCache = {};
+  // kind: 'board' (the plate over the tunnel), 'roof' (the station's plate), 'engine' (a small round badge)
+  function signTex(col, kind, snow, gold) {
+    const key = `${col}/${kind}/${snow ? 1 : 0}/${gold ? 1 : 0}`; if (texCache[key]) return texCache[key];
+    const q = COL[col] || COL[0];
+    const t = canvasTex(128, 128, (c, w, h) => {
+      if (kind === 'engine') { c.fillStyle = '#ffffff'; c.beginPath(); c.arc(64, 64, 58, 0, 7); c.fill(); c.fillStyle = q.c; c.beginPath(); c.arc(64, 64, 50, 0, 7); c.fill(); c.fillStyle = '#ffffff'; signShape(c, q.s, 64, 64, 30); return; }
+      c.fillStyle = gold ? '#ffd23f' : kind === 'roof' ? q.d : '#1d1e31'; rrc(c, 4, 4, 120, 120, 26); c.fill();
+      c.fillStyle = snow ? '#eef4ff' : q.c; rrc(c, 14, 14, 100, 100, 20); c.fill();
+      if (snow) { c.fillStyle = '#1d2a55'; c.font = '800 76px Manrope, system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('?', 64, 70); }
+      else { c.fillStyle = '#ffffff'; signShape(c, q.s, 64, 64, 34); }
+    });
+    return (texCache[key] = t);
+  }
+  const sprite = (tex, s) => { const o = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false })); o.scale.set(s, s, 1); return o; };
+  const crossTex = canvasTex(128, 128, (c) => { c.strokeStyle = '#ffffff'; c.lineWidth = 30; c.lineCap = 'round'; c.beginPath(); c.moveTo(30, 30); c.lineTo(98, 98); c.moveTo(98, 30); c.lineTo(30, 98); c.stroke(); c.strokeStyle = '#e0203a'; c.lineWidth = 18; c.stroke(); });
+
+  // ——— The land ———
+  const snowTex = canvasTex(256, 256, (c, w, h) => { c.fillStyle = '#eef2ff'; c.fillRect(0, 0, w, h); for (let k = 0; k < 26; k++) { c.fillStyle = k % 2 ? '#e0e6fa' : '#f8faff'; c.beginPath(); c.ellipse(30 + hash(k) * 196, 24 + hash(k * 3) * 208, 10 + hash(k * 5) * 18, 5 + hash(k * 9) * 8, 0, 0, 7); c.fill(); } for (let k = 0; k < 120; k++) { c.fillStyle = k % 3 ? '#ffffff' : '#cdd6f0'; c.fillRect(hash(k) * w, hash(k * 7) * h, 2, 2); } });
+  snowTex.wrapS = snowTex.wrapT = THREE.RepeatWrapping; snowTex.repeat.set(30, 30);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), M('#ffffff', { map: snowTex })); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  const inst = (geo, mat, n, shadow = true) => { const m = new THREE.InstancedMesh(geo, mat, n); m.count = 0; m.frustumCulled = false; m.castShadow = shadow; m.receiveShadow = true; scene.add(m); return m; };
+  // rails: the snow bed, the sleepers, the two steel lines; a switch's ways have their own, the open one glows
+  const BED = inst(boxG, C.bed, 1400, false), SLEEP = inst(boxG, C.wood, 1200), RAIL = inst(boxG, C.rail, 2600);
+  const SW_ON = inst(boxG, C.rail, 500), SW_OFF = inst(boxG, C.railOff, 500, false), SW_GLOW = inst(boxG, C.glow, 300, false), SW_SLEEP = inst(boxG, C.wood, 300);
+  const FN = 420, FIR = [[cylG, C.dwood, 0.07, 0.3, 0.07, 0.15], [coneG, M('#225648'), 0.42, 0.5, 0.42, 0.45], [coneG, M('#2b6a58'), 0.33, 0.44, 0.33, 0.72], [coneG, M('#357c62'), 0.22, 0.36, 0.22, 0.97], [coneG, C.snow, 0.26, 0.2, 0.26, 0.6], [coneG, C.snow, 0.2, 0.18, 0.2, 0.86], [coneG, C.snow, 0.12, 0.22, 0.12, 1.08]].map(([geo, m, sx, sy, sz, y]) => ({ m: inst(geo, m, FN), sx, sy, sz, y }));
+  const DRIFT = inst(sphG, C.snow, 200);
+  const O = new THREE.Object3D();
+  function setI(m, i, x, y, z, ry, sx, sy, sz) { O.position.set(x, y, z); O.rotation.set(0, ry, 0); O.scale.set(sx, sy, sz); O.updateMatrix(); m.setMatrixAt(i, O.matrix); }
+  const WX = (a, b) => (flip ? b - (map.B - 1) / 2 : a - (map.A - 1) / 2), WZ = (a, b) => (flip ? a - (map.A - 1) / 2 : b - (map.B - 1) / 2);
+  const W3 = (a, b) => [WX(a, b), WZ(a, b)];
+  // the angle a thing turned along (dx, dz) needs, for one built along +x
+  const yaw = (dx, dz) => Math.atan2(-dz, dx);
+  const dirYaw = (d) => { const [x0, z0] = W3(0, 0), [x1, z1] = W3(DIR[d][0], DIR[d][1]); return yaw(x1 - x0, z1 - z0); };
+  // the line of a rail through a cell, in world units
+  function railPts(cell, dout) {
+    const half = cell.st >= 0 ? 0.5 : 1, from = cell === map.root ? 0.2 : 0, n = 10, pts = [];
+    for (let k = 0; k <= n; k++) { const t = from + (half - from) * k / n; pts.push(W3(...cellPos(cell, dout, t))); }
+    const nor = pts.map((p, k) => { const q = pts[Math.min(n, k + 1)], o = pts[Math.max(0, k - 1)], dx = q[0] - o[0], dz = q[1] - o[1], l = Math.hypot(dx, dz) || 1; return [-dz / l, dx / l]; });
+    return { pts, nor, n, rootish: cell.st >= 0 || cell === map.root };
+  }
+  // lays one track into the instanced meshes; returns the next free indexes
+  function lay(L, idx, meshes) {
+    const { pts, nor, n } = L, [bed, sleep, rail, glow] = meshes;
+    for (let k = 0; k < n; k++) {
+      const p = pts[k], q = pts[k + 1], dx = q[0] - p[0], dz = q[1] - p[1], len = Math.hypot(dx, dz), ry = yaw(dx, dz), mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2;
+      if (bed) setI(bed, idx.bed++, mx, 0.012, mz, ry, len + 0.02, 0.024, 0.62);
+      if (glow) setI(glow, idx.glow++, mx, 0.03, mz, ry, len + 0.01, 0.01, 0.46);
+      if (rail) for (const sd of [-1, 1]) {
+        const a = [p[0] + nor[k][0] * 0.12 * sd, p[1] + nor[k][1] * 0.12 * sd], b = [q[0] + nor[k + 1][0] * 0.12 * sd, q[1] + nor[k + 1][1] * 0.12 * sd], ex = b[0] - a[0], ez = b[1] - a[1];
+        setI(rail, idx.rail++, (a[0] + b[0]) / 2, 0.075, (a[1] + b[1]) / 2, yaw(ex, ez), Math.hypot(ex, ez) + 0.006, 0.04, 0.035);
+      }
+    }
+    if (sleep) for (let k = L.rootish ? 3 : 1; k < n; k += 3) { const p = pts[k], q = pts[k + 1]; setI(sleep, idx.sleep++, p[0], 0.04, p[1], yaw(q[0] - p[0], q[1] - p[1]), 0.08, 0.035, 0.46); }
+  }
+  // what stands on the map: built again for a new map or when the screen turns
+  let built = null, builtFlip = null, swKey = '';
+  const decor = group(); scene.add(decor);
+  const stations = [], switches = [];
+  let tunnelG = null, board = null;
+  function buildScene() {
+    built = map; builtFlip = flip; swKey = '';
+    for (const o of [...decor.children]) decor.remove(o);
+    stations.length = 0; switches.length = 0;
+    const idx = { bed: 0, sleep: 0, rail: 0, glow: 0 };
+    for (const cell of map.cells) if (cell.outs.length < 2) lay(railPts(cell, cell.outs.length ? cell.outs[0] : cell.din), idx, [BED, SLEEP, RAIL, null]);
+    // the beds under the switches don't change
+    for (const s of map.sw) for (const d of s.outs) lay(railPts(s, d), idx, [BED, null, null, null]);
+    BED.count = idx.bed; SLEEP.count = idx.sleep; RAIL.count = idx.rail;
+    for (const m of [BED, SLEEP, RAIL]) m.instanceMatrix.needsUpdate = true;
+    // the firs, drifts, ponds and snowmen on the empty cells
+    const sd = map.seed; let f = 0, dr = 0;
+    for (let a = -4; a < map.A + 4; a++) for (let b = -4; b < map.B + 4; b++) {
+      if (map.has(a, b)) continue;
+      if (Math.abs(a - map.root.a) <= 1 && Math.abs(b - map.root.b) <= 1 && a <= 0) continue;
+      const h = hash(sd + a * 17.3 + b * 5.7), out = a < 0 || b < 0 || a >= map.A || b >= map.B;
+      const [x, z] = W3(a + (hash(sd + a * 3 + b) - 0.5) * 0.3, b + (hash(sd + a + b * 9) - 0.5) * 0.3);
+      if (h < (out ? 0.62 : 0.42)) {
+        const s = out ? 0.85 + hash(h * 9) * 0.5 : 0.52 + hash(h * 9) * 0.2; if (f < FN) { for (const p of FIR) { O.position.set(x - 0.15, p.y * s, z - 0.1); O.rotation.set(0, h * 6, 0); O.scale.set(p.sx * s, p.sy * s, p.sz * s); O.updateMatrix(); p.m.setMatrixAt(f, O.matrix); } f++; }
+        if (out && h < 0.22 && f < FN) { const s2 = s * 0.75; for (const p of FIR) { O.position.set(x + 0.22, p.y * s2, z + 0.22); O.rotation.set(0, h * 3, 0); O.scale.set(p.sx * s2, p.sy * s2, p.sz * s2); O.updateMatrix(); p.m.setMatrixAt(f, O.matrix); } f++; }
+      } else if (h < 0.6) { if (dr < 200) setI(DRIFT, dr++, x, 0, z, h * 5, 0.34, 0.14, 0.2); }
+      else if (h < 0.68) { const p = P(cylG, C.pond, 0.4, 0.02, 0.27, x, 0.01, z, 0, h * 4); p.castShadow = false; decor.add(p); }
+      else if (h < 0.76) {
+        const m = group(P(sphG, C.white, 0.19, 0.19, 0.19, 0, 0.17, 0), P(sphG, C.white, 0.14, 0.14, 0.14, 0, 0.43, 0), P(sphG, C.white, 0.1, 0.1, 0.1, 0, 0.62, 0), P(coneG, M('#f2762a'), 0.025, 0.12, 0.025, 0, 0.63, 0.12, Math.PI / 2), P(cylG, M('#1d2a55'), 0.07, 0.1, 0.07, 0, 0.76, 0), P(cylG, M('#1d2a55'), 0.11, 0.015, 0.11, 0, 0.71, 0), P(torG, M('#e5383b'), 0.11, 0.11, 0.4, 0, 0.53, 0, Math.PI / 2));
+        m.position.set(x, 0, z); m.rotation.y = (h - 0.7) * 6; decor.add(m);
+      }
+    }
+    for (const p of FIR) { p.m.count = f; p.m.instanceMatrix.needsUpdate = true; } DRIFT.count = dr; DRIFT.instanceMatrix.needsUpdate = true;
+    // the tunnel: a snowy hill with a dark mouth, the board with the next train above it
+    const r = map.root, [tx, tz] = W3(r.a, r.b);
+    // the mouth is a dark plate just in front of the hill: an engine coming out pokes through it
+    tunnelG = group(P(sphG, C.rock, 1.0, 0.85, 1.05, -1.0, 0, 0), P(sphG, C.snow, 0.9, 0.46, 0.95, -1.05, 0.5, 0), P(sphG, C.snow, 0.45, 0.25, 0.5, -0.75, 0.78, 0.25), P(boxG, C.hole, 0.02, 0.4, 0.44, 0.005, 0.2, 0));
+    for (const s of [-1, 1]) tunnelG.add(P(boxG, C.wood, 0.1, 0.46, 0.08, 0.02, 0.23, s * 0.26), P(sphG, C.snow, 0.35, 0.18, 0.3, -0.25, 0.03, s * 0.8));
+    tunnelG.add(P(boxG, C.wood, 0.1, 0.09, 0.62, 0.02, 0.46, 0), P(boxG, C.snow, 0.14, 0.06, 0.66, 0.02, 0.53, 0));
+    tunnelG.position.set(tx, 0, tz); tunnelG.rotation.y = dirYaw(0); decor.add(tunnelG);
+    board = sprite(signTex(0, 'board'), 0.62); board.position.set(tx - (flip ? 0 : 0.55), 1.45, tz - (flip ? 0.55 : 0)); decor.add(board);
+    const post = P(cylG, C.dwood, 0.035, 1.1, 0.035, board.position.x, 0.55, board.position.z); decor.add(post);
+    // the stations: a little house in the colour, its door to the rails, its sign over the roof
+    for (const e of map.ends) {
+      const q = COL[e.st], m = colM[e.st], [x, z] = W3(e.a, e.b), hg = group();
+      hg.add(P(boxG, C.wall, 0.62, 0.42, 0.72, 0, 0.21, 0), P(roofG, m.c, 0.78, 0.6, 0.86, 0, 0.42, 0, 0, Math.PI / 2), P(roofG, C.snow, 0.5, 0.36, 0.88, 0, 0.53, 0, 0, Math.PI / 2), P(boxG, C.door, 0.03, 0.3, 0.28, 0.315, 0.15, 0), P(boxG, m.d, 0.04, 0.05, 0.36, 0.32, 0.32, 0));
+      for (const s of [-1, 1]) hg.add(P(boxG, C.win, 0.02, 0.12, 0.12, 0.315, 0.22, s * 0.25), P(boxG, C.win, 0.12, 0.12, 0.02, 0.05, 0.23, s * 0.365));
+      hg.add(P(boxG, M('#8a4a3e'), 0.09, 0.22, 0.09, -0.1, 0.62, 0.22));
+      // the house stands back from the end of the line; the gate faces the train
+      const inner = group(hg); hg.position.x = -0.1;
+      inner.position.set(x, 0, z); inner.rotation.y = dirYaw((e.din + 2) % 4);
+      const halo = P(new THREE.CircleGeometry(1, 32), B('#fff2b0', { transparent: true, opacity: 0.5, depthWrite: false }), 0.7, 0.7, 0.7, x, 0.02, z, -Math.PI / 2); halo.castShadow = false;
+      const sg = sprite(signTex(e.st, 'roof'), 0.42); sg.position.set(x, 1.12, z);
+      const bad = sprite(crossTex, 0.55); bad.position.set(x, 0.55, z); bad.visible = false; bad.renderOrder = 3;
+      decor.add(inner, halo, sg, bad); stations.push({ e, inner, hg, halo, sg, bad });
+    }
+    // the switches: a dark disc with a yellow ring and an arrow along the open way
+    for (const s of map.sw) {
+      const [x, z] = W3(s.a, s.b), q = group(P(cylG, C.disc, 0.27, 0.05, 0.27, 0, 0, 0), P(torG, C.yellow, 0.27, 0.27, 0.5, 0, 0.025, 0, Math.PI / 2)), ar = P(arrowG, C.yellow, 0.24, 0.24, 0.24, 0, 0.03, 0);
+      q.add(ar); const ice = P(new THREE.IcosahedronGeometry(1, 0), C.ice, 0.38, 0.2, 0.38, 0, 0.05, 0); q.add(ice);
+      const ring = P(torG, C.teach, 0.3, 0.3, 0.3, 0, 0.03, 0, Math.PI / 2); ring.castShadow = false; q.add(ring);
+      q.position.set(x, 0.105, z); decor.add(q); switches.push({ s, q, ar, ice, ring });
+    }
+    layoutCamera();
+  }
+  // the switch rails are laid again whenever one turns
+  function laySwitches() {
+    const key = map.sw.map((s) => s.cur).join(''); if (key === swKey) return; swKey = key;
+    const on = { bed: 0, sleep: 0, rail: 0, glow: 0 }, off = { bed: 0, sleep: 0, rail: 0, glow: 0 };
+    for (const s of map.sw) { lay(railPts(s, s.outs[s.cur]), on, [null, SW_SLEEP, SW_ON, SW_GLOW]); lay(railPts(s, s.outs[1 - s.cur]), off, [null, null, SW_OFF, null]); }
+    SW_ON.count = on.rail; SW_SLEEP.count = on.sleep; SW_GLOW.count = on.glow; SW_OFF.count = off.rail;
+    for (const m of [SW_ON, SW_SLEEP, SW_GLOW, SW_OFF]) m.instanceMatrix.needsUpdate = true;
+  }
+
+  // ——— Trains ———
+  const snowM = M('#e9f0ff'), snowD = M('#b9c8ea');
+  function makeCar(tr, engine) {
+    const m = colM[tr.col], q = group(), paint = [], snowy = [];
+    const add = (o, col) => { q.add(o); if (col) paint.push([o, col]); return o; };
+    add(P(boxG, C.dark, 0.5, 0.07, 0.3, 0, 0.13, 0));
+    for (const x of engine ? [-0.16, 0.02, 0.16] : [-0.15, 0.15]) for (const s of [-1, 1]) add(P(cylG, C.metal, 0.055, 0.03, 0.055, x, 0.1, s * 0.15, Math.PI / 2));
+    if (engine) {
+      add(P(cylG, m.c, 0.11, 0.3, 0.11, 0.07, 0.27, 0, 0, 0, Math.PI / 2), 'c'); add(P(cylG, m.d, 0.115, 0.03, 0.115, 0.15, 0.27, 0, 0, 0, Math.PI / 2), 'd');
+      add(P(boxG, m.c, 0.2, 0.26, 0.3, -0.15, 0.3, 0), 'c'); add(P(boxG, m.d, 0.26, 0.04, 0.34, -0.15, 0.45, 0), 'd');
+      for (const s of [-1, 1]) add(P(boxG, C.win, 0.1, 0.08, 0.01, -0.13, 0.35, s * 0.152));
+      add(P(cylG, C.dark, 0.04, 0.14, 0.04, 0.17, 0.42, 0)); add(P(cylG, C.dark, 0.055, 0.03, 0.055, 0.17, 0.49, 0));
+      add(P(sphG, C.lamp, 0.04, 0.04, 0.04, 0.23, 0.3, 0)); add(P(coneG, C.dark, 0.1, 0.1, 0.14, 0.27, 0.12, 0, 0, 0, -Math.PI / 2));
+      if (tr.gold) add(P(boxG, C.yellow, 0.5, 0.03, 0.32, 0, 0.17, 0));
+    } else {
+      add(P(boxG, m.d, 0.46, 0.18, 0.28, 0, 0.24, 0), 'd'); add(P(boxG, m.c, 0.42, 0.04, 0.3, 0, 0.33, 0), 'c');
+      for (const [gx0, gz0, gs, c1, c2] of tr.gold ? [[-0.1, 0, 0.17, '#ffd23f', '#e5383b'], [0.1, 0, 0.17, '#ffe58a', '#e5383b']] : [[-0.1, -0.04, 0.13, '#ffffff', COL[tr.col].d], [0.08, 0.03, 0.16, '#ffe9c9', '#e5383b']]) {
+        const gift = group(P(boxG, M(c1), gs, gs, gs, 0, 0, 0), P(boxG, M(c2), gs * 0.2, gs * 1.02, gs * 1.02, 0, 0, 0), P(boxG, M(c2), gs * 1.02, gs * 1.02, gs * 0.2, 0, 0, 0)); gift.position.set(gx0, 0.35 + gs / 2, gz0); gift.rotation.y = gx0 * 3; q.add(gift); paint.push([gift, 'gift']);
+      }
+    }
+    // the snow the engine comes out in
+    for (const [x, s] of engine ? [[0.05, 0.16], [-0.15, 0.19]] : [[-0.1, 0.15], [0.1, 0.15]]) { const o = P(sphG, C.snow, s, s * 0.7, s, x, engine ? 0.46 : 0.38, 0); o.visible = false; q.add(o); snowy.push(o); }
+    const badge = engine ? sprite(signTex(tr.col, 'engine'), 0.24) : null; if (badge) { badge.renderOrder = 2; scene.add(badge); }
+    q.userData = { paint, snowy, badge, show: null, m }; scene.add(q); return q;
+  }
+  function dress(car, show) {
+    const u = car.userData; if (u.show === show) return; u.show = show;
+    for (const [o, k] of u.paint) { if (k === 'gift') o.visible = show; else o.material = show ? u.m[k] : k === 'c' ? snowM : snowD; }
+    for (const o of u.snowy) o.visible = !show;
+  }
+  const cars = new Map();
+  function showTrains() {
+    const seen = new Set();
+    for (const tr of trains) {
+      seen.add(tr); let list = cars.get(tr); if (!list) { list = []; for (let k = 0; k <= tr.wag; k++) list.push(makeCar(tr, k === 0)); cars.set(tr, list); }
+      const L = tr.way.length, end = tr.way[L - 1].c.st >= 0 ? L - 0.42 : 1e9;
+      list.forEach((car, k) => {
+        const s = tr.s - k * WAG, vis = s >= 0.42 && s <= end; car.visible = vis; if (car.userData.badge) car.userData.badge.visible = vis && tr.show; if (!vis) return;
+        const [x1, z1] = W3(...trainPos(tr, s + 0.12)), [x0, z0] = W3(...trainPos(tr, s - 0.12));
+        car.position.set((x0 + x1) / 2, Math.abs(Math.sin(time * 18 + k)) * 0.006, (z0 + z1) / 2); car.rotation.y = yaw(x1 - x0, z1 - z0); dress(car, tr.show);
+        if (car.userData.badge) car.userData.badge.position.set(car.position.x, 0.72, car.position.z);
+      });
+    }
+    for (const [tr, list] of cars) if (!seen.has(tr)) { for (const c of list) { scene.remove(c); if (c.userData.badge) scene.remove(c.userData.badge); } cars.delete(tr); }
+  }
+  // smoke and sparks
+  const puffT = canvasTex(64, 64, (c) => { const q = c.createRadialGradient(32, 32, 0, 32, 32, 32); q.addColorStop(0, '#ffffff'); q.addColorStop(0.6, '#ffffffc0'); q.addColorStop(1, '#ffffff00'); c.fillStyle = q; c.fillRect(0, 0, 64, 64); });
+  const smokeS = []; for (let k = 0; k < 90; k++) { const o = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffT, transparent: true, depthWrite: false })); o.visible = false; scene.add(o); smokeS.push(o); }
+  const SPN = 300, spPos = new Float32Array(SPN * 3), spCol = new Float32Array(SPN * 3), spGeo = new THREE.BufferGeometry(); spGeo.setAttribute('position', new THREE.BufferAttribute(spPos, 3)); spGeo.setAttribute('color', new THREE.BufferAttribute(spCol, 3));
+  const sparkP = new THREE.Points(spGeo, new THREE.PointsMaterial({ size: 0.11, vertexColors: true, map: puffT, transparent: true, depthWrite: false })); sparkP.frustumCulled = false; scene.add(sparkP);
+  const NF = 420, fPos = new Float32Array(NF * 3), fGeo = new THREE.BufferGeometry(); fGeo.setAttribute('position', new THREE.BufferAttribute(fPos, 3));
+  const flakes = new THREE.Points(fGeo, new THREE.PointsMaterial({ map: puffT, size: 0.09, transparent: true, depthWrite: false })); flakes.frustumCulled = false; scene.add(flakes);
+  const tmpC = new THREE.Color();
+
+  // ——— The camera: the whole map fits between the score at the top and the bottom edge ———
+  let span = 10;
+  function layoutCamera() {
+    if (!map || !W) return;
+    const nx = flip ? map.B : map.A, nz = flip ? map.A : map.B, top = W < 560 ? 132 : 78, bottom = W < 560 ? 60 : 40;
+    const el = (flip ? 62 : 56) * Math.PI / 180, cx = flip ? 0 : -0.25, cz = 0.05;
+    const hx = nx / 2 + (flip ? 0.25 : 0.7), hz = nz / 2 + 0.55;
+    camera.aspect = W / H; camera.clearViewOffset();
+    // the middle of the free area is where the map's middle should be
+    camera.setViewOffset(W, H, 0, (H / 2) - (top + (H - bottom)) / 2, W, H); camera.updateProjectionMatrix();
+    const V = new THREE.Vector3(), fits = (d) => {
+      camera.position.set(cx, Math.sin(el) * d, cz + Math.cos(el) * d); camera.lookAt(cx, 0, cz); camera.updateMatrixWorld();
+      for (const [x, y, z] of [[-hx, 0, -hz], [hx, 0, -hz], [-hx, 0, hz], [hx, 0, hz], [-hx, 1.2, -hz], [hx, 1.2, -hz]]) {
+        V.set(cx + x, y, cz + z).project(camera); const sx = (V.x + 1) / 2 * W, sy = (1 - V.y) / 2 * H;
+        if (sx < 10 || sx > W - 10 || sy < top || sy > H - bottom) return false;
+      }
+      return true;
+    };
+    let lo = 2, hi = 120; for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (fits(m)) hi = m; else lo = m; }
+    fits(hi); span = hi;
+    const sz = Math.max(nx, nz) / 2 + 3; Object.assign(sun.shadow.camera, { left: -sz, right: sz, top: sz, bottom: -sz }); sun.shadow.camera.updateProjectionMatrix();
+    scene.fog.near = hi * 1.1; scene.fog.far = hi * 2.6;
+  }
+  function layout() { flip = H > W; if (map && (built !== map || builtFlip !== flip)) buildScene(); else layoutCamera(); }
+  const V = new THREE.Vector3();
+  const scr = (a, b, y = 0) => { const [x, z] = W3(a, b); V.set(x, y, z).project(camera); return [(V.x + 1) / 2 * W, (1 - V.y) / 2 * H]; };
+  // pixels per cell near the middle of the map, for the overlay
+  const cellPx = () => { const [x0] = scr(map.A / 2, map.B / 2), [x1] = scr(map.A / 2 + (flip ? 0 : 1), map.B / 2 + (flip ? 1 : 0)); return Math.abs(x1 - x0) || 40; };
+
+  const keysHint = window.matchMedia && matchMedia('(pointer: fine)').matches;
+  // the first shift points at the switch the leading train still needs turned
+  function teachSwitch() {
+    if (shift !== 1 || served >= 4) return null;
+    for (const tr of trains) { if (tr.in) continue; let c = tr.way[tr.way.length - 1].c; while (c.st < 0) { c = c.next.length === 2 ? c.next[Math.max(0, wantOf(c, tr.col))] : c.next[0]; if (c.next.length === 2) { const w = wantOf(c, tr.col); if (w < 0) break; if (w !== c.cur) return c; } } }
+    return null;
+  }
+  let lastDraw = 0, boardKey = '';
+  function draw() {
+    const dt = clamp(time - lastDraw, 0, 0.05); lastDraw = time;
+    if (map && (built !== map || builtFlip !== flip)) buildScene();
+    if (map) {
+      laySwitches();
+      const teach = teachSwitch();
+      for (const w of switches) {
+        const s = w.s, k = clamp(1 - s.t * 4, 0, 1), [x0, z0] = W3(s.a, s.b), [x1, z1] = W3(s.a + DIR[s.outs[s.cur]][0], s.b + DIR[s.outs[s.cur]][1]);
+        w.ar.rotation.y = yaw(x1 - x0, z1 - z0); w.q.scale.setScalar(1 + k * 0.22); w.q.position.y = 0.105 + k * 0.08;
+        w.ice.visible = s.ice; if (s.ice) { const z = clamp(s.t * 4, 0, 1); w.ice.scale.set(0.38 * z, 0.22 * z, 0.38 * z); w.ice.rotation.y = s.t * 0.3; }
+        w.ring.visible = s === teach; if (w.ring.visible) { const q = (time * 1.6) % 1; w.ring.scale.setScalar(0.33 + q * 0.3); w.ring.material.opacity = 1 - q; }
+      }
+      for (const st of stations) {
+        const e = st.e; st.hg.position.y = Math.abs(Math.sin(e.hop * Math.PI)) * 0.14; st.hg.position.z = e.bad ? Math.sin(time * 50) * 0.04 * e.bad : 0;
+        st.halo.visible = e.hop > 0; st.halo.material.opacity = e.hop * 0.6; st.bad.visible = e.bad > 0; st.bad.material.opacity = Math.min(1, e.bad * 2);
+        st.sg.position.y = 1.12 + st.hg.position.y + Math.sin(time * 2 + e.a) * 0.03;
+      }
+      // the board over the tunnel shows the next train
+      const q = queue[0], bk = q && state === 'play' ? `${q.col}/${q.snow}/${q.gold}` : '';
+      if (bk !== boardKey) { boardKey = bk; board.visible = !!bk; if (bk) board.material.map = signTex(q.col, 'board', q.snow, q.gold), board.material.needsUpdate = true; }
+      const soon = q && gap < 0.8 && phase === 'run' ? 1 + Math.sin(time * 14) * 0.08 : 1; board.scale.set(0.62 * soon, 0.62 * soon, 1);
+    }
+    showTrains();
+    let n = 0;
+    for (const o of smokeS) o.visible = false;
+    for (const p of smoke) { if (n >= smokeS.length) break; const o = smokeS[n++], [x, z] = W3(p.a, p.b); o.visible = true; o.position.set(x + Math.sin(p.k + p.t * 3) * 0.06, 0.55 + p.t * 0.75, z); const s = 0.14 + p.t * 0.32; o.scale.set(s, s, 1); o.material.opacity = 0.75 * (1 - p.t / 1.1); }
+    n = 0; for (const p of sparks) { if (n >= SPN) break; const [x, z] = W3(p.a, p.b); spPos.set([x, 0.3 + Math.sin(Math.PI * p.t / p.life) * 0.4, z], n * 3); tmpC.set(p.c); spCol.set([tmpC.r, tmpC.g, tmpC.b], n * 3); n++; }
+    spGeo.setDrawRange(0, n); spGeo.attributes.position.needsUpdate = spGeo.attributes.color.needsUpdate = true;
+    const R = span * 0.45; for (let i = 0; i < NF; i++) { fPos[i * 3] = hash(i) * R * 2 - R + Math.sin(time * 0.8 + i) * 0.2; fPos[i * 3 + 1] = ((hash(i * 3) * 9 - time * (0.6 + (i % 4) * 0.15)) % 9 + 9) % 9; fPos[i * 3 + 2] = hash(i * 7) * R * 2 - R; } fGeo.attributes.position.needsUpdate = true;
+    renderer.render(scene, camera);
+    // the overlay: shake as a flash, numbers on the switches, the score
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (shake) cv.style.transform = `translate(${(Math.random() - 0.5) * 8 * shake}px, ${(Math.random() - 0.5) * 8 * shake}px)`; else if (cv.style.transform) cv.style.transform = '';
+    if (flash > 0) { g.fillStyle = `rgba(255, 70, 90, ${flash * 0.25})`; g.fillRect(0, 0, W, H); }
+    if (!map) return;
+    const cp = cellPx();
+    if (keysHint) for (const s of map.sw) { const [x, y] = scr(s.a, s.b, 0.15), r = cp * 0.27, nx = x - r * 0.95, ny = y - r * 0.95; g.fillStyle = '#ffffff'; g.beginPath(); g.arc(nx, ny, Math.max(8, cp * 0.11), 0, 7); g.fill(); g.fillStyle = '#1d1e31'; g.font = `800 ${Math.round(Math.max(10, cp * 0.16))}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s.n, nx, ny + 1); }
+    if (state === 'start') return;
+    const put = (text, x, y, size, color, lw = 6) => { g.font = `800 ${size}px Manrope, system-ui`; g.lineWidth = lw; g.strokeStyle = '#1d1430'; g.strokeText(text, x, y); g.fillStyle = color; g.fillText(text, x, y); };
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    const ty = W < 560 ? 92 : 40;
+    put(String(score), W / 2, ty, 30, '#ffffff');
+    const left = queue.length + trains.filter((t) => !t.in).length;
+    put(`${'❤'.repeat(Math.max(0, hearts))}${'♡'.repeat(Math.max(0, 3 - hearts))} · Смена ${shift} · 🚂 ещё ${left}${combo > 1 ? ` · ×${combo}` : ''}`, W / 2, ty + 23, 15, '#ffd0d8', 4);
+    for (const p of pops) { const [x, y] = scr(p.a, p.b, 1.2); g.globalAlpha = 1 - p.t / 1.2; put(p.text, x, y - p.t * 36, 24, p.c, 5); } g.globalAlpha = 1;
+    if (msg && msg.t < 2.2) {
+      const a = Math.min(1, (2.2 - msg.t) * 3), my = H * 0.5; g.globalAlpha = a;
+      const big = phase !== 'run'; const y = big ? my : H - (W < 560 ? 52 : 40);
+      put(msg.text, W / 2, y, big ? 38 : 24, msg.color, 7); if (msg.sub) put(msg.sub, W / 2, y + (big ? 28 : 21), big ? 17 : 14, '#ffffff', 5); g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; layout(); }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('trainsStart').textContent = $('trainsBestOver').textContent = bestTrains; }
+
+  const lb = FreasyLeaderboard({
+    key: 'parovoziki',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну игру: поезда подряд без ошибок дают всё больше.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'trains', title: 'Поезда', column: 'best_trains', order: 'desc', note: 'Больше всего поездов, доехавших до своей станции за одну игру.', format: (v) => `${v} ${trainsWord(v)}` },
+    ],
+    bests: () => [runs.score, runs.trains].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: a tap turns the switch nearest to it on the screen ———
+  function switchAt(x, y) {
+    if (!map) return null; let b = null, bd = Math.max(cellPx() * 0.8, 34);
+    for (const s of map.sw) { const [sx, sy] = scr(s.a, s.b, 0.1), d = Math.hypot(x - sx, y - sy); if (d < bd) { bd = d; b = s; } }
+    return b;
+  }
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (lb.isOpen() || state !== 'play') return; toggle(switchAt(e.clientX, e.clientY)); });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    const n = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+    if (n && state === 'play') { e.preventDefault(); if (!e.repeat) { unlockAudio(); toggle(map.sw[n[1] - 1]); } return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); if (!e.repeat) begin(); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; $('over').hidden = true; reset(); }
+  $('go').addEventListener('click', begin);
+  $('again').addEventListener('click', begin);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('parovoziki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  // the signs are drawn once, so wait for the font
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { for (const k in texCache) delete texCache[k]; built = null; boardKey = '-'; });
+  map = buildMap(5); resize(); showBests();
+  // turns every switch for the train that comes to it next; used by the preview and the tests
+  function autopilot() {
+    for (const s of map.sw) {
+      const tr = trains.filter((t) => !t.in && t.way.length - 1 < s.dep && wantOf(s, t.col) >= 0 && leads(t.way[t.way.length - 1].c, t.col)).sort((p, q) => q.s - p.s)[0];
+      if (tr && s.cur !== wantOf(s, tr.col)) { if (s.ice) toggle(s); toggle(s); }
+    }
+  }
+  // #preview: the sixth shift with three trains on the rails, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; reset(); startShift(6); score = 1280; served = 47; combo = 7; hearts = 3;
+    for (let k = 0; k < 2400 && !(trains.filter((t) => !t.in && t.s > 1.6).length >= 3 && k > 500); k++) { if (combo > 0) autopilot(); update(1 / 60); }
+    msg = null; pops = []; flash = shake = 0; for (const s of map.sw) s.ice = false; const sw = map.sw[map.sw.length - 1]; sw.ice = true; sw.t = 1;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__parovoziki3d = { draw, camera, scene, get state() { return state; }, get phase() { return phase; }, get map() { return map; }, get trains() { return trains; }, get queue() { return queue; }, get score() { return score; }, get served() { return served; }, get hearts() { return hearts; }, set hearts(v) { hearts = v; }, get shift() { return shift; }, get flip() { return flip; }, startShift, toggle, switchAt, scr, autopilot, begin, end, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
