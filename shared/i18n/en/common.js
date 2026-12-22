@@ -1075,5 +1075,14 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят семь игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-seven games already, with more to come.",
 "Паровозики 3D": "Little Trains 3D",
 "Объёмная игрушечная железная дорога в заснеженной деревне: из туннеля в горе выезжают паровозики с вагонами подарков, у станций цветные крыши, а стрелки покрываются льдом. Те же правила и рекорды, что в 2D.": "A 3D toy railway in a snowy village: little engines with wagons of gifts come out of a tunnel in the hill, the stations have coloured roofs and the switches ice over. The same rules and records as in 2D.",
-"Играть: Паровозики 3D": "Play: Little Trains 3D"
+"Играть: Паровозики 3D": "Play: Little Trains 3D",
+"93 бесплатные игры": "93 free games",
+"Маяк": "Lighthouse",
+"Скриншот Маяка: полосатый маяк на заснеженном острове светит жёлтым лучом на пароход среди айсбергов, рядом лайнер, корабль с подарками и крадущийся пиратский парусник": "Lighthouse screenshot: a striped lighthouse on a snowy island shines a yellow beam at a steamer among icebergs, with a liner, a gift ship and a sneaking pirate sailboat nearby",
+"Свети кораблям в ночном море: без луча капитаны плывут прямо на айсберги, а со светом сами находят дорогу в гавань. Успевай водить лучом между ними, пробивай туман, переживи шторм и отгоняй пиратов — они боятся света.": "Light the way for ships in the night sea: without the beam the captains sail straight at the icebergs, with it they find the harbour themselves. Keep sweeping between them, cut through the fog, ride out the storm and chase off the pirates — they are afraid of the light.",
+"Открыть Маяк в новой вкладке": "Open Lighthouse in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят восемь игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-eight games already, with more to come.",
+"Канатка 3D": "Cable Car 3D",
+"Объёмные заснеженные горы: красная кабинка с лыжниками качается на тросе между решётчатыми опорами, на станциях горят окна и гирлянды, а навстречу летят гуси. Те же правила и рекорды, что в 2D.": "3D snowy mountains: a red cabin full of skiers swings on the cable between lattice towers, windows and lights glow at the stations, and geese fly the other way. The same rules and records as in 2D.",
+"Играть: Канатка 3D": "Play: Cable Car 3D"
 });
