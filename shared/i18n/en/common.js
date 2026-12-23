@@ -1084,5 +1084,15 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже семьдесят восемь игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Seventy-eight games already, with more to come.",
 "Канатка 3D": "Cable Car 3D",
 "Объёмные заснеженные горы: красная кабинка с лыжниками качается на тросе между решётчатыми опорами, на станциях горят окна и гирлянды, а навстречу летят гуси. Те же правила и рекорды, что в 2D.": "3D snowy mountains: a red cabin full of skiers swings on the cable between lattice towers, windows and lights glow at the stations, and geese fly the other way. The same rules and records as in 2D.",
-"Играть: Канатка 3D": "Play: Cable Car 3D"
+"Играть: Канатка 3D": "Play: Cable Car 3D",
+"94 бесплатные игры": "94 free games",
+"Наряди ёлку": "Trim the Tree",
+"Скриншот игры Наряди ёлку: нарядная ёлка в ведёрке накренилась вправо, на ветках висят шары, пряничные человечки, колокольчики и леденцы с бирками веса, а на самом краю сидит рыжий кот": "Trim the Tree screenshot: a decorated tree in a bucket leans to the right, with baubles, gingerbread men, bells and candy canes with weight tags on its branches and a ginger cat sitting at the very edge",
+"На равновесие": "Balance",
+"Ёлка качается в ведёрке, а игрушки все разного веса. Развешивай их так, чтобы она не упала, собирай одинаковые рядом ради бонуса и прогоняй кота с веток. Дальше ёлки выше, игрушки тяжелее, а из форточки дует сквозняк.": "The tree sways in its bucket, and every ornament has its own weight. Hang them so it doesn't fall, put matching ones side by side for a bonus and chase the cat off the branches. Later trees are taller, ornaments heavier, and there's a draught from the window.",
+"Открыть Наряди ёлку в новой вкладке": "Open Trim the Tree in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже восемьдесят игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Eighty games already, with more to come.",
+"Пряники 3D": "Gingerbread 3D",
+"Объёмный кухонный стол со свечами, какао и скалкой: нарежь имбирное тесто на пряники по числам на конфетках, и противень зарумянится, а сверху ляжет белая глазурь. Те же правила и рекорды, что в 2D.": "A 3D kitchen table with candles, cocoa and a rolling pin: cut the gingerbread dough into cookies by the numbers on the candies, and the tray turns golden and gets white icing on top. The same rules and records as in 2D.",
+"Играть: Пряники 3D": "Play: Gingerbread 3D"
 });

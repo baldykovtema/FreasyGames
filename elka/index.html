@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="elka"></script>
+<script src="../shared/fx.js" data-mute="elka-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Наряди ёлку — FreasyGames</title>
+<meta name="description" content="Наряди ёлку на FreasyGames: ёлка стоит в ведёрке и качается, а игрушки все разного веса. Развешивай их так, чтобы ёлка не упала, ставь одинаковые рядом ради бонуса и прогоняй кота, который лезет на ветки. Каждая новая ёлка выше прежней.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>#c { touch-action: none; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🎄 Новая игра</div>
+    <h1><span>Наряди ёлку</span></h1>
+    <p>Ёлка стоит в ведёрке и качается, а игрушки все разного веса — он написан на бирке. Чем дальше от ствола повесишь, тем сильнее ёлку потянет в эту сторону.</p>
+    <p>Держи равновесие, вешай одинаковые игрушки рядом ради бонуса и прогоняй кота: он любит забираться на самые ветки.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · больше всего игрушек: <b id="toysStart">0</b></p>
+    <button class="play" id="go" type="button">Наряжать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на свободный крючок или перетащи на него игрушку · нажми на кота, чтобы прогнать · клавиши: стрелки — крючок, пробел — повесить, C — кот</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Ёлка упала</div>
+    <h1><span id="score">0</span> <small id="scoreWord">очков</small></h1>
+    <p>Игрушек повешено: <b id="toysOver">0</b> · наряжено ёлок: <b id="treesOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё раз ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const word = (n, a, b, c) => { const d = n % 10, h = n % 100; return d === 1 && h !== 11 ? a : d > 1 && d < 5 && (h < 11 || h > 14) ? b : c; };
+
+  let best = +store.get('elka-best', 0) || 0, bestToys = +store.get('elka-toys', 0) || 0;
+  let muted = store.get('elka-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+
+  // the toys and their weights; a star hangs next to anything as if it were the same toy
+  const KINDS = { cane: 1, ball: 2, man: 3, bell: 4, star: 1 };
+  const LIMIT = 16; // degrees: past this the tree tips over
+  let W = 0, H = 0, dpr = 1, dx = 50, dy = 50, R = 16, px = 0, py = 0, trunk = 30;
+  let state = 'start', score = 0, hearts = 3, tree = 1, rows = 3, toys = [], trees = 0, hungAll = 0, clean = true;
+  let hooks = [], queue = [], left = 0, a = 0, va = 0, cat = null, catIn = 0, draft = null, draftIn = 0, done = 0, note = 0;
+  let time = 0, msg = null, pops = [], falls = [], drag = null, sel = -1, hover = -1, keysOn = false, shake = 0;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'bandpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, Math.floor(ac.sampleRate * d)), ac.sampleRate), q = b.getChannelData(0);
+    for (let i = 0; i < q.length; i++) q[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / q.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const st = (n) => 523.25 * Math.pow(2, n / 12);
+  // every toy hung plays the next note of «Jingle Bells» (1857)
+  const TUNE = [4, 4, 4, 4, 4, 4, 4, 7, 0, 2, 4, 5, 5, 5, 5, 5, 4, 4, 4, 4, 2, 2, 4, 2, 7, 4, 4, 4, 4, 4, 4, 4, 7, 0, 2, 4, 5, 5, 5, 5, 5, 4, 4, 4, 7, 7, 5, 2, 0];
+  const sfx = {
+    hang: () => { const f = st(TUNE[note++ % TUNE.length]); tone(f, 0.4, 'triangle', 0.06); tone(f * 2, 0.5, 'sine', 0.03); tone(f * 4.02, 0.25, 'sine', 0.012); },
+    pair: (n) => { for (let k = 0; k < n + 1; k++) tone(st(12 + k * 4), 0.15, 'sine', 0.03, 1, 0.08 + k * 0.06); },
+    creak: () => { tone(140, 0.25, 'sawtooth', 0.012, 1.3); },
+    crash: () => { noise(0.5, 0.35, 1800, 'highpass'); noise(0.4, 0.3, 200, 'lowpass'); for (let k = 0; k < 6; k++) tone(2200 + Math.random() * 2500, 0.12, 'sine', 0.025, 0.9, k * 0.05); },
+    meow: () => { tone(620, 0.16, 'sawtooth', 0.022, 1.5); tone(930, 0.28, 'sawtooth', 0.022, 0.55, 0.15); },
+    shoo: () => { noise(0.18, 0.2, 2500); tone(900, 0.2, 'sawtooth', 0.025, 0.5); },
+    wind: () => noise(1.6, 0.12, 500),
+    done: () => [0, 4, 7, 12, 7, 12, 16, 19, 24].forEach((s, i) => tone(st(s), 0.25, 'triangle', 0.05, 1, i * 0.09)),
+    over: () => [7, 4, 0, -5].forEach((s, i) => tone(st(s), 0.35, 'triangle', 0.05, 1, i * 0.2)),
+  };
+
+  // ——— Rules ———
+  const rowsFor = (n) => (n === 1 ? 3 : n === 2 ? 4 : n <= 4 ? 5 : 6);
+  const holdTime = () => Math.max(3.4, 9.5 - (tree - 1) * 0.8);
+  const pull = () => Math.min(1.9, 1.5 + (tree - 1) * 0.06); // how many degrees one unit of torque tilts
+  const hookSum = () => hooks.reduce((s, h) => s + (h.toy ? KINDS[h.toy.kind] * h.x : 0), 0);
+  const torque = () => hookSum() + (cat && cat.st === 'sit' ? 2.4 * cat.x : 0) + (draft && draft.t > 1.2 ? draft.side * draft.pow : 0);
+  const free = () => hooks.filter((h) => !h.toy);
+  function newToy() {
+    const t = randomToy(), left0 = free().length; if (left0 > 7) return t;
+    // the last hooks leave little choice, so of two toys the one that is easier to balance comes
+    const o = randomToy(), fit = (k) => free().reduce((s, h) => Math.min(s, Math.abs(hookSum() + KINDS[k] * h.x)), 99);
+    return fit(o.kind) < fit(t.kind) ? o : t;
+  }
+  function randomToy() {
+    const r = Math.random(); if (tree > 1 && r < 0.07) return { kind: 'star' };
+    // heavy toys come more often on later trees
+    const w = [3.2, 3.2, 1.6 + tree * 0.3, 0.7 + tree * 0.35]; let x = Math.random() * w.reduce((p, q) => p + q, 0);
+    for (let i = 0; i < 4; i++) { x -= w[i]; if (x <= 0) return { kind: ['cane', 'ball', 'man', 'bell'][i] }; }
+    return { kind: 'ball' };
+  }
+  function plant() {
+    rows = rowsFor(tree); hooks = [];
+    // row r (from the top) has r + 2 hooks; x — the distance from the trunk, in branches
+    for (let r = 0; r < rows; r++) for (let i = 0; i < r + 2; i++) hooks.push({ r, i, n: r + 2, x: i - (r + 1) / 2, toy: null, sw: 0, vs: 0, t: 9 });
+    a = 0; va = 0; done = 0; clean = true; cat = null; catIn = 7 + Math.random() * 5; draft = null; draftIn = 9 + Math.random() * 6;
+    left = holdTime(); sel = -1; layout();
+  }
+  function reset() {
+    score = 0; hearts = 3; tree = 1; trees = 0; hungAll = 0; note = 0; falls = []; pops = []; drag = null; shake = 0;
+    queue = [{ kind: 'ball' }, { kind: 'ball' }, { kind: 'cane' }]; plant(); state = 'play';
+    say('Ёлка 1', '#ffffff', 'вешай игрушки по обе стороны от ствола');
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function pop(x, y, text, c) { pops.push({ x, y, text, c, t: 0 }); }
+  // toys of the same kind hanging side by side with hook h in its row
+  function mates(h, kind) {
+    let n = 0; const row = hooks.filter((q) => q.r === h.r);
+    for (const d of [-1, 1]) for (let i = h.i + d; row[i] && row[i].toy; i += d) { const k = row[i].toy.kind; if (k === kind || k === 'star' || kind === 'star') n++; else break; }
+    return n;
+  }
+  function hang(h) {
+    if (state !== 'play' || done || !h || h.toy) return false;
+    const toy = queue.shift(); queue.push(newToy()); const w = KINDS[toy.kind];
+    h.toy = toy; h.t = 0; h.vs = (Math.random() < 0.5 ? -1 : 1) * 2.5; hungAll++; va += w * h.x * 1.2;
+    const m = mates(h, toy.kind), even = Math.abs(hookSum()) < 0.6, add = 10 * w + m * 15 + (even ? 10 : 0); score += add;
+    sfx.hang(); if (m) sfx.pair(m);
+    const [sx, sy] = hookAt(h); pop(sx, sy - 8, m ? `+${add} ×${m + 1}` : even ? `+${add} ровно!` : `+${add}`, m ? '#ffd23f' : even ? '#5df2a5' : '#ffffff');
+    FX.burst(sx, sy + R, { color: m ? '#ffd23f' : '#ffffff', n: m ? 14 : 6, speed: 90, size: 3, shape: 'star' });
+    left = holdTime(); hover = -1; sel = -1;
+    if (!free().length) finish();
+    return true;
+  }
+  function finish() {
+    done = 0.001; trees++; const bonus = 100 * tree; score += bonus; sfx.done(); FX.win(); cat = null; draft = null; drag = null;
+    let sub = `+${bonus}`; if (clean && hearts < 3) { hearts++; sub += ' и сердечко — ничего не разбилось'; }
+    say('Ёлка наряжена!', '#5df2a5', sub);
+  }
+  function lose(title, sub) {
+    hearts--; clean = false; shake = 1; sfx.crash();
+    if (hearts <= 0) { state = 'ending'; say(title, '#ff8a8a', ''); setTimeout(() => end(title), 1300); } else say(title, '#ff8a8a', sub);
+  }
+  const dropToy = (kind, x, y, vx) => falls.push({ kind, x, y, vx, vy: -60 - Math.random() * 80, a: 0, va: (Math.random() - 0.5) * 9, t: 0 });
+  // the tree leans too far: toys slide off the heavy side until it can stand again
+  function tip() {
+    const s = Math.sign(a) || 1;
+    const heavy = hooks.filter((h) => h.toy && h.x * s > 0).sort((p, q) => Math.abs(q.x) * KINDS[q.toy.kind] - Math.abs(p.x) * KINDS[p.toy.kind]);
+    for (const h of heavy) { if (hookSum() * s <= 1.5) break; const [x, y] = hookAt(h); dropToy(h.toy.kind, x, y + R, s * (60 + Math.random() * 120)); h.toy = null; }
+    if (cat) { cat.st = 'run'; cat.t = 0; } if (draft) draft = null;
+    a = s * LIMIT * 0.85; va = -s * 45;
+    lose('Ёлка накренилась!', 'тяжёлое вешай ближе к стволу');
+  }
+  function shoo() {
+    if (!cat || cat.st === 'run' || state !== 'play') return false;
+    cat.st = 'run'; cat.t = 0; score += 15; sfx.shoo(); const [x, y] = catAt(); pop(x, y - 20, '+15 брысь!', '#ffb86b'); return true;
+  }
+  function end(why) {
+    if (state === 'over') return; state = 'over'; sfx.over();
+    const rec = score > best; best = Math.max(best, score); bestToys = Math.max(bestToys, hungAll); store.set('elka-best', best); store.set('elka-toys', bestToys);
+    $('overWhy').textContent = rec ? 'Новый рекорд!' : why; $('score').textContent = score; $('scoreWord').textContent = word(score, 'очко', 'очка', 'очков');
+    $('toysOver').textContent = hungAll; $('treesOver').textContent = trees; showBests(); $('over').hidden = false;
+    if (rec) FX.sfx('record'); lb.submit({ new_score: score, new_toys: hungAll });
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; shake = Math.max(0, shake - dt * 2.5);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.1);
+    for (const f of falls) { f.t += dt; f.vy += 900 * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.a += f.va * dt; if (!f.hit && f.y > py + dy * 0.4) { f.hit = true; f.vy *= -0.25; f.vx *= 0.4; FX.burst(f.x, f.y, { color: '#ffb0b8', n: 8, speed: 120, size: 3, shape: 'square' }); } }
+    falls = falls.filter((f) => f.t < 1.6);
+    if (state !== 'play' && state !== 'ending') return;
+    // the tree: a damped spring round the angle the weights ask for
+    const eq = done ? 0 : torque() * pull(); let acc = 0;
+    for (let s = 0; s < 2; s++) { acc = (eq - a) * 13 - va * 2.3; va += acc * dt / 2; a += va * dt / 2; }
+    if (done) a *= Math.exp(-dt * 3);
+    for (const h of hooks) { h.t += dt; if (!h.toy) continue; h.vs += (-h.sw * 45 - h.vs * 2.2 - acc * 0.03) * dt; h.sw += h.vs * dt; h.sw = clamp(h.sw, -0.8, 0.8); }
+    if (state === 'ending') { a = clamp(a, -LIMIT * 1.2, LIMIT * 1.2); return; }
+    if (done) { done += dt; if (done > 3.1) { tree++; plant(); say(`Ёлка ${tree}`, '#ffffff', tree === 2 ? 'осторожно: дома кот' : tree === 4 ? 'из форточки дует сквозняк' : rowsFor(tree) !== rowsFor(tree - 1) ? 'эта ещё выше' : 'игрушки тяжелее, а времени меньше'); } return; }
+    if (Math.abs(a) > LIMIT) { tip(); return; }
+    // the toy in the hand
+    left -= dt;
+    if (left <= 0) { const t = queue.shift(); queue.push(newToy()); left = holdTime(); drag = null; hover = -1; const [bx, by] = boxAt(); dropToy(t.kind, bx, by, 60); lose('Игрушка выпала из рук!', 'вешай, пока не кончилось кольцо'); return; }
+    // the cat: looks out, climbs to the end of a branch, sits there and pulls it down
+    if (cat) {
+      cat.t += dt;
+      if (cat.st === 'look' && cat.t > 1.4) { cat.st = 'sit'; cat.t = 0; va += cat.x * 5; sfx.meow(); }
+      else if (cat.st === 'sit' && cat.t > 7) { cat.st = 'run'; cat.t = 0; }
+      else if (cat.st === 'run' && cat.t > 0.8) { cat = null; catIn = Math.max(5, 15 - tree) * (0.7 + Math.random() * 0.6); }
+    } else if (tree >= 2 && (catIn -= dt) <= 0) {
+      const r = 1 + Math.floor(Math.random() * (rows - 1)), side = Math.random() < 0.5 ? -1 : 1; cat = { st: 'look', t: 0, r, side, x: side * (r + 1.6) / 2 };
+      if (tree === 2 && !cat.told) say('Кот!', '#ffb86b', 'нажми на него, пока не свалил ёлку');
+    }
+    if (draft) { draft.t += dt; if (draft.t > 4.2) { draft = null; draftIn = 9 + Math.random() * 7; } }
+    else if (tree >= 4 && (draftIn -= dt) <= 0) { draft = { t: 0, side: Math.random() < 0.5 ? -1 : 1, pow: Math.min(5, 2.4 + tree * 0.25) }; sfx.wind(); say('Сквозняк!', '#a8d8ff', draft.side > 0 ? 'дует вправо' : 'дует влево'); }
+  }
+  // a simple decorator: keeps the balance first, puts the same toys together second
+  function autoHook() {
+    const kind = queue[0].kind, w = KINDS[kind], now = torque(); let bh = null, bs = 1e9;
+    for (const h of free()) { const s = Math.abs(now + w * h.x) * 4 - mates(h, kind) * 5 - Math.abs(h.x) * 0.5; if (s < bs) { bs = s; bh = h; } }
+    return bh;
+  }
+
+  // ——— Drawing ———
+  function layout() {
+    const top = W < 560 ? 150 : 96, bottom = 190;
+    dy = Math.min(84, (H - top - bottom) / (rows + 1.75)); dx = Math.min(dy * 1.3, 92, (W - 34) / (rows + 1.5)); R = Math.min(dx, dy) * 0.31;
+    px = W / 2; py = H - bottom + 4 - Math.max(0, H - top - bottom - dy * (rows + 1.75)) * 0.35; trunk = dy * 0.72;
+  }
+  const rowY = (r) => trunk + (rows - 1 - r) * dy;
+  function toScreen(tx, ty) { const q = a * Math.PI / 180, s = Math.sin(q), c = Math.cos(q); return [px + tx * c + ty * s, py + tx * s - ty * c]; }
+  // the hooks lie on the drooping edge of the branches
+  const droop = (h) => Math.abs(h.x) / ((h.n - 1) / 2) * dy * 0.1;
+  const hookAt = (h) => toScreen(h.x * dx, rowY(h.r) + droop(h));
+  const boxAt = () => [px, H - 62];
+  const catAt = () => toScreen(cat.x * dx, rowY(cat.r) + dy * 0.45);
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function toy(kind, x, y, r, ang, lit) {
+    g.save(); g.translate(x, y); g.rotate(ang || 0); g.lineCap = 'round'; g.lineJoin = 'round';
+    if (lit) { const q = g.createRadialGradient(0, 0, 0, 0, 0, r * 2.4); q.addColorStop(0, `rgba(255,226,140,${0.55 * lit})`); q.addColorStop(1, 'rgba(255,226,140,0)'); g.fillStyle = q; g.beginPath(); g.arc(0, 0, r * 2.4, 0, 7); g.fill(); }
+    if (kind === 'ball') {
+      const q = g.createRadialGradient(-r * 0.35, -r * 0.35, r * 0.1, 0, 0, r); q.addColorStop(0, '#ff9aa6'); q.addColorStop(0.45, '#e5283f'); q.addColorStop(1, '#8c0f28'); g.fillStyle = q; g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill();
+      g.strokeStyle = '#ffffffb0'; g.lineWidth = r * 0.12; g.beginPath(); for (let i = -4; i <= 4; i++) { const u = i / 4 * r * 0.93, v = (i % 2 ? 1 : -1) * r * 0.12 + r * 0.12; if (i === -4) g.moveTo(u, v); else g.lineTo(u, v); } g.stroke();
+      g.fillStyle = '#e8b93c'; rr(-r * 0.24, -r * 1.2, r * 0.48, r * 0.3, 2); g.fill();
+    } else if (kind === 'cane') {
+      const path = () => { g.beginPath(); g.moveTo(r * 0.35, r * 1.05); g.lineTo(r * 0.35, -r * 0.35); g.arc(-r * 0.12, -r * 0.35, r * 0.47, 0, Math.PI, true); g.lineTo(-r * 0.59, -r * 0.05); };
+      g.strokeStyle = '#ffffff'; g.lineWidth = r * 0.46; path(); g.stroke(); g.strokeStyle = '#e5283f'; g.lineWidth = r * 0.46; g.lineCap = 'butt'; g.setLineDash([r * 0.3, r * 0.34]); path(); g.stroke(); g.setLineDash([]);
+      g.strokeStyle = '#ffffff90'; g.lineWidth = r * 0.09; g.beginPath(); g.moveTo(r * 0.22, r * 0.9); g.lineTo(r * 0.22, -r * 0.3); g.stroke();
+    } else if (kind === 'man') {
+      g.strokeStyle = g.fillStyle = '#b8692e'; g.lineWidth = r * 0.5; g.beginPath(); g.moveTo(-r * 0.78, -r * 0.02); g.lineTo(r * 0.78, -r * 0.02); g.moveTo(-r * 0.5, r * 0.95); g.lineTo(0, r * 0.2); g.lineTo(r * 0.5, r * 0.95); g.stroke(); g.beginPath(); g.ellipse(0, r * 0.2, r * 0.42, r * 0.5, 0, 0, 7); g.fill(); g.beginPath(); g.arc(0, -r * 0.62, r * 0.5, 0, 7); g.fill();
+      g.strokeStyle = '#fff'; g.lineWidth = r * 0.09; g.beginPath(); g.arc(0, -r * 0.6, r * 0.25, 0.3, Math.PI - 0.3); g.stroke(); for (const s of [-1, 1]) { g.beginPath(); g.moveTo(s * r * 0.82, -r * 0.18); g.lineTo(s * r * 0.82, r * 0.14); g.moveTo(s * r * 0.62, r * 0.78); g.lineTo(s * r * 0.34, r * 0.98); g.stroke(); }
+      g.fillStyle = '#2a1510'; for (const s of [-1, 1]) { g.beginPath(); g.arc(s * r * 0.17, -r * 0.72, r * 0.07, 0, 7); g.fill(); } g.fillStyle = '#e5283f'; g.beginPath(); g.arc(0, 0.02 * r, r * 0.09, 0, 7); g.arc(0, r * 0.32, r * 0.09, 0, 7); g.fill();
+    } else if (kind === 'bell') {
+      g.fillStyle = '#a8761c'; g.beginPath(); g.arc(0, r * 0.88, r * 0.24, 0, 7); g.fill();
+      const q = g.createLinearGradient(-r, 0, r, 0); q.addColorStop(0, '#c98a1c'); q.addColorStop(0.35, '#ffe27a'); q.addColorStop(1, '#b97a14'); g.fillStyle = q;
+      g.beginPath(); g.moveTo(-r * 1.02, r * 0.76); g.quadraticCurveTo(-r * 0.68, r * 0.5, -r * 0.64, -r * 0.1); g.quadraticCurveTo(-r * 0.6, -r * 0.95, 0, -r * 0.98); g.quadraticCurveTo(r * 0.6, -r * 0.95, r * 0.64, -r * 0.1); g.quadraticCurveTo(r * 0.68, r * 0.5, r * 1.02, r * 0.76); g.closePath(); g.fill();
+      g.strokeStyle = '#9c6712'; g.lineWidth = r * 0.09; g.beginPath(); g.moveTo(-r * 0.8, r * 0.48); g.lineTo(r * 0.8, r * 0.48); g.stroke();
+      g.fillStyle = '#2f9a5c'; for (const s of [-1, 1]) { g.beginPath(); g.ellipse(s * r * 0.32, -r * 0.9, r * 0.34, r * 0.16, s * 0.4, 0, 7); g.fill(); } g.fillStyle = '#e5283f'; g.beginPath(); g.arc(0, -r * 0.88, r * 0.15, 0, 7); g.fill();
+    } else star(0, 0, r * 1.05, '#fff3b0', '#ffc928');
+    g.restore();
+  }
+  function star(x, y, r, c1, c2) { const q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, c1); q.addColorStop(1, c2); g.fillStyle = q; g.beginPath(); for (let i = 0; i < 10; i++) { const n = -Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? r * 0.46 : r; g.lineTo(x + Math.cos(n) * d, y + Math.sin(n) * d); } g.closePath(); g.fill(); g.strokeStyle = '#d99a12'; g.lineWidth = r * 0.07; g.stroke(); }
+  // the paper tag with the weight
+  function tag(kind, x, y, r) { g.fillStyle = '#fff8e6'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.strokeStyle = '#8a5a2c'; g.lineWidth = Math.max(1, r * 0.14); g.stroke(); g.fillStyle = '#4a2a14'; g.font = `800 ${Math.round(r * 1.45)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(KINDS[kind], x, y + r * 0.08); }
+  function room() {
+    const floor = py + dy * 0.34, hue = [0, 210, 265, 160, 25, 300][(tree - 1) % 6];
+    const w = g.createLinearGradient(0, 0, 0, floor); w.addColorStop(0, `hsl(${hue},34%,17%)`); w.addColorStop(1, `hsl(${hue},36%,28%)`); g.fillStyle = w; g.fillRect(0, 0, W, floor);
+    g.fillStyle = '#ffffff08'; for (let x = (W / 2) % 64 - 64; x < W; x += 64) g.fillRect(x, 0, 32, floor);
+    // the window with the snowy night
+    const ww = Math.min(W * 0.27, 250), wh = Math.min(H * 0.38, 270), wx = W < 700 ? -ww * 0.35 : W * 0.06, wy = Math.max(100, floor - wh - H * 0.22);
+    const sk = g.createLinearGradient(0, wy, 0, wy + wh); sk.addColorStop(0, '#0d1742'); sk.addColorStop(1, '#3a5296'); g.fillStyle = sk; g.fillRect(wx, wy, ww, wh);
+    g.save(); g.beginPath(); g.rect(wx, wy, ww, wh); g.clip(); g.fillStyle = '#fff6d0'; g.beginPath(); g.arc(wx + ww * 0.72, wy + wh * 0.24, ww * 0.1, 0, 7); g.fill(); g.fillStyle = '#dfe8ff'; g.beginPath(); g.ellipse(wx + ww * 0.4, wy + wh, ww * 0.8, wh * 0.2, 0, 0, 7); g.fill();
+    g.fillStyle = '#ffffffcc'; for (let i = 0; i < 30; i++) { const v = draft && draft.t > 1 ? draft.side * 120 : 0; g.beginPath(); g.arc(wx + (((hash(i) * ww + Math.sin(time + i) * 8 + time * v) % ww) + ww) % ww, wy + (hash(i * 3) * wh + time * (16 + i % 5 * 6)) % wh, 1.2 + i % 3 * 0.6, 0, 7); g.fill(); } g.restore();
+    g.strokeStyle = '#f2e2c8'; g.lineWidth = 9; g.strokeRect(wx, wy, ww, wh); g.lineWidth = 5; g.beginPath(); g.moveTo(wx + ww / 2, wy); g.lineTo(wx + ww / 2, wy + wh); g.moveTo(wx, wy + wh * 0.42); g.lineTo(wx + ww, wy + wh * 0.42); g.stroke(); g.fillStyle = '#f2e2c8'; g.fillRect(wx - 14, wy + wh, ww + 28, 12);
+    // the fireplace on the right
+    const fw = Math.min(W * 0.27, 260), fh = Math.min(H * 0.36, 250), fx = W < 700 ? W - fw * 0.65 : W * 0.94 - fw, fy = floor - fh;
+    g.fillStyle = '#7a3b30'; g.fillRect(fx, fy, fw, fh); g.fillStyle = '#5e2a24'; for (let r = 0; r * 16 < fh; r++) for (let x = -(r % 2) * 17; x < fw; x += 34) g.fillRect(fx + Math.max(0, x), fy + r * 16, Math.min(2, fw), 16); for (let r = 0; r * 16 < fh; r++) g.fillRect(fx, fy + r * 16, fw, 2);
+    g.fillStyle = '#c99a62'; g.fillRect(fx - 12, fy - 14, fw + 24, 16); g.fillStyle = '#1b0d10'; rr(fx + fw * 0.2, fy + fh * 0.34, fw * 0.6, fh * 0.66, [fw * 0.2, fw * 0.2, 0, 0]); g.fill();
+    for (let i = 0; i < 5; i++) { const f = 0.75 + Math.sin(time * 9 + i * 2) * 0.16 + Math.sin(time * 5.3 + i) * 0.1, bx = fx + fw * (0.32 + i * 0.09), bh = fh * 0.34 * f * (1 - Math.abs(i - 2) * 0.17); g.fillStyle = ['#ff7a2a', '#ffb03a', '#ffe07a'][i % 3]; g.beginPath(); g.moveTo(bx - fw * 0.07, floor - 8); g.quadraticCurveTo(bx - fw * 0.06, floor - bh * 0.6, bx, floor - bh); g.quadraticCurveTo(bx + fw * 0.06, floor - bh * 0.6, bx + fw * 0.07, floor - 8); g.fill(); }
+    g.fillStyle = '#4a2a1a'; rr(fx + fw * 0.26, floor - 14, fw * 0.48, 12, 6); g.fill();
+    const gl = g.createRadialGradient(fx + fw / 2, floor - 30, 10, fx + fw / 2, floor - 30, fw * 1.7); gl.addColorStop(0, `rgba(255,150,60,${0.26 + Math.sin(time * 7) * 0.03})`); gl.addColorStop(1, 'rgba(255,150,60,0)'); g.fillStyle = gl; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 3; i++) { const sx = fx + fw * (0.2 + i * 0.3), c = ['#e5283f', '#2f9a5c', '#3d7be0'][i]; g.fillStyle = c; rr(sx - 9, fy + 6, 18, 28, 4); g.fill(); rr(sx - 9, fy + 24, 28, 15, 7); g.fill(); g.fillStyle = '#fff'; rr(sx - 11, fy + 2, 22, 9, 4); g.fill(); }
+    const fl = g.createLinearGradient(0, floor, 0, H); fl.addColorStop(0, '#7a4a2c'); fl.addColorStop(1, '#3f2417'); g.fillStyle = fl; g.fillRect(0, floor, W, H - floor); g.fillStyle = '#00000022'; for (let i = 0; i < 6; i++) g.fillRect(0, floor + i * i * 6, W, 2);
+    g.fillStyle = '#a32638'; g.beginPath(); g.ellipse(px, floor + 16, Math.min(W * 0.46, 330), 34, 0, 0, 7); g.fill(); g.strokeStyle = '#f0c96a'; g.lineWidth = 3; g.beginPath(); g.ellipse(px, floor + 16, Math.min(W * 0.43, 312), 28, 0, 0, 7); g.stroke();
+    // one present under the wall for every tree done
+    for (let i = 0; i < Math.min(8, trees); i++) { const s = 24 + hash(i * 3) * 14, side = i % 2 ? 1 : -1, x = px + side * (dy * 1.4 + 44 + Math.floor(i / 2) * 42), y = floor + 14 - (i % 3) * 5; g.fillStyle = ['#3d7be0', '#f2a72a', '#2f9a5c', '#a24fd8'][i % 4]; rr(x - s / 2, y - s, s, s, 3); g.fill(); g.fillStyle = '#fff'; g.fillRect(x - 2, y - s, 4, s); g.fillRect(x - s / 2, y - s * 0.6, s, 4); }
+  }
+  function drawTree() {
+    const glow = done ? Math.min(1, done * 1.5) : 0, q = a * Math.PI / 180;
+    g.save(); g.translate(px, py); g.rotate(q);
+    g.fillStyle = '#5a3520'; g.fillRect(-dy * 0.13, -rowY(0), dy * 0.26, rowY(0) + dy * 0.2);
+    for (let r = rows - 1; r >= 0; r--) {
+      const n = r + 2, hw = (n - 1) / 2 * dx + dx * 0.42, y = -rowY(r), top = y - dy * (r ? 1.35 : 1.5), m = n * 2;
+      const c = g.createLinearGradient(0, top, 0, y + 6); c.addColorStop(0, '#14503a'); c.addColorStop(1, r % 2 ? '#2f8a58' : '#287a4e'); g.fillStyle = c;
+      g.beginPath(); g.moveTo(0, top); g.quadraticCurveTo(hw * 0.42, y - dy * 0.5, hw, y - dy * 0.1);
+      // the fringe of needles along the bottom
+      for (let i = 0; i < m; i++) { const x0 = hw - (i / m) * 2 * hw, x1 = hw - ((i + 1) / m) * 2 * hw, e = (x) => y - Math.abs(x) / hw * dy * 0.1; g.quadraticCurveTo((x0 + x1) / 2, e((x0 + x1) / 2) + dy * 0.2, x1, e(x1)); }
+      g.quadraticCurveTo(-hw * 0.42, y - dy * 0.5, 0, top); g.fill();
+      g.strokeStyle = '#ffffff14'; g.lineWidth = 2; g.beginPath(); for (let i = -2; i <= 2; i++) { g.moveTo(i * hw * 0.12, top + dy * 0.5); g.lineTo(i * hw * 0.32, y - dy * 0.12); } g.stroke();
+      // the garland wakes up when the tree is done
+      for (let i = 0; i <= n * 2; i++) { const u = i / (n * 2) * 2 - 1, lx = u * hw * 0.6, ly = y - dy * 0.36 + (1 - u * u) * dy * 0.16, on = glow && Math.sin(time * 6 + i * 2 + r) > -0.3; const col = ['#ff5a6e', '#ffd23f', '#5df2a5', '#6fb7ff'][(i + r) % 4]; if (on) { g.fillStyle = col + '44'; g.beginPath(); g.arc(lx, ly, R * 0.6, 0, 7); g.fill(); } g.fillStyle = on ? col : '#0f3f2d'; g.beginPath(); g.arc(lx, ly, Math.max(1.8, R * 0.15), 0, 7); g.fill(); }
+    }
+    const ty = -rowY(0) - dy * 1.5; if (glow) { const s = g.createRadialGradient(0, ty, 0, 0, ty, dy * 2); s.addColorStop(0, `rgba(255,230,140,${0.6 * glow})`); s.addColorStop(1, 'rgba(255,230,140,0)'); g.fillStyle = s; g.beginPath(); g.arc(0, ty, dy * 2, 0, 7); g.fill(); }
+    star(0, ty, dy * 0.32 * (1 + glow * 0.25), glow ? '#ffffff' : '#ffe9a0', '#f2b53a'); g.restore();
+    // the bucket stays on the floor
+    const b = dy * 0.62; g.fillStyle = '#00000040'; g.beginPath(); g.ellipse(px, py + b * 0.95, b * 1.2, b * 0.22, 0, 0, 7); g.fill();
+    const bg = g.createLinearGradient(px - b, 0, px + b, 0); bg.addColorStop(0, '#6f7690'); bg.addColorStop(0.4, '#c8cfe4'); bg.addColorStop(1, '#5a6078'); g.fillStyle = bg; g.beginPath(); g.moveTo(px - b, py); g.lineTo(px + b, py); g.lineTo(px + b * 0.74, py + b); g.lineTo(px - b * 0.74, py + b); g.closePath(); g.fill();
+    g.fillStyle = '#e5283f'; g.fillRect(px - b * 0.92, py + b * 0.32, b * 1.84, b * 0.24); g.fillStyle = '#e9ecf8'; g.beginPath(); g.ellipse(px, py, b, b * 0.17, 0, 0, 7); g.fill();
+  }
+  function drawCat() {
+    let x, y, s = dy * 0.36, ang = 0, al = 1; const near = toScreen(cat.x * dx, rowY(cat.r) + dy * 0.45);
+    if (cat.st === 'look') { const u = clamp(cat.t / 1.4, 0, 1), e = u * u; x = px + cat.side * W * 0.52 * (1 - e) + (near[0] - px) * e; y = (py + dy * 0.1) * (1 - e) + near[1] * e - Math.sin(u * Math.PI) * dy * 0.6; }
+    else if (cat.st === 'sit') { [x, y] = near; ang = a * Math.PI / 180; } else { const u = cat.t / 0.8; x = near[0] + cat.side * u * dx * 3; y = near[1] - Math.sin(u * 2.4) * dy + u * u * dy * 3; ang = cat.side * u * 2; al = 1 - u * 0.6; }
+    g.save(); g.globalAlpha = al; g.translate(x, y); g.rotate(ang); g.scale(-cat.side, 1);
+    if (cat.st === 'sit') { g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.globalAlpha = 0.4 + Math.sin(time * 9) * 0.3; g.beginPath(); g.arc(0, 0, s * 1.7, 0, 7); g.stroke(); g.globalAlpha = 1; }
+    g.strokeStyle = '#e8883a'; g.lineCap = 'round'; g.lineWidth = s * 0.24; g.beginPath(); g.moveTo(-s * 0.5, s * 0.6); g.quadraticCurveTo(-s * 1.5, s * 0.6, -s * 1.2, -s * 0.2 + Math.sin(time * 6) * s * 0.25); g.stroke();
+    g.fillStyle = '#e8883a'; g.beginPath(); g.ellipse(0, s * 0.35, s * 0.66, s * 0.72, 0, 0, 7); g.fill(); g.fillStyle = '#ffe3c2'; g.beginPath(); g.ellipse(s * 0.12, s * 0.5, s * 0.34, s * 0.48, 0, 0, 7); g.fill();
+    g.fillStyle = '#e8883a'; for (const k of [-1, 1]) { g.beginPath(); g.moveTo(k * s * 0.55, -s * 0.45); g.lineTo(k * s * 0.5, -s * 1.15); g.lineTo(k * s * 0.08, -s * 0.8); g.fill(); } g.beginPath(); g.arc(0, -s * 0.4, s * 0.58, 0, 7); g.fill();
+    g.strokeStyle = '#b85f1e'; g.lineWidth = s * 0.09; g.beginPath(); for (const k of [-0.2, 0, 0.2]) { g.moveTo(k * s, -s * 0.92); g.lineTo(k * s, -s * 0.7); } g.stroke();
+    for (const k of [-1, 1]) { g.fillStyle = '#c8f25a'; g.beginPath(); g.arc(k * s * 0.24, -s * 0.42, s * 0.15, 0, 7); g.fill(); g.fillStyle = '#111'; g.beginPath(); g.ellipse(k * s * 0.24, -s * 0.42, s * 0.05, s * 0.12, 0, 0, 7); g.fill(); }
+    g.fillStyle = '#ff8a9a'; g.beginPath(); g.arc(0, -s * 0.22, s * 0.07, 0, 7); g.fill(); g.strokeStyle = '#ffffffaa'; g.lineWidth = 1; g.beginPath(); for (const k of [-1, 1]) for (const v of [-0.06, 0.06]) { g.moveTo(k * s * 0.2, -s * 0.18); g.lineTo(k * s * 0.8, -s * (0.2 + v * 2)); } g.stroke();
+    g.restore();
+  }
+  // the spirit level: the bubble shows the tilt, the pale one — where the tree will lean with this toy
+  function level() {
+    const w = Math.min(260, W * 0.56), x = px - w / 2, y = H - 131, f = (v) => px + clamp(v / LIMIT, -1, 1) * (w / 2 - 12);
+    const c = g.createLinearGradient(x, 0, x + w, 0); c.addColorStop(0, '#ff5a6e'); c.addColorStop(0.22, '#ffd23f'); c.addColorStop(0.42, '#5df2a5'); c.addColorStop(0.58, '#5df2a5'); c.addColorStop(0.78, '#ffd23f'); c.addColorStop(1, '#ff5a6e');
+    g.fillStyle = '#120c1ecc'; rr(x - 4, y - 4, w + 8, 24, 12); g.fill(); g.fillStyle = c; rr(x, y, w, 16, 8); g.fill(); g.fillStyle = '#0006'; g.fillRect(px - 1, y, 2, 16);
+    const h = hooks[hover >= 0 ? hover : sel]; if (h && !h.toy) { const e = (torque() + KINDS[queue[0].kind] * h.x) * pull(); g.strokeStyle = Math.abs(e) > LIMIT * 0.8 ? '#fff' : '#ffffffc0'; g.lineWidth = 2.5; g.setLineDash([4, 3]); g.beginPath(); g.arc(f(e), y + 8, 9, 0, 7); g.stroke(); g.setLineDash([]); }
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(f(a), y + 8, 8, 0, 7); g.fill(); g.strokeStyle = '#2a1c3a'; g.lineWidth = 2; g.stroke();
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); if (shake) g.translate(Math.sin(time * 60) * shake * 6, 0);
+    room(); drawTree();
+    const lit = done ? Math.min(1, done * 1.5) : 0;
+    if (state !== 'start' && !done) hooks.forEach((h, i) => {
+      if (h.toy) return; const [x, y] = hookAt(h), on = i === hover || i === sel, k = R * (on ? 0.62 : 0.4) * (1 + Math.sin(time * 4 + i) * 0.06);
+      g.fillStyle = on ? '#ffd23fcc' : '#0c2a1fb0'; g.beginPath(); g.arc(x, y + R * 0.2, k, 0, 7); g.fill(); g.strokeStyle = on ? '#fff' : '#ffe9a0'; g.lineWidth = on ? 3 : 2; g.stroke();
+      if (on) { g.globalAlpha = 0.55; toy(queue[0].kind, x, y + R * 1.35, R, 0); g.globalAlpha = 1; }
+    });
+    for (const h of hooks) {
+      if (!h.toy) continue; const [x, y] = hookAt(h), s = h.t < 0.25 ? 0.6 + h.t * 1.6 : 1, l = R * 1.35, tx = x + Math.sin(-h.sw) * l, ty = y + Math.cos(h.sw) * l;
+      g.strokeStyle = '#f2d48a'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x, y); g.lineTo(tx, ty - R * 0.8); g.stroke(); toy(h.toy.kind, tx, ty, R * s, h.sw, lit); if (!done) tag(h.toy.kind, tx + R * 0.95, ty + R * 0.72, Math.max(6.5, R * 0.4));
+    }
+    if (cat) drawCat();
+    for (const f of falls) { g.globalAlpha = clamp((1.6 - f.t) * 2, 0, 1); toy(f.kind, f.x, f.y, R, f.a); g.globalAlpha = 1; }
+    if (state === 'start') return;
+    // the box with the toy in hand and the next ones
+    if (state === 'play' && !done) {
+      level(); const [bx, by] = boxAt(), u = left / holdTime();
+      g.fillStyle = '#1b1228e0'; g.beginPath(); g.arc(bx, by, 42, 0, 7); g.fill(); g.lineWidth = 6; g.strokeStyle = '#ffffff22'; g.stroke();
+      g.strokeStyle = u > 0.5 ? '#5df2a5' : u > 0.25 ? '#ffd23f' : '#ff5a6e'; g.lineCap = 'round'; g.beginPath(); g.arc(bx, by, 42, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * u); g.stroke();
+      const k = queue[0].kind; if (!drag || !drag.held) toy(k, bx, by, 22, Math.sin(time * 2.4) * 0.12); tag(k, bx + 28, by + 26, 13);
+      g.font = '800 11px Manrope, system-ui'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillStyle = '#ffffffb0'; g.fillText('дальше', bx + 101, by - 30);
+      for (let i = 1; i < 3; i++) { const x = bx + 34 + i * 45, r = i === 1 ? 14 : 11; g.fillStyle = '#1b1228b0'; g.beginPath(); g.arc(x, by, r + 8, 0, 7); g.fill(); toy(queue[i].kind, x, by, r, 0); tag(queue[i].kind, x + r * 0.95, by + r * 0.95, 8); }
+      if (drag && drag.held) toy(k, drag.x, drag.y, Math.max(18, R * 1.15), 0);
+    }
+    for (const p of pops) { const u = p.t / 1.1; g.globalAlpha = 1 - u * u; g.font = '800 17px Manrope, system-ui'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = '#1d1430'; g.strokeText(p.text, p.x, p.y - u * 34); g.fillStyle = p.c; g.fillText(p.text, p.x, p.y - u * 34); } g.globalAlpha = 1;
+    // the score
+    const ty = W < 560 ? 88 : 40; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8; g.fillStyle = '#fff'; g.font = '800 30px Manrope, system-ui'; g.fillText(score, W / 2, ty);
+    g.font = '800 14px Manrope, system-ui'; g.fillStyle = '#ffd98a'; g.fillText(`Ёлка ${tree} · 🎁 ${hooks.length - free().length}/${hooks.length} · ${'❤️'.repeat(Math.max(0, hearts))}${'🖤'.repeat(3 - Math.max(0, hearts))}`, W / 2, ty + 23); g.shadowBlur = 0;
+    if (msg && msg.t < 2.3) {
+      const al = Math.min(1, (2.3 - msg.t) * 3), y = ty + 56; g.globalAlpha = al; g.font = '800 24px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430'; g.strokeText(msg.text, W / 2, y); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, y);
+      if (msg.sub) { g.font = '800 14px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, y + 21); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, y + 21); } g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; layout(); }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('toysStart').textContent = bestToys; }
+
+  const lb = FreasyLeaderboard({
+    key: 'elka',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну игру: игрушки, пары, ровная ёлка и прогнанный кот.', format: (v) => `🎄 ${v}` },
+      { id: 'toys', title: 'Игрушки', column: 'best_toys', order: 'desc', note: 'Больше всего игрушек повешено за одну игру.', format: (v) => `🎁 ${v}` },
+    ],
+    bests: () => (best ? { new_score: best, new_toys: bestToys } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: tap a free hook or drag the toy there; tap the cat to chase it off ———
+  function hookNear(x, y) {
+    let bi = -1, bd = Math.max(28, Math.min(dx, dy) * 0.68);
+    hooks.forEach((h, i) => { if (h.toy) return; const [hx, hy] = hookAt(h), d = Math.hypot(x - hx, y - hy - R * 0.5); if (d < bd) { bd = d; bi = i; } });
+    return bi;
+  }
+  const onCat = (x, y) => { if (!cat || cat.st === 'run') return false; const [cx, cy] = catAt(); return Math.hypot(x - cx, y - cy) < Math.max(30, dy * 0.6); };
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || done || lb.isOpen()) return;
+    const x = e.clientX, y = e.clientY; sel = -1;
+    if (onCat(x, y)) { shoo(); return; }
+    const [bx, by] = boxAt(), held = Math.hypot(x - bx, y - by) < 50; drag = { id: e.pointerId, x, y, held }; hover = held ? -1 : hookNear(x, y);
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (state !== 'play' || done) return;
+    if (drag && e.pointerId === drag.id) { drag.x = e.clientX; drag.y = e.clientY; hover = hookNear(drag.x, drag.y); if (drag.held) cv.style.cursor = 'grabbing'; }
+    else if (!drag && e.pointerType === 'mouse') { hover = onCat(e.clientX, e.clientY) ? -1 : hookNear(e.clientX, e.clientY); if (hover >= 0) sel = -1; cv.style.cursor = hover >= 0 || onCat(e.clientX, e.clientY) || Math.hypot(e.clientX - px, e.clientY - H + 62) < 50 ? 'pointer' : ''; }
+  });
+  cv.addEventListener('pointerup', (e) => { if (!drag || e.pointerId !== drag.id) return; const i = hookNear(e.clientX, e.clientY); drag = null; hover = -1; cv.style.cursor = ''; if (i >= 0) hang(hooks[i]); });
+  cv.addEventListener('pointercancel', () => { drag = null; hover = -1; });
+  cv.addEventListener('pointerleave', () => { if (!drag) hover = -1; });
+  function step(ddx, ddy) {
+    if (sel < 0 || hooks[sel].toy) { sel = hooks.indexOf(free().sort((p, q) => Math.abs(p.x) - Math.abs(q.x))[0]); return; }
+    // the nearest free hook in that direction
+    const h = hooks[sel]; let bi = -1, bs = 1e9;
+    hooks.forEach((q, i) => { if (q.toy || i === sel) return; const u = (q.x - h.x) * ddx + (q.r - h.r) * ddy, v = Math.abs((q.x - h.x) * ddy) + Math.abs((q.r - h.r) * ddx); if (u <= 0.1) return; const s = u + v * 2.2; if (s < bs) { bs = s; bi = i; } });
+    if (bi >= 0) sel = bi;
+  }
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    const go = e.code === 'Space' || e.code === 'Enter';
+    if (state === 'play' && !done) {
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.code];
+      if (d) { e.preventDefault(); hover = -1; step(d[0], d[1]); } else if (go) { e.preventDefault(); unlockAudio(); if (!e.repeat && sel >= 0) hang(hooks[sel]); } else if (e.code === 'KeyC') shoo();
+    } else if (go && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); begin(); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; $('over').hidden = true; reset(); }
+  $('go').addEventListener('click', begin);
+  $('again').addEventListener('click', begin);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('elka-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset(); state = 'start'; msg = null;
+  // #preview: a tall tree nearly done, leaning towards the cat, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; reset(); msg = null; tree = 3; trees = 4; plant(); state = 'play'; score = 1240; hearts = 2; time = 3; a = 4.5; left = 5;
+    const row = ['ball ball', 'cane star bell', 'ball ball ball cane', 'man man - cane bell', 'cane bell bell - man ball'].map((s) => s.split(' '));
+    for (const h of hooks) { const k = row[h.r][h.i]; if (k !== '-') h.toy = { kind: k }; }
+    queue = [{ kind: 'man' }, { kind: 'bell' }, { kind: 'cane' }]; cat = { st: 'sit', t: 1, r: 3, side: 1, x: 2.3 }; hover = 11;
+    const [x, y] = hookAt(hooks.find((h) => h.r === 2 && h.i === 1)); pops = [{ x, y: y - 6, text: '+50 ×3', c: '#ffd23f', t: 0.15 }]; update = () => {};
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__elka = { get state() { return state; }, get hooks() { return hooks; }, get score() { return score; }, get hearts() { return hearts; }, get tree() { return tree; }, get trees() { return trees; }, get hung() { return hungAll; }, get cat() { return cat; }, get a() { return a; }, get done() { return done; }, get queue() { return queue; }, get left() { return left; }, get sel() { return sel; }, hookAt, boxAt, catAt, free, hang, shoo, autoHook, begin, reset, setTree(n) { tree = n; plant(); }, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

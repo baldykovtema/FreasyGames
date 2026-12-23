@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-pryaniki"></script>
+<script src="../../shared/fx.js" data-mute="pryaniki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Пряники 3D — FreasyGames 3D</title>
+<meta name="description" content="Пряники 3D на FreasyGames: объёмная праздничная кухня. Нарежь раскатанное имбирное тесто на прямоугольные пряники: в каждом ровно одна конфетка, а число на ней — сколько клеточек в прянике. Готовый противень зарумянится и покроется глазурью. Общие уровни и рекорды с обычной игрой Пряники.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 460px) { .bar { gap: 5px; } .bar button { padding: 11px 9px; font-size: 13px; min-width: 40px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button" aria-label="Заново">⟲</button>
+  <button id="undo" type="button">↶ Назад</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Пряники <span>3D</span></h1>
+    <p>На кухонном столе горят свечи, стынет какао, а на противне лежит раскатанное имбирное тесто с конфетками. Нарежь его на пряники — и они испекутся.</p>
+    <p>Каждый пряник — прямоугольник, в нём ровно одна конфетка, а число на ней говорит, сколько в прянике клеточек. Тесто должно уйти целиком, без обрезков. Уровни и рекорды общие с обычной игрой Пряники.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Резать тесто ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Проведи пальцем или мышкой от угла до угла — вырежется пряник · нажми на пряник — он снова станет тестом · Z — назад · R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const sizeFor = (lv) => lv <= 2 ? 5 : lv <= 5 ? 6 : lv <= 9 ? 7 : lv <= 14 ? 8 : lv <= 20 ? 9 : 10;
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('pryaniki-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('pryaniki-level', 1) || 1);
+  let muted = store.get('pryaniki-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+  let W = 0, H = 0, dpr = 1; const cs = 1, gx = 0, gy = 0;
+  // clue: the number on the candy in every cell (-1 — none); sol: the answer's pieces [r, c, h, w]; cut: the pieces the player made
+  let state = 'start', N = 5, clue = [], sol = [], cut = [], owner = [];
+  let time = 0, played = 0, hints = 0, parts = [], msg = null, won = 0, drag = null, undo = [], flashes = [], okT = [];
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'bandpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, Math.floor(ac.sampleRate * d)), ac.sampleRate), a = b.getChannelData(0);
+    for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const sfx = {
+    cut: () => { noise(0.09, 0.25, 3200, 'highpass'); tone(420, 0.06, 'triangle', 0.03, 0.7, 0.03); },
+    off: () => { noise(0.08, 0.15, 500, 'lowpass'); tone(260, 0.08, 'sine', 0.03, 0.8); },
+    ok: (k) => tone(784 * Math.pow(2, (k % 7) * 2 / 12), 0.1, 'sine', 0.035),
+    bad: () => tone(180, 0.16, 'square', 0.025, 0.8),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    win: () => { tone(1568, 0.6, 'sine', 0.05); tone(2093, 0.5, 'sine', 0.03, 1, 0.02); [0, 4, 7, 12, 7, 12, 16, 19].forEach((s, i) => tone(523 * Math.pow(2, s / 12), 0.2, 'triangle', 0.045, 1, 0.5 + i * 0.09)); },
+  };
+
+  // ——— Levels: the tray is cut into random rectangles, a candy goes into each, and the answer must be the only one ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  // every rectangle of the right size round a candy that holds no other candy
+  function candidates(n, clue, i) {
+    const r = Math.floor(i / n), c = i % n, a = clue[i], list = [];
+    for (let h = 1; h <= a; h++) {
+      if (a % h) continue; const w = a / h; if (h > n || w > n) continue;
+      for (let r0 = Math.max(0, r - h + 1); r0 <= Math.min(r, n - h); r0++) for (let c0 = Math.max(0, c - w + 1); c0 <= Math.min(c, n - w); c0++) {
+        let ok = true;
+        for (let rr = r0; rr < r0 + h && ok; rr++) for (let cc = c0; cc < c0 + w; cc++) { const j = rr * n + cc; if (j !== i && clue[j] > 0) { ok = false; break; } }
+        if (ok) list.push([r0, c0, h, w]);
+      }
+    }
+    return list;
+  }
+  // counts the ways to cut the tray (up to `limit`): the candy with the fewest pieces left that fit goes first
+  function solve(n, clue, limit = 2) {
+    const C = n * n, clues = [], cand = [];
+    for (let i = 0; i < C; i++) if (clue[i] > 0) { clues.push(i); cand.push(candidates(n, clue, i)); }
+    const own = new Int16Array(C).fill(-1), used = new Uint8Array(clues.length), pick = new Array(clues.length);
+    let found = 0, first = null, nodes = 0;
+    const fits = (q) => { for (let rr = q[0]; rr < q[0] + q[2]; rr++) for (let cc = q[1]; cc < q[1] + q[3]; cc++) if (own[rr * n + cc] >= 0) return false; return true; };
+    const put = (q, v) => { for (let rr = q[0]; rr < q[0] + q[2]; rr++) for (let cc = q[1]; cc < q[1] + q[3]; cc++) own[rr * n + cc] = v; };
+    function rec(placed) {
+      if (found >= limit) return; nodes++;
+      if (placed === clues.length) { for (let i = 0; i < C; i++) if (own[i] < 0) return; found++; if (!first) first = pick.slice(); return; }
+      let bk = -1, bl = null;
+      for (let k = 0; k < clues.length; k++) { if (used[k]) continue; const l = cand[k].filter(fits); if (!l.length) return; if (!bl || l.length < bl.length) { bk = k; bl = l; if (l.length === 1) break; } }
+      used[bk] = 1;
+      for (const q of bl) { put(q, bk); pick[bk] = q; rec(placed + 1); put(q, -1); if (found >= limit) break; }
+      used[bk] = 0;
+    }
+    rec(0);
+    return { found, first, nodes };
+  }
+  const maxArea = (n) => (n <= 5 ? 6 : n <= 7 ? 8 : n <= 8 ? 9 : 12);
+  function generate(n, seed) {
+    const R = rng(seed), C = n * n;
+    for (let tries = 0; tries < 300; tries++) {
+      const own = new Int16Array(C).fill(-1), rects = [];
+      // fill the tray from the top left: each free corner gets a rectangle, little ones are rare
+      for (let i = 0; i < C; i++) {
+        if (own[i] >= 0) continue;
+        const r = Math.floor(i / n), c = i % n; let wmax = 0; while (c + wmax < n && own[r * n + c + wmax] < 0) wmax++;
+        const opts = [];
+        for (let h = 1; r + h <= n; h++) for (let w = 1; w <= wmax; w++) { const a = h * w; if (a > maxArea(n)) continue; opts.push([h, w, (a === 1 ? 0.03 : a === 2 ? 0.45 : a <= 6 ? 1.3 : 1) * (Math.min(h, w) === 1 && a >= 4 ? 0.3 : 1) / (1 + Math.abs(h - w) * 0.25)]); }
+        let sum = 0; for (const o of opts) sum += o[2]; let x = R() * sum, pk = opts[0]; for (const o of opts) { x -= o[2]; if (x <= 0) { pk = o; break; } }
+        const id = rects.length; rects.push([r, c, pk[0], pk[1]]);
+        for (let rr = r; rr < r + pk[0]; rr++) for (let cc = c; cc < c + pk[1]; cc++) own[rr * n + cc] = id;
+      }
+      // too many one-cell pieces make it too easy
+      if (rects.filter((q) => q[2] * q[3] === 1).length > Math.floor(n / 4)) continue;
+      for (let k = 0; k < 8; k++) {
+        const cl = new Array(C).fill(-1);
+        for (const q of rects) { const rr = q[0] + Math.floor(R() * q[2]), cc = q[1] + Math.floor(R() * q[3]); cl[rr * n + cc] = q[2] * q[3]; }
+        if (solve(n, cl, 2).found === 1) return { clue: cl, sol: rects };
+      }
+    }
+    return null;
+  }
+  function load(lv) {
+    cur = lv; store.set('pryaniki-level', lv); N = sizeFor(lv);
+    let lvl = null; for (let k = 0; !lvl && k < 20; k++) lvl = generate(N, lv * 7919 + 101 + k * 31);
+    clue = lvl.clue; sol = lvl.sol; cut = []; rebuild(); okT = clue.map(() => 0);
+    undo = []; hints = 0; played = 0; won = 0; parts = []; drag = null; flashes = [];
+    state = 'play'; $('win').hidden = true; layout(); updateBar();
+    if (lv === 1) say('Нарежь пряники', '#ffffff', 'веди от угла до угла — по числу на конфетке');
+    else if (sizeFor(lv) !== sizeFor(lv - 1)) say('Противень побольше', '#ffd23f', `${N}×${N}`);
+    else msg = null;
+  }
+  function layout() { buildBoard(); }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  // which piece every cell belongs to (-1 — still dough)
+  function rebuild() { owner = new Array(N * N).fill(-1); cut.forEach((q, k) => { for (let r = q[0]; r < q[0] + q[2]; r++) for (let c = q[1]; c < q[1] + q[3]; c++) owner[r * N + c] = k; }); }
+  // the candies inside a piece
+  const candiesIn = (q) => { const out = []; for (let r = q[0]; r < q[0] + q[2]; r++) for (let c = q[1]; c < q[1] + q[3]; c++) if (clue[r * N + c] > 0) out.push(r * N + c); return out; };
+  // a good piece: one candy, and its number is the piece's size
+  const good = (q) => { const k = candiesIn(q); return k.length === 1 && clue[k[0]] === q[2] * q[3]; };
+  const same = (p, q) => p[0] === q[0] && p[1] === q[1] && p[2] === q[2] && p[3] === q[3];
+  const overlap = (p, q) => p[0] < q[0] + q[2] && q[0] < p[0] + p[2] && p[1] < q[1] + q[3] && q[1] < p[1] + p[3];
+  function solved() { return owner.every((o) => o >= 0) && cut.every(good); }
+  // puts a piece on the tray; the pieces under it turn back into dough. Returns the change for the undo list
+  function place(q) {
+    const before = cut.slice(); cut = cut.filter((p) => !overlap(p, q)); cut.push(q); rebuild();
+    return before;
+  }
+  function removeAt(i) { const k = owner[i]; if (k < 0) return null; const before = cut.slice(); cut.splice(k, 1); rebuild(); return before; }
+  function crumbs(q, col) {
+    const x0 = gx + q[1] * cs, y0 = gy + q[0] * cs, w = q[3] * cs, h = q[2] * cs;
+    for (let s = 0; s < 6 + q[2] * q[3]; s++) { const e = Math.random() < 0.5, t = Math.random(), x = e ? x0 + t * w : x0 + (Math.random() < 0.5 ? 0 : w), y = e ? y0 + (Math.random() < 0.5 ? 0 : h) : y0 + t * h; parts.push({ x, y, h: TOP + 0.1, vx: (Math.random() - 0.5) * 1.6, vy: (Math.random() - 0.5) * 1.6, vh: 0.8 + Math.random() * 1.2, t: 0, life: 0.6, c: col }); }
+  }
+  function after(q, quiet) {
+    updateBar();
+    if (q && !quiet) { if (good(q)) { const k = candiesIn(q)[0]; okT[k] = 1; sfx.ok(k); } }
+    if (solved()) { win(); return; }
+    if (!quiet && owner.every((o) => o >= 0)) say('Что-то не так', '#ffd23f', 'в каждом прянике одна конфетка и столько клеточек, сколько на ней');
+  }
+  function cutPiece(q) {
+    if (state !== 'play') return;
+    const was = cut.find((p) => same(p, q)); if (was) return;
+    undo.push(place(q)); sfx.cut(); crumbs(q, '#f3d6a6'); after(q);
+  }
+  function undoMove() { const b = undo.pop(); if (!b || state !== 'play') return; cut = b; rebuild(); sfx.off(); after(null, true); }
+  function hint() {
+    if (state !== 'play') return;
+    // first a piece that is wrong goes back to dough, then a piece of the answer is cut — the candy with the fewest ways first
+    const wrong = cut.findIndex((p) => !sol.some((q) => same(p, q)));
+    hints++; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды');
+    if (wrong >= 0) { const q = cut[wrong]; undo.push(cut.slice()); cut.splice(wrong, 1); rebuild(); flashes.push({ q, t: 0, bad: true }); after(null, true); return; }
+    const todo = sol.filter((q) => !cut.some((p) => same(p, q)));
+    const ways = (q) => { const k = candiesIn(q)[0]; return candidates(N, clue, k).filter((p) => !cut.some((o) => overlap(o, p))).length; };
+    todo.sort((p, q) => ways(p) - ways(q)); const q = todo[0]; if (!q) return;
+    undo.push(place(q)); flashes.push({ q, t: 0 }); crumbs(q, '#ffd23f'); after(q, true);
+  }
+  const par = () => [Math.round(N * N * 1.2 + 15), Math.round(N * N * 3.5 + 45)];
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; drag = null; msg = null;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('pryaniki-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — пряники как у бабушки!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 2300);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt;
+    if (state === 'play' && cut.length) played += dt;
+    if (state === 'won') won += dt;
+    for (let i = 0; i < okT.length; i++) okT[i] = Math.max(0, okT[i] - dt * 2.5);
+    for (const f of flashes) f.t += dt; while (flashes.length && flashes[0].t > 1.2) flashes.shift();
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.h = Math.max(TOP, p.h + p.vh * dt); p.vh -= 5 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+
+  // ——— 3D ———
+  // the tray lies on the table in cell units: cell (r, c) has its middle at x = c − N/2 + 0.5, z = r − N/2 + 0.5
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Нарежь тесто в обычной игре.</p><a class="play" style="text-decoration:none;display:block" href="../../pryaniki/">Обычные Пряники ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+  const scene = new THREE.Scene(); scene.background = new THREE.Color('#1c0e14'); scene.fog = new THREE.Fog('#1c0e14', 26, 60);
+  const canvasTex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 8; return t; };
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
+  scene.add(new THREE.HemisphereLight('#ffe9d2', '#6a3f38', 0.55));
+  const lamp = new THREE.DirectionalLight('#ffe2b8', 0.64); lamp.position.set(-6, 13, -4); lamp.castShadow = true; lamp.shadow.mapSize.set(2048, 2048);
+  { const s = lamp.shadow.camera; s.left = -11; s.right = 11; s.top = 11; s.bottom = -11; s.near = 1; s.far = 40; } lamp.shadow.bias = -0.0012; scene.add(lamp);
+  const ovenL = new THREE.PointLight('#ff7a2a', 0, 40); scene.add(ovenL);
+  const M = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra }), P = (color, extra) => new THREE.MeshPhongMaterial({ color, shininess: 60, specular: '#555555', ...extra });
+  const sphG = new THREE.SphereGeometry(1, 20, 14), boxG = new THREE.BoxGeometry(1, 1, 1), cylG = new THREE.CylinderGeometry(1, 1, 1, 24), coneG = new THREE.ConeGeometry(1, 1, 14), planeG = new THREE.PlaneGeometry(1, 1);
+  const part = (geo, mat, sx, sy, sz, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; return m; };
+  const flat = (m, y) => { m.rotation.x = -Math.PI / 2; m.position.y = y; return m; };
+  // a rounded block lying on its face: cookies, the tray, boards
+  function slab(w, d, h, r, bev = 0.05) {
+    const x = w / 2 - bev, y = d / 2 - bev, q = Math.min(r, x, y), s = new THREE.Shape();
+    s.moveTo(-x + q, -y); s.lineTo(x - q, -y); s.quadraticCurveTo(x, -y, x, -y + q); s.lineTo(x, y - q); s.quadraticCurveTo(x, y, x - q, y); s.lineTo(-x + q, y); s.quadraticCurveTo(-x, y, -x, y - q); s.lineTo(-x, -y + q); s.quadraticCurveTo(-x, -y, -x + q, -y);
+    const gm = new THREE.ExtrudeGeometry(s, { depth: Math.max(0.001, h - bev * 2), bevelEnabled: true, bevelSize: bev, bevelThickness: bev, bevelSegments: 3, curveSegments: 6 }); gm.translate(0, 0, bev); gm.rotateX(-Math.PI / 2); return gm;
+  }
+  const TY = 0.16, DH = 0.17, TOP = TY + DH, PH = 0.24; // the tray's floor, the dough's thickness and top, a cookie's thickness
+  const glowTex = canvasTex(64, 64, (c, w, h) => { const gr = c.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#ffffffff'); gr.addColorStop(0.4, '#ffffff66'); gr.addColorStop(1, '#ffffff00'); c.fillStyle = gr; c.fillRect(0, 0, w, h); });
+  const whiteM = P('#fbf4ea'), redM = P('#d8343f'), greenM = M('#1f6b4c'), green2M = M('#2d8a5e'), goldM = P('#f2b53a'), woodM = M('#c98d54'), woodDarkM = M('#8a5530'), cookieM = M('#b36a30'), icingM = M('#ffffff', { emissive: '#554444', emissiveIntensity: 0.3 });
+
+  // the wooden table with flour spilt on it
+  {
+    const t = canvasTex(1024, 1024, (c) => {
+      for (let i = 0; i < 8; i++) {
+        const y = i * 128; c.fillStyle = ['#7d4a2c', '#86502f', '#744428', '#8c5633'][(i * 3) % 4]; c.fillRect(0, y, 1024, 128);
+        for (let k = 0; k < 26; k++) { c.strokeStyle = k % 2 ? '#5c341d44' : '#a96f4530'; c.lineWidth = 1 + hash(k + i * 31) * 2.4; const yy = y + hash(k * 3 + i) * 128; c.beginPath(); c.moveTo(0, yy); c.bezierCurveTo(300, yy + 9 * hash(k), 700, yy - 9 * hash(k * 5), 1024, yy); c.stroke(); }
+        c.fillStyle = '#3a1f1099'; c.fillRect(0, y, 1024, 4); c.fillRect(hash(i * 7) * 1000, y, 4, 128);
+      }
+    }); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 6);
+    const table = flat(new THREE.Mesh(new THREE.PlaneGeometry(72, 72), M('#ffffff', { map: t })), 0); table.receiveShadow = true; scene.add(table);
+  }
+  // things round the tray: each stands in a group that moves away when the tray grows
+  const props = [];
+  const prop = (side, along, off, build) => { const o = new THREE.Group(); build(o); scene.add(o); props.push({ o, side, along, off }); return o; };
+  const flourTex = canvasTex(256, 256, (c) => { for (let i = 0; i < 1500; i++) { const a = hash(i) * 6.3, d = Math.pow(hash(i * 3), 0.8) * 124; c.fillStyle = `rgba(255,248,235,${0.5 * (1 - d / 126)})`; c.beginPath(); c.arc(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 1 + hash(i * 7) * 5, 0, 7); c.fill(); } });
+  const flour = (o, s) => { const m = flat(new THREE.Mesh(planeG, new THREE.MeshBasicMaterial({ map: flourTex, transparent: true, depthWrite: false, opacity: 0.75, color: '#e8d3c0' })), 0.012); m.scale.set(s, s, 1); m.receiveShadow = true; o.add(m); };
+  // the rolling pin
+  prop('r', -0.02, 1.5, (o) => { flour(o, 4.4); const p = new THREE.Group(); const b = part(cylG, woodM, 0.36, 2.5, 0.36, 0, 0, 0); p.add(b); for (const k of [-1, 1]) { p.add(part(cylG, woodDarkM, 0.13, 0.62, 0.13, 0, k * 1.55, 0)); p.add(part(sphG, woodDarkM, 0.17, 0.17, 0.17, 0, k * 1.87, 0)); } p.rotation.x = Math.PI / 2; p.position.y = 0.36; o.add(p); o.rotation.y = 0.18; });
+  // the bowl of flour with a wooden spoon
+  prop('l', -0.3, 1.9, (o) => {
+    flour(o, 4.2); const pts = [[0.5, 0], [0.75, 0.05], [1.05, 0.4], [1.2, 0.85], [1.26, 0.88], [1.2, 0.92], [1.08, 0.85]].map(([x, y]) => new THREE.Vector2(x, y)); const b = new THREE.Mesh(new THREE.LatheGeometry(pts, 40), P('#3f78c8', { side: THREE.DoubleSide })); b.castShadow = b.receiveShadow = true; o.add(b);
+    const st = new THREE.Mesh(new THREE.TorusGeometry(1.13, 0.035, 8, 40), whiteM); st.rotation.x = Math.PI / 2; st.position.y = 0.55; st.scale.setScalar(1.0); o.add(st); o.add(part(sphG, M('#fff8ec'), 1.06, 0.3, 1.06, 0, 0.66, 0, false));
+    const sp = part(cylG, woodM, 0.06, 2, 0.06, 0.5, 1.25, -0.2); sp.rotation.z = -0.75; o.add(sp);
+  });
+  // a mug of cocoa with marshmallows
+  prop('l', 0.45, 1.35, (o) => {
+    o.add(part(cylG, redM, 0.48, 0.92, 0.48, 0, 0.46, 0)); const rim = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.035, 8, 30), whiteM); rim.rotation.x = Math.PI / 2; rim.position.y = 0.93; o.add(rim); o.add(part(cylG, M('#5a2f1c'), 0.43, 0.02, 0.43, 0, 0.925, 0, false));
+    const h = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.07, 10, 24), redM); h.position.set(-0.5, 0.47, 0.12); h.castShadow = true; o.add(h); for (let k = 0; k < 6; k++) { const m = part(cylG, whiteM, 0.1, 0.13, 0.1, Math.cos(k * 1.1) * 0.24 * (k ? 1 : 0), 0.97, Math.sin(k * 1.1) * 0.24, false); m.rotation.set(k, 0, k * 2); o.add(m); }
+  });
+  // fir twigs with a bauble and cinnamon
+  function twig(o, x, z, ry, s) {
+    const t = new THREE.Group(); t.position.set(x, 0.1, z); t.rotation.y = ry; t.scale.setScalar(s); const st = part(cylG, woodDarkM, 0.035, 2, 0.035, 0, 0, 0); st.rotation.z = Math.PI / 2; t.add(st);
+    for (let k = 0; k < 46; k++) { const u = k / 46, n = part(coneG, k % 3 ? greenM : green2M, 0.03, 0.55 - u * 0.25, 0.03, -0.95 + u * 1.95, 0.05 + hash(k) * 0.08, 0, k % 2 === 0); const d = k % 2 ? 1 : -1; n.rotation.set(d * 1.2, 0, -0.65); n.position.z = d * 0.17; t.add(n); } o.add(t);
+  }
+  prop('r', -0.95, 1.6, (o) => { twig(o, 0, 0, 0.5, 1.1); twig(o, 0.3, 0.7, -0.3, 0.95); o.add(part(sphG, redM, 0.36, 0.36, 0.36, -0.35, 0.36, 0.55)); o.add(part(cylG, goldM, 0.08, 0.1, 0.08, -0.35, 0.74, 0.55)); o.add(part(sphG, goldM, 0.25, 0.25, 0.25, 0.42, 0.25, 0.1)); for (let k = 0; k < 3; k++) { const m = part(cylG, M('#9a5426'), 0.085, 1.1, 0.085, 0.35 + k * 0.17, 0.09, 1.35 + k * 0.05); m.rotation.set(Math.PI / 2, 0, 0.5); o.add(m); } });
+  // a plate of ready stars
+  const starG = (() => { const s = new THREE.Shape(); for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5, d = i % 2 ? 0.2 : 0.4; if (i) s.lineTo(Math.sin(a) * d, Math.cos(a) * d); else s.moveTo(0, d); } s.closePath(); const gm = new THREE.ExtrudeGeometry(s, { depth: 0.06, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.03, bevelSegments: 2 }); gm.rotateX(-Math.PI / 2); return gm; })();
+  prop('r', 1.02, 1.9, (o) => { o.add(part(cylG, whiteM, 1.05, 0.06, 1.05, 0, 0.05, 0)); const r = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.05, 8, 40), P('#4f86d6')); r.rotation.x = Math.PI / 2; r.position.y = 0.09; o.add(r); for (let k = 0; k < 6; k++) { const a = k * 1.05, m = part(starG, cookieM, 1, 1, 1, k < 5 ? Math.cos(a * 1.2) * 0.55 : 0, k < 5 ? 0.12 : 0.25, k < 5 ? Math.sin(a * 1.2) * 0.55 : 0); m.rotation.y = k; o.add(m); const i = part(starG, icingM, 0.55, 0.3, 0.55, m.position.x, m.position.y + 0.09, m.position.z, false); i.rotation.y = k; o.add(i); } });
+  // candles
+  const flames = [];
+  prop('l', -1.05, 1.2, (o) => { for (const [x, z, h] of [[0, 0, 0.9], [0.62, 0.22, 0.6]]) { o.add(part(cylG, goldM, 0.3, 0.05, 0.3, x, 0.03, z)); o.add(part(cylG, whiteM, 0.19, h, 0.19, x, h / 2, z)); const f = part(sphG, new THREE.MeshBasicMaterial({ color: '#ffd98a' }), 0.06, 0.15, 0.06, x, h + 0.15, z, false); f.receiveShadow = false; o.add(f); const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: '#ff9a3a', transparent: true, depthWrite: false, opacity: 0.55 })); s.position.set(x, h + 0.15, z); s.scale.setScalar(1.7); o.add(s); flames.push(f, s); } });
+
+  // ——— The tray, the dough, the cookies and the candies ———
+  const board = new THREE.Group(); scene.add(board);
+  const trayM = P('#8d93a8', { shininess: 90, specular: '#99a0b8' }), trayInM = P('#4a4d5e', { shininess: 40 });
+  const doughTex = canvasTex(128, 128, (c) => { c.fillStyle = '#f3d3a2'; c.fillRect(0, 0, 128, 128); for (let i = 0; i < 40; i++) { c.fillStyle = i % 3 ? '#fff6e466' : '#d8b07a55'; c.beginPath(); c.arc(hash(i) * 128, hash(i * 3) * 128, 1 + hash(i * 5) * 3.4, 0, 7); c.fill(); } c.strokeStyle = '#b98850cc'; c.lineWidth = 3; c.setLineDash([9, 12]); c.strokeRect(0, 0, 128, 128); });
+  const doughSide = M('#e6c08c'), doughTop = M('#ffffff', { map: doughTex });
+  let dough = null, cookies = [], sweets = [], sel3 = null, selKey = '', flash3 = null, shownCut = null;
+  const CANDY = ['#e5383b', '#2fa35a', '#2f7de1', '#8e4fd8', '#f2762a', '#12b0b5'], candyM = CANDY.map((c) => P(c, { shininess: 100, specular: '#888888' }));
+  const paintNum = (c, n) => { c.clearRect(0, 0, 128, 128); c.fillStyle = '#ffffff'; c.strokeStyle = '#00000066'; c.lineWidth = 9; c.lineJoin = 'round'; c.font = '800 92px Manrope, system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.strokeText(n, 64, 70); c.fillText(n, 64, 70); };
+  const numTex = {}, numM = {};
+  const numberM = (n) => { if (!numM[n]) { numTex[n] = canvasTex(128, 128, (c) => paintNum(c, n)); numM[n] = new THREE.MeshBasicMaterial({ map: numTex[n], transparent: true, depthWrite: false, depthTest: false }); } return numM[n]; };
+  // the digits are painted again once the site's font has come
+  if (document.fonts && document.fonts.load) document.fonts.load('800 92px Manrope').then(() => { for (const n in numTex) { paintNum(numTex[n].image.getContext('2d'), n); numTex[n].needsUpdate = true; } }).catch(() => {});
+  const ringG = new THREE.TorusGeometry(0.36, 0.035, 8, 32), okM = new THREE.MeshBasicMaterial({ color: '#4be39a' }), badM = new THREE.MeshBasicMaterial({ color: '#ff4a60' });
+  const cx3 = (q) => q[1] + q[3] / 2 - N / 2, cz3 = (q) => q[0] + q[2] / 2 - N / 2;
+  function drop(m) { board.remove(m); m.traverse((o) => { if (o.userData.own) { if (o.geometry) o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); }
+  const own = (m) => { m.userData.own = true; return m; };
+  function buildBoard() {
+    while (board.children.length) drop(board.children[0]);
+    const E = N / 2;
+    const tray = own(new THREE.Mesh(slab(N + 0.9, N + 0.9, TY - 0.02, 0.35, 0.05), trayM.clone())); tray.castShadow = tray.receiveShadow = true; board.add(tray);
+    const inn = part(boxG, trayInM, N + 0.36, 0.03, N + 0.36, 0, TY - 0.015, 0, false); board.add(inn);
+    // the raised rim and two handles
+    for (const [x, z, w, d] of [[0, -E - 0.32, N + 0.9, 0.13], [0, E + 0.32, N + 0.9, 0.13], [-E - 0.32, 0, 0.13, N + 0.77], [E + 0.32, 0, 0.13, N + 0.77]]) board.add(part(boxG, trayM, w, 0.3, d, x, 0.2, z));
+    for (const k of [-1, 1]) { const h = own(new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 8, 24, Math.PI), trayM.clone())); h.rotation.set(-Math.PI / 2, 0, k > 0 ? -Math.PI / 2 : Math.PI / 2); h.position.set(k * (E + 0.36), 0.28, 0); h.castShadow = true; board.add(h); }
+    dough = new THREE.InstancedMesh(boxG, [doughSide, doughSide, doughTop, doughSide, doughSide, doughSide], N * N); dough.receiveShadow = true; dough.castShadow = true; dough.frustumCulled = false; board.add(dough);
+    sweets = clue.map((n, i) => {
+      if (n < 0) return null; const o = new THREE.Group(), mat = candyM[Math.floor(hash(i * 1.7 + cur) * CANDY.length)]; o.position.set((i % N) - E + 0.5, TOP, Math.floor(i / N) - E + 0.5);
+      o.add(part(sphG, mat, 0.3, 0.22, 0.3, 0, 0.16, 0)); for (const k of [-1, 1]) { const w = part(coneG, mat, 0.15, 0.17, 0.1, k * 0.36, 0.14, 0); w.rotation.z = k * Math.PI / 2; o.add(w); }
+      const m = new THREE.Mesh(planeG, numberM(n)); m.rotation.x = -0.98; m.position.set(0, 0.35, 0.09); m.scale.setScalar(n > 9 ? 0.56 : 0.6); m.renderOrder = 5; o.add(m);
+      const ring = new THREE.Mesh(ringG, okM); ring.rotation.x = Math.PI / 2; ring.position.y = 0.03; ring.visible = false; o.add(ring); o.userData.ring = ring; board.add(o); return o;
+    });
+    cookies = []; sel3 = null; selKey = ''; flash3 = null; shownCut = null;
+    for (const p of props) { const x = (p.side === 'r' ? 1 : -1) * (E + p.off + 0.55); p.o.position.set(x, 0, p.along * Math.max(3, E)); }
+    ovenL.position.set(0, 3, E + 5); fitCamera();
+  }
+  // the icing of a baked cookie, painted on its own texture: a wavy border and a snowflake, a heart, a star or dots away from the candy
+  function icingTex(q, k) {
+    const cp = 96;
+    return canvasTex(q[3] * cp, q[2] * cp, (c, w, h) => {
+      const m = cp * 0.17; c.strokeStyle = '#ffffff'; c.fillStyle = '#ffffff'; c.lineWidth = cp * 0.065; c.lineCap = c.lineJoin = 'round'; c.beginPath();
+      const ww = w - 2 * m, hh = h - 2 * m, per = 2 * (ww + hh), steps = Math.max(12, Math.round(per / (cp * 0.12)));
+      for (let s = 0; s <= steps; s++) { let d = (s / steps) * per, x, y, nx = 0, ny = 0; if (d < ww) { x = m + d; y = m; ny = -1; } else if ((d -= ww) < hh) { x = w - m; y = m + d; nx = 1; } else if ((d -= hh) < ww) { x = w - m - d; y = h - m; ny = 1; } else { d -= ww; x = m; y = h - m - d; nx = -1; } const o = Math.sin(s * 1.6) * cp * 0.035; if (s) c.lineTo(x + nx * o, y + ny * o); else c.moveTo(x + nx * o, y + ny * o); }
+      c.stroke(); if (q[2] * q[3] === 1) return;
+      const kind = Math.floor(hash(k * 3.1 + cur * 0.7) * 4), ci = candiesIn(q)[0], cr = Math.floor(ci / N), cc = ci % N, far = [];
+      for (let r = q[0]; r < q[0] + q[2]; r++) for (let c0 = q[1]; c0 < q[1] + q[3]; c0++) far.push([Math.abs(r - cr) + Math.abs(c0 - cc), r, c0]); far.sort((p, o) => o[0] - p[0]);
+      const fx = (far[0][2] - q[1] + 0.5) * cp, fy = (far[0][1] - q[0] + 0.5) * cp, s = cp * 0.25; c.beginPath();
+      if (kind === 0) { for (let i = 0; i < 6; i++) { const an = i * Math.PI / 3; c.moveTo(fx, fy); c.lineTo(fx + Math.cos(an) * s, fy + Math.sin(an) * s); const bx = fx + Math.cos(an) * s * 0.6, by = fy + Math.sin(an) * s * 0.6; for (const t of [-0.6, 0.6]) { c.moveTo(bx, by); c.lineTo(bx + Math.cos(an + t) * s * 0.3, by + Math.sin(an + t) * s * 0.3); } } c.stroke(); }
+      else if (kind === 1) { c.moveTo(fx, fy + s * 0.8); c.bezierCurveTo(fx - s * 1.5, fy - s * 0.2, fx - s * 0.6, fy - s * 1.1, fx, fy - s * 0.35); c.bezierCurveTo(fx + s * 0.6, fy - s * 1.1, fx + s * 1.5, fy - s * 0.2, fx, fy + s * 0.8); c.stroke(); }
+      else if (kind === 2) { for (let i = 0; i < 10; i++) { const an = -Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? s * 0.42 : s; c.lineTo(fx + Math.cos(an) * d, fy + Math.sin(an) * d); } c.closePath(); c.stroke(); }
+      else for (const [x, y] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]]) { c.beginPath(); c.arc(fx + x * s * 0.6, fy + y * s * 0.6, cp * 0.05, 0, 7); c.fill(); }
+    });
+  }
+  const RAW = new THREE.Color('#e9b878'), RAWBAD = new THREE.Color('#e79c86'), BAKED = ['#b0632b', '#a35827', '#bb6e32'].map((c) => new THREE.Color(c)), dm = new THREE.Object3D();
+  function syncCut(dt) {
+    if (shownCut !== cut.slice().map((q) => q.join()).join('|')) {
+      shownCut = cut.map((q) => q.join()).join('|');
+      // the cells still uncut make the sheet of dough
+      let n = 0; for (let i = 0; i < N * N; i++) if (owner[i] < 0) { dm.position.set((i % N) - N / 2 + 0.5, TY + DH / 2, Math.floor(i / N) - N / 2 + 0.5); dm.scale.set(1, DH, 1); dm.updateMatrix(); dough.setMatrixAt(n++, dm.matrix); } dough.count = n; dough.instanceMatrix.needsUpdate = true;
+      cookies = cookies.filter((c) => { if (cut.includes(c.q)) return true; drop(c.o); return false; });
+      for (const q of cut) if (!cookies.some((c) => c.q === q)) { const o = own(new THREE.Mesh(slab(q[3] - 0.09, q[2] - 0.09, PH, 0.2), M('#ffffff'))); o.castShadow = o.receiveShadow = true; o.position.set(cx3(q), TY, cz3(q)); board.add(o); cookies.push({ q, o, t: 0, ice: null, col: Math.floor(hash(q[0] * 5 + q[1] * 3.3) * 3) }); }
+    }
+    const bake = state === 'won' ? Math.min(1, won * 1.1) : 0, rise = Math.sin(bake * Math.PI) * 0.06;
+    cookies.forEach((c, k) => {
+      c.t = Math.min(1, c.t + dt * 5); const u = 1 - c.t; c.o.position.y = TY + u * u * 0.3; c.o.scale.set(1 - u * 0.06, 1 + rise * 2, 1 - u * 0.06); c.o.material.color.copy(good(c.q) ? RAW : RAWBAD); if (bake) c.o.material.color.lerp(BAKED[c.col], bake);
+      if (bake && !c.ice) { c.ice = own(flat(new THREE.Mesh(new THREE.PlaneGeometry(c.q[3], c.q[2]), new THREE.MeshBasicMaterial({ map: icingTex(c.q, k), transparent: true, depthWrite: false, opacity: 0 })), PH + 0.006)); c.o.add(c.ice); }
+      if (c.ice) c.ice.material.opacity = clampN((won - 0.9) * 2, 0, 1);
+    });
+    const full = owner.every((o) => o >= 0);
+    sweets.forEach((o, i) => {
+      if (!o) return; const k = owner[i], c = k < 0 ? null : cookies.find((x) => x.q === cut[k]), q = k < 0 ? null : cut[k], bad = q && !good(q) && (candiesIn(q).length > 1 || q[2] * q[3] > clue[i] || full);
+      o.position.y = c ? c.o.position.y + PH * c.o.scale.y : TOP; o.scale.setScalar(0.88 * (1 + okT[i] * 0.3)); const r = o.userData.ring; r.visible = !!q && state !== 'won' && (bad || good(q)); r.material = bad ? badM : okM;
+    });
+    // the piece being cut, and the hint's flash
+    const key = drag && drag.q ? drag.q.join() + good(drag.q) : '';
+    if (key !== selKey) { selKey = key; if (sel3) drop(sel3); sel3 = key ? frame3(drag.q, good(drag.q) ? '#2fd98a' : '#ffc02e') : null; }
+    const f = flashes.length ? flashes[flashes.length - 1] : null;
+    if (flash3 && (!f || flash3.userData.f !== f)) { drop(flash3); flash3 = null; } if (f && !flash3) { flash3 = frame3(f.q, f.bad ? '#ff5a6e' : '#ffe14a'); flash3.userData.f = f; } if (flash3) flash3.children.forEach((m) => { m.material.opacity = m.userData.op * (1 - f.t / 1.2) * 1.6; });
+  }
+  function frame3(q, col) {
+    const o = new THREE.Group(), y = TY + PH + 0.05, w = q[3] - 0.04, d = q[2] - 0.04; const bit = (sx, sy, sz, x, z, op) => { const m = own(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: op, depthWrite: false }))); m.scale.set(sx, sy, sz); m.position.set(x, 0, z); m.userData.op = op; o.add(m); };
+    bit(w, 0.02, d, 0, 0, 0.3); bit(w, 0.08, 0.07, 0, -d / 2, 0.95); bit(w, 0.08, 0.07, 0, d / 2, 0.95); bit(0.07, 0.08, d, -w / 2, 0, 0.95); bit(0.07, 0.08, d, w / 2, 0, 0.95); o.position.set(cx3(q), y, cz3(q)); board.add(o); return o;
+  }
+  // steam over the hot cookies and icing sugar falling on them
+  const steam = Array.from({ length: 16 }, () => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false, opacity: 0 })); s.visible = false; scene.add(s); return s; });
+  const MAXP = 400, mkPoints = (col, size) => { const pos = new Float32Array(MAXP * 3), gm = new THREE.BufferGeometry(); gm.setAttribute('position', new THREE.BufferAttribute(pos, 3)); const m = new THREE.Points(gm, new THREE.PointsMaterial({ color: col, size, transparent: true, opacity: 0.95 })); m.frustumCulled = false; scene.add(m); return { pos, gm }; };
+  const crumb = mkPoints('#f3d6a6', 0.11), sugar = mkPoints('#ffffff', 0.06);
+  function syncFx() {
+    const w = state === 'won' ? won : 0; ovenL.intensity = w ? Math.min(1, w) * (1.15 + Math.sin(time * 9) * 0.08) : 0;
+    flames.forEach((f, i) => { const k = 1 + Math.sin(time * 11 + i) * 0.08 + Math.sin(time * 7.3 + i * 2) * 0.06; if (i % 2) f.scale.setScalar(1.7 * k); else f.scale.y = 0.15 * k; });
+    steam.forEach((s, i) => { s.visible = w > 0; if (!w) return; const u = (w * 0.45 + i / 16) % 1; s.position.set((hash(i * 5) - 0.5) * N + Math.sin(w * 2 + i) * 0.2, 0.5 + u * 3, (hash(i * 9) - 0.5) * N); s.scale.setScalar(0.8 + u * 1.8); s.material.opacity = Math.sin(u * Math.PI) * 0.22 * Math.min(1, w); });
+    let n = 0; for (const p of parts) { if (n >= MAXP) break; crumb.pos[n * 3] = p.x - N / 2; crumb.pos[n * 3 + 1] = p.h; crumb.pos[n * 3 + 2] = p.y - N / 2; n++; } crumb.gm.setDrawRange(0, n); crumb.gm.attributes.position.needsUpdate = true;
+    n = w > 0.9 ? 260 : 0; for (let i = 0; i < n; i++) { const u = ((w - 0.9) * 0.5 + hash(i * 7)) % 1; sugar.pos[i * 3] = (hash(i) - 0.5) * (N + 1); sugar.pos[i * 3 + 1] = 5 - u * 4.6; sugar.pos[i * 3 + 2] = (hash(i * 3) - 0.5) * (N + 1); } sugar.gm.setDrawRange(0, n); sugar.gm.attributes.position.needsUpdate = true;
+  }
+  const ndc = new THREE.Vector2(), ray3 = new THREE.Raycaster(), topP = new THREE.Plane(new THREE.Vector3(0, 1, 0), -TOP), hitP = new THREE.Vector3(), v3 = new THREE.Vector3();
+  // the point on the dough under the finger, in cell units — the same units the 2D logic uses
+  function groundAt(px, py) { ndc.set(px / W * 2 - 1, -(py / H) * 2 + 1); ray3.setFromCamera(ndc, camera); return ray3.ray.intersectPlane(topP, hitP) ? [hitP.x + N / 2, hitP.z + N / 2] : [-99, -99]; }
+  function scr(x, y, z) { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * W, (1 - v3.y) / 2 * H]; }
+  const camT = new THREE.Vector3(), camBase = new THREE.Vector3();
+  function fitCamera() {
+    if (!W) return;
+    const top = (W < 560 ? 132 : 84) / H, bottom = 84 / H, E = N / 2 + 0.45;
+    camera.aspect = W / H; camera.fov = H > W ? 46 : 36; camera.updateProjectionMatrix();
+    for (let d = 3; d < 160; d += 0.1) {
+      // the view is moved along the table so the tray sits in the free part of the screen, between the title and the buttons
+      const z = (bottom - top) * d * 0.3; camT.set(0, 0, z); camera.position.set(0, d * 0.86, d * 0.51 + z); camera.lookAt(camT); camera.updateMatrixWorld();
+      let ok = true; for (const [x, zz] of [[-E, -E], [E, -E], [-E, E], [E, E]]) { v3.set(x, 0.3, zz).project(camera); if (Math.abs(v3.x) > 0.96 || v3.y > 1 - top * 2 || v3.y < -1 + bottom * 2) { ok = false; break; } }
+      if (ok) break;
+    }
+    camBase.copy(camera.position);
+  }
+  function draw(dt = 0.016) {
+    camera.position.set(camBase.x + Math.sin(time * 0.21) * 0.15, camBase.y, camBase.z + Math.sin(time * 0.17) * 0.1); camera.lookAt(camT); camera.updateMatrixWorld();
+    syncCut(dt); syncFx(); renderer.render(scene, camera);
+    // the overlay: the title, the size of the piece being cut and messages
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (state === 'start') return;
+    if (drag && drag.q) {
+      const q = drag.q, t = `${q[3]}×${q[2]} = ${q[2] * q[3]}`, [x, y0] = scr(cx3(q), TOP + 0.1, q[0] - N / 2), y = Math.max(18, y0 - 12);
+      g.font = '800 17px Manrope, system-ui'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; g.lineWidth = 5; g.strokeStyle = '#1d1430'; g.strokeText(t, x, y); g.fillStyle = good(q) ? '#5df2a5' : '#ffd23f'; g.fillText(t, x, y);
+    }
+    if (state === 'won') { g.font = '18px system-ui'; g.textAlign = 'center'; for (let i = 0; i < 20; i++) { const x = (i * 97) % W, y = ((i * 53 + won * (60 + (i % 4) * 20)) % (H + 40)) - 20; g.globalAlpha = Math.min(1, won); g.fillStyle = ['#ffd23f', '#ff8a8a', '#ffe0b0', '#5df2a5'][i % 4]; g.fillText(['✦', '❄', '★'][i % 3], x + Math.sin(won + i) * 12, y); } g.globalAlpha = 1; }
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000c'; g.shadowBlur = 8;
+    const ty = W < 560 ? 92 : 40;
+    g.fillStyle = '#fff'; g.font = '800 26px Manrope, system-ui'; g.fillText(`Уровень ${cur}`, W / 2, ty);
+    g.font = '800 13px Manrope, system-ui'; g.fillStyle = '#ffd98a';
+    const st = starsBy[cur] ? ' · ' + '★'.repeat(starsBy[cur]) : '', all = sol.length, okN = cut.filter(good).length;
+    g.fillText(`🍪 ${N}×${N} · пряников ${okN} из ${all} · ⏱ ${clock(played)} · ★★★ до ${clock(par()[0])}${st}`, W / 2, ty + 22);
+    g.shadowBlur = 0;
+    if (msg && msg.t < 2.6) {
+      const a = Math.min(1, (2.6 - msg.t) * 3); g.globalAlpha = a; g.font = '800 24px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430';
+      const my = Math.min(H - 110, scr(0, 0, N / 2 + 0.5)[1] + 34);
+      g.strokeText(msg.text, W / 2, my); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, my);
+      if (msg.sub) { g.font = '800 14px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, my + 21); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, my + 21); }
+      g.globalAlpha = 1;
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(dt); requestAnimationFrame(frame); }
+  function resize() { dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; fitCamera(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); $('hint').disabled = state !== 'play'; $('undo').disabled = state !== 'play' || !undo.length; }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'pryaniki',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🍪 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: drag from one corner cell to the other to cut a piece; a tap on a piece turns it back into dough ———
+  function cellAt(x, y, clampIt) {
+    let c = Math.floor((x - gx) / cs), r = Math.floor((y - gy) / cs);
+    if (clampIt) { c = clampN(c, 0, N - 1); r = clampN(r, 0, N - 1); }
+    return c < 0 || r < 0 || c >= N || r >= N ? -1 : r * N + c;
+  }
+  const rectOf = (a, b) => { const r0 = Math.floor(a / N), c0 = a % N, r1 = Math.floor(b / N), c1 = b % N; return [Math.min(r0, r1), Math.min(c0, c1), Math.abs(r1 - r0) + 1, Math.abs(c1 - c0) + 1]; };
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return;
+    const [x, y] = groundAt(e.clientX, e.clientY), a = cellAt(x, y); if (a < 0) return;
+    drag = { id: e.pointerId, a, b: a, q: null, moved: false, sx: x, sy: y };
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id || state !== 'play') return;
+    const [x, y] = groundAt(e.clientX, e.clientY), b = cellAt(x, y, true);
+    if (b !== drag.b || (!drag.moved && Math.hypot(x - drag.sx, y - drag.sy) > cs * 0.3)) { drag.moved = drag.moved || b !== drag.a; drag.b = b; drag.q = drag.moved ? rectOf(drag.a, b) : null; }
+  });
+  cv.addEventListener('pointerup', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag; drag = null; if (state !== 'play') return;
+    if (d.moved && d.q) { cutPiece(d.q); return; }
+    // a tap: a piece goes back to dough; on plain dough a one-cell piece is cut
+    if (owner[d.a] >= 0) { const q = cut[owner[d.a]]; undo.push(removeAt(d.a)); sfx.off(); crumbs(q, '#f0cf9e'); after(null, true); }
+    else cutPiece(rectOf(d.a, d.a));
+  });
+  cv.addEventListener('pointercancel', () => { drag = null; });
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    if (state === 'play' && e.code === 'KeyR') { e.preventDefault(); load(cur); return; }
+    if (state === 'play' && e.code === 'KeyZ') { e.preventDefault(); undoMove(); return; }
+    if ((e.code === 'Space' || e.code === 'Enter') && !$('start').hidden) { e.preventDefault(); begin(); }
+    else if ((e.code === 'Space' || e.code === 'Enter') && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('undo').addEventListener('click', (e) => { undoMove(); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('pryaniki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests();
+  // behind the start screen: the dough of level 1
+  { const lvl = generate(N, 7919 + 101); clue = lvl.clue; sol = lvl.sol; rebuild(); okT = clue.map(() => 0); buildBoard(); }
+  // #preview: an 8×8 tray with most pieces cut and one being cut, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; load(7); msg = null;
+    sol.forEach((q, k) => { if (hash(k * 1.3) > 0.3) cut.push(q); });
+    rebuild();
+    const rest = sol.filter((q) => !cut.some((p) => same(p, q))); if (rest[0]) drag = { q: rest[0], a: 0, b: 0, moved: true };
+    played = 52;
+    update = (dt) => { time += dt; };
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__pryaniki3d = { scr, groundAt, TOP, get state() { return state; }, get N() { return N; }, get clue() { return clue; }, get sol() { return sol; }, get cut() { return cut; }, get owner() { return owner; }, cutPiece, solved, hint, load, begin, undoMove, generate, solve, candidates, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
