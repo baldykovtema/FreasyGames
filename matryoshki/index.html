@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="matryoshki"></script>
+<script src="../shared/fx.js" data-mute="matryoshki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#1b1440">
+<title>Матрёшки — FreasyGames</title>
+<meta name="description" content="Матрёшки на FreasyGames: лавка на зимней ярмарке, девять мест на полке и матрёшки пяти размеров. Прячь меньшую в большую, собирай семьи целиком, радуй покупателей и не дай полке заполниться. Таблицы лидеров по очкам и собранным семьям.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🪆 Новая игра</div>
+    <h1><span>Матрёшки</span></h1>
+    <p>У тебя лавка на зимней ярмарке и полка на девять мест. Матрёшки приходят по одной, и ставить их надо сразу.</p>
+    <p>Прячь соседние размеры одного цвета друг в друга: 2 войдёт в 3, а 4 накроет 3. Собери всех от 1 до 5 — семья уедет к покупателю, а место освободится.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · больше всего семей: <b id="famStart">0</b></p>
+    <button class="play" id="go" type="button">Открыть лавку ↗</button>
+    <button class="ghost" id="resume" type="button" hidden>Продолжить прошлую игру</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на место — матрёшка встанет туда · перетащи одну на другую, чтобы соединить · клавиши: стрелки и пробел, J — золотая, G — подарить</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Полка заполнилась</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Собрано семей: <b id="famOver">0</b> · дней: <b id="daysOver">0</b> · довольных покупателей: <b id="custOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · больше всего семей: <b id="famBestOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё раз ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, u) => a + (b - a) * u;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков');
+  const famWord = (n) => plural(n, 'семья', 'семьи', 'семей');
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const TAU = Math.PI * 2, N = 5, SLOTS = 9;
+  // c — the scarf, d — its shade, a — the pattern; the pattern differs too, so the colour is never the only sign
+  const FAMS = [
+    { c: '#ee3f52', d: '#a81a38', a: '#ffd45e' }, { c: '#3f86f2', d: '#1c479f', a: '#ffffff' }, { c: '#2fb168', d: '#126b41', a: '#ffe27a' },
+    { c: '#f9b321', d: '#c06e08', a: '#d8323f' }, { c: '#9b5cf0', d: '#5a2aa6', a: '#ffd45e' }, { c: '#ff8cc4', d: '#cb3f85', a: '#ffffff' },
+  ];
+  const GOLD = { c: '#ffd64a', d: '#c98a10', a: '#ffffff' };
+  const GUESTS = ['🐻', '🦊', '🐰', '🐱', '🐼', '🐨', '🐯', '🦉', '🐧', '🦌'];
+  // an old fair song: every doll that finds its place plays the next note
+  const SONG = [16, 11, 12, 14, 12, 11, 9, 9, 12, 16, 14, 12, 11, 12, 14, 16, 12, 9, 9, 14, 17, 21, 19, 17, 16, 12, 16, 14, 12, 11, 11, 12, 14, 16, 12, 9, 9];
+
+  let best = +store.get('matryoshki-best', 0) || 0, bestFam = +store.get('matryoshki-best-families', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('matryoshki-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('matryoshki-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, C = 110, GX = 0, GY = 0, wide = false, P = {};
+  let state = 'start', time = 0, why = '';
+  // a slot: { f family colour, lo, hi — the sizes inside } or null; ice — frozen places
+  let slots = [], ice = [], bag = [], queue = [], day = 1, made = 0, families = 0, score = 0, gifts = 1, jokers = 0, streak = 0, since = 99, guest = null, guestWait = 3, served = 0, turns = 0, note = 0;
+  let mode = null, sel = -1, drag = null, hover = -1;
+  let anims = [], flys = [], parades = [], pops = [], parts = [], msg = null, shake = 0, told = {}, handT = 1, sprites = {}, bg = null;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  const semi = (s) => 330 * Math.pow(2, (s - 9) / 12);
+  const sfx = {
+    put: () => { tone(200, 0.09, 'sine', 0.09, 0.6); tone(1100, 0.03, 'square', 0.012); },
+    nest: () => { const f = semi(SONG[note++ % SONG.length]); tone(f, 0.26, 'triangle', 0.07, 1, 0.14); tone(f * 2, 0.14, 'sine', 0.025, 1, 0.14); tone(240, 0.06, 'sine', 0.08, 0.7, 0.3); },
+    family: (k) => { [0, 4, 7, 12, 16].forEach((s, i) => { tone(semi(s + Math.min(k, 5)), 0.3, 'triangle', 0.055, 1, 0.3 + i * 0.09); tone(semi(s + 12 + Math.min(k, 5)), 0.16, 'sine', 0.02, 1, 0.3 + i * 0.09); }); },
+    no: () => tone(150, 0.14, 'square', 0.025, 0.8),
+    coin: () => { tone(988, 0.1, 'sine', 0.05, 1, 0.5); tone(1319, 0.3, 'sine', 0.05, 1, 0.58); },
+    guest: () => { tone(1568, 0.3, 'sine', 0.035); tone(1318, 0.4, 'sine', 0.03, 1, 0.14); },
+    bye: () => tone(392, 0.3, 'triangle', 0.04, 0.7),
+    ice: () => [0, 7, 14].forEach((s, i) => tone(1800 * Math.pow(2, s / 12), 0.12, 'sine', 0.02, 1, i * 0.05)),
+    day: () => [0, 4, 7, 12, 7, 12].forEach((s, i) => tone(semi(s + 9), 0.26, 'triangle', 0.05, 1, 0.8 + i * 0.12)),
+    over: () => [7, 4, 0, -5].forEach((s, i) => tone(392 * Math.pow(2, s / 12), 0.24, 'triangle', 0.05, 1, i * 0.13)),
+  };
+  function say(text, color, sub, d = 2.6) { msg = { text, color, sub, t: 0, d }; }
+  const pop = (x, y, text, c, delay = 0) => pops.push({ x, y, text, c, t: -delay });
+  const spark = (x, y, n, c, delay = 0) => { for (let k = 0; k < n; k++) { const a = rnd(0, TAU), v = rnd(60, 260); parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 80, t: -delay, life: rnd(0.5, 1.1), c: Array.isArray(c) ? pick(c) : c, s: rnd(2, 5) }); } };
+
+  // ——— The rules ———
+  const coloursOn = (d) => d <= 1 ? 3 : d <= 3 ? 4 : d <= 6 ? 5 : 6;
+  const goalOf = (d) => 3 + Math.min(5, d);
+  // whole families in a random order; later a few dolls that belong to nobody
+  function fillBag() {
+    const n = coloursOn(day), b = [];
+    for (let f = 0; f < n; f++) for (let s = 1; s <= N; s++) b.push({ f, s });
+    for (let k = 0; k < Math.min(4, Math.floor(day / 2)); k++) b.push({ f: Math.floor(rnd(0, n)), s: 1 + Math.floor(rnd(0, N)) });
+    for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; }
+    bag = b;
+  }
+  const draw1 = () => { if (!bag.length) fillBag(); return bag.pop(); };
+  const fits = (d, i) => !ice[i] && (!slots[i] || (slots[i].f === d.f && (d.s === slots[i].lo - 1 || d.s === slots[i].hi + 1)));
+  const joins = (i, j) => i !== j && slots[i] && slots[j] && !ice[i] && !ice[j] && slots[i].f === slots[j].f && (slots[i].hi + 1 === slots[j].lo || slots[j].hi + 1 === slots[i].lo);
+  const partner = (i) => { for (let j = 0; j < SLOTS; j++) if (joins(i, j)) return j; return -1; };
+  const near = (i) => { const c = i % 3, r = Math.floor(i / 3), o = []; if (c) o.push(i - 1); if (c < 2) o.push(i + 1); if (r) o.push(i - 3); if (r < 2) o.push(i + 3); return o; };
+  const stuck = () => { for (let i = 0; i < SLOTS; i++) if (fits(queue[0], i) || partner(i) >= 0) return false; return true; };
+
+  function reset() {
+    state = 'play'; why = ''; slots = Array(SLOTS).fill(null); ice = Array(SLOTS).fill(false); bag = []; day = 1; made = 0; families = 0; score = 0; gifts = 1; jokers = 0;
+    streak = 0; since = 99; guest = null; guestWait = 3; served = 0; turns = 0; note = 0; mode = null; sel = -1; drag = null; anims = Array(SLOTS).fill(null); flys = []; parades = []; pops = []; parts = []; told = {}; handT = 1;
+    queue = [draw1(), draw1(), draw1()]; say('День 1', '#ffffff', 'нажми на место — матрёшка встанет туда', 3.6);
+  }
+  const KEEP = 'matryoshki-game';
+  function save() { if (state === 'play') store.set(KEEP, JSON.stringify({ slots, ice, bag, queue, day, made, families, score, gifts, jokers, streak, since, guest, guestWait, served, turns, note })); }
+  function load() { try { const s = JSON.parse(store.get(KEEP, '')); return s && Array.isArray(s.slots) && s.slots.length === SLOTS && Array.isArray(s.queue) && s.queue.length === 3 && s.turns > 0 ? s : null; } catch { return null; } }
+  function resume() {
+    const s = load(); if (!s) return begin(); reset();
+    ({ slots, ice, bag, queue, day, made, families, score, gifts, jokers, streak, since, guest, guestWait, served, turns, note } = s); told = { fit: true, join: true, joker: true, ice: true };
+    say(`День ${day}`, '#ffffff', 'с возвращением в лавку'); check();
+  }
+
+  const at = (i) => [GX + (i % 3 + 0.5) * C, GY + (Math.floor(i / 3) + 0.86) * C];
+  const mid = (i) => [GX + (i % 3 + 0.5) * C, GY + (Math.floor(i / 3) + 0.5) * C];
+  const count = (s) => s.hi - s.lo + 1;
+  // the old look of the place stays until the flying doll arrives
+  function moved(i, before, inner, delay) { anims[i] = { t: -delay, before, inner }; }
+
+  // the current doll goes to place i
+  function put(i) {
+    const d = queue[0]; if (!fits(d, i)) return false;
+    const was = slots[i], [x, y] = at(i); flys.push({ f: d.f, s: d.s, x0: P.hand[0], y0: P.hand[1], x1: x, y1: y, t: 0 });
+    if (!was) { slots[i] = { f: d.f, lo: d.s, hi: d.s }; moved(i, null, 0, 0.17); score += 5; sfx.put(); }
+    else grow(i, d.s, 0.17);
+    queue.shift(); queue.push(draw1()); handT = 0; turn(); return true;
+  }
+  // size s joins the dolls in place i
+  function grow(i, s, delay) {
+    const was = { ...slots[i] }, q = slots[i]; if (s < q.lo) q.lo = s; else q.hi = s;
+    moved(i, was, s === q.hi ? was.hi : s, delay); const p = 10 * count(q); score += p; const [x, y] = mid(i); pop(x, y - C * 0.2, `+${p}`, '#fff3b0', delay); sfx.nest();
+    if (!told.fit) { told.fit = true; say('Матрёшка в матрёшке!', '#ffd45e', 'собери всех от 1 до 5'); }
+    done(i);
+  }
+  function join(i, j) {
+    if (!joins(i, j)) return false;
+    const a = slots[i], b = slots[j], [x0, y0] = drag && drag.moved ? [drag.x, drag.y + C * 0.4] : at(i), [x1, y1] = at(j);
+    flys.push({ f: a.f, s: a.hi, x0, y0, x1, y1, t: 0 }); const was = { ...b }; slots[j] = { f: b.f, lo: Math.min(a.lo, b.lo), hi: Math.max(a.hi, b.hi) }; slots[i] = null; anims[i] = null;
+    moved(j, was, Math.min(a.hi, b.hi), 0.17); const p = 10 * count(slots[j]); score += p; const [x, y] = mid(j); pop(x, y - C * 0.2, `+${p}`, '#fff3b0', 0.17); sfx.nest(); told.join = true; done(j); check(); save(); return true;
+  }
+  function done(i) {
+    const q = slots[i]; if (!q || q.lo > 1 || q.hi < N) return;
+    slots[i] = null; anims[i] = null; streak = since <= 4 ? streak + 1 : 0; since = 0; families++; made++;
+    const [x, y] = at(i); let p = 100 + streak * 50; const love = guest && guest.f === q.f;
+    parades.push({ f: q.f, x, y, t: -0.17, to: love ? P.guest : null }); sfx.family(streak);
+    if (love) { p += 150; served++; if (served % 2 === 0 && gifts < 3) { gifts++; say('Покупатель доволен!', '#5df2a5', 'и оставил тебе 🎁'); } else say('Покупатель доволен!', '#5df2a5', '+150'); sfx.coin(); guest.happy = 1; guest.t = 0; guestWait = 3; }
+    else say(streak ? `Семья за семьёй! ×${streak + 1}` : 'Семья в сборе!', '#ffd45e', streak ? `ещё +${streak * 50}` : null, 1.8);
+    score += p; pop(x, y - C * 0.55, `+${p}`, '#ffd45e', 0.35); spark(x, y - C * 0.4, 34, [FAMS[q.f].c, '#ffd45e', '#ffffff'], 0.3);
+    if (families % 4 === 0 && jokers < 3) { jokers++; if (!told.joker) { told.joker = true; say('Золотая матрёшка!', '#ffd64a', 'станет любой, какой не хватает', 3.4); } spark(...P.joker, 18, '#ffd64a', 0.4); }
+    for (const j of near(i)) if (ice[j]) { ice[j] = false; const [a, b] = mid(j); spark(a, b, 20, '#cfefff', 0.3); sfx.ice(); }
+    if (made >= goalOf(day)) nextDay();
+  }
+  function nextDay() {
+    const b = 50 * day, had = coloursOn(day); day++; made = 0; score += b; if (gifts < 3) gifts++; sfx.day();
+    let sub = `за прошлый день +${b}`;
+    if (coloursOn(day) > had) sub = 'на ярмарку привезли новый цвет';
+    if (day >= 4 && day % 2 === 0) {
+      const free = slots.map((s, i) => i).filter((i) => !slots[i] && !ice[i]); if (free.length > 2) { const i = pick(free); ice[i] = true; sub = 'мороз сковал одно место: собери семью рядом'; sfx.ice(); }
+    }
+    say(`День ${day}`, '#ffffff', sub, 3.4); if (state === 'play') FX.confetti(50);
+  }
+  function turn() {
+    turns++; since++;
+    if (guest && !guest.happy) { guest.left--; if (guest.left <= 0) { guest.gone = 1; guest.t = 0; guestWait = 3; sfx.bye(); } }
+    else if (!guest || guest.happy || guest.gone) { guestWait--; if (guestWait <= 0) newGuest(); }
+    check(); save();
+  }
+  function newGuest() {
+    const n = coloursOn(day), have = slots.filter(Boolean).map((s) => s.f), f = have.length && Math.random() < 0.7 ? pick(have) : Math.floor(rnd(0, n)), left = Math.max(11, 19 - day);
+    guest = { e: pick(GUESTS), f, left, all: left, t: 0, happy: 0, gone: 0 }; sfx.guest();
+    if (!told.guest) { told.guest = true; say('Покупатель!', '#ffffff', 'собери семью его цвета — заплатит больше'); }
+  }
+  // nowhere to put the doll: the helpers first, then the shop closes
+  function check() {
+    if (state !== 'play' || !stuck()) return;
+    if (gifts > 0 || jokers > 0) { say('Полка полная!', '#ff8a96', gifts > 0 ? 'нажми 🎁 и подари лишнюю матрёшку' : 'поставь золотую матрёшку', 3.4); return; }
+    why = 'Полка заполнилась'; state = 'stop'; shake = 1; store.set(KEEP, ''); setTimeout(end, 1300);
+  }
+  function giveAway(i) {
+    if (gifts < 1 || !slots[i] || ice[i]) return false;
+    const s = slots[i], [x, y] = at(i); gifts--; slots[i] = null; anims[i] = null; flys.push({ f: s.f, s: s.hi, x0: x, y0: y, x1: x, y1: -C, t: 0, slow: 0.7 }); spark(x, y - C * 0.4, 16, '#ff9db5'); tone(660, 0.15, 'sine', 0.05, 1.5); mode = null; check(); save(); return true;
+  }
+  function useJoker(i) {
+    const s = slots[i]; if (jokers < 1 || !s || ice[i]) return false;
+    jokers--; mode = null; flys.push({ f: -1, s: 3, x0: P.joker[0], y0: P.joker[1] + C * 0.2, x1: at(i)[0], y1: at(i)[1], t: 0 });
+    // the size that finishes another pair is the most useful one
+    const up = s.hi < N, dn = s.lo > 1, o = slots.find((q, j) => j !== i && q && !ice[j] && q.f === s.f && (q.lo === s.hi + 2 || q.hi === s.lo - 2));
+    grow(i, up && (!dn || !o || o.lo === s.hi + 2) ? s.hi + 1 : s.lo - 1, 0.17); check(); save(); return true;
+  }
+  function tap(i) {
+    if (state !== 'play' || i < 0) return;
+    if (mode === 'gift') { if (!giveAway(i)) { sfx.no(); mode = null; } return; }
+    if (mode === 'joker') { if (!useJoker(i)) { sfx.no(); mode = null; } return; }
+    if (put(i)) return;
+    // the doll in the hand does not go there, but the one on the shelf has a pair
+    const j = partner(i); if (j >= 0) { join(i, j); return; }
+    sfx.no(); anims[i] = { t: 0, no: true };
+    say(ice[i] ? 'Место замёрзло' : 'Сюда не войдёт', '#ff8a96', ice[i] ? 'собери семью по соседству' : slots[i].f !== queue[0].f ? 'нужен тот же цвет' : 'нужен соседний размер', 1.6);
+  }
+
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; handT = Math.min(1, handT + dt * 5); shake = Math.max(0, shake - dt * 1.6);
+    for (let i = 0; i < SLOTS; i++) if (anims[i]) { anims[i].t += dt; if (anims[i].t > 0.45) anims[i] = null; }
+    for (const f of flys) f.t += dt / (f.slow || 0.17); flys = flys.filter((f) => f.t < 1);
+    for (const p of parades) p.t += dt; parades = parades.filter((p) => p.t < 1.9);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.3);
+    for (const p of parts) { p.t += dt; if (p.t > 0) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 420 * dt; } } parts = parts.filter((p) => p.t < p.life);
+    if (guest) { guest.t += dt; if ((guest.gone || guest.happy) && guest.t > 1.8) guest = null; }
+  }
+  function end() {
+    if (state !== 'stop' && state !== 'play') return;
+    state = 'over'; sfx.over(); store.set(KEEP, '');
+    const run = { new_score: score, new_families: families }, record = score > best;
+    if (record) { best = score; store.set('matryoshki-best', best); runs.score = run; setTimeout(() => FX.record(), 400); }
+    if (families > bestFam) { bestFam = families; store.set('matryoshki-best-families', bestFam); runs.families = run; }
+    store.set('matryoshki-runs', JSON.stringify(runs));
+    lb.submit(run);
+    $('final').textContent = score; $('overWhy').textContent = why || 'Полка заполнилась';
+    $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('famOver').textContent = families; $('daysOver').textContent = day; $('custOver').textContent = served;
+    showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 400);
+  }
+
+  // ——— Drawing ———
+  function rr(c, x, y, w, h, r) { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); }
+  // the silhouette in heights: the base at 0, the crown at -1
+  function shape(c, h, k = 1) {
+    const p = (x, y) => [x * h * k, y * h]; c.beginPath(); c.moveTo(...p(-0.19, -0.02));
+    c.bezierCurveTo(...p(-0.34, -0.1), ...p(-0.37, -0.42), ...p(-0.225, -0.57)); c.bezierCurveTo(...p(-0.2, -0.61), ...p(-0.25, -0.67), ...p(-0.245, -0.76)); c.bezierCurveTo(...p(-0.235, -0.93), ...p(-0.12, -1), ...p(0, -1));
+    c.bezierCurveTo(...p(0.12, -1), ...p(0.235, -0.93), ...p(0.245, -0.76)); c.bezierCurveTo(...p(0.25, -0.67), ...p(0.2, -0.61), ...p(0.225, -0.57)); c.bezierCurveTo(...p(0.37, -0.42), ...p(0.34, -0.1), ...p(0.19, -0.02));
+    c.quadraticCurveTo(...p(0, 0.035), ...p(-0.19, -0.02)); c.closePath();
+  }
+  function sign(c, f, x, y, r, col) {
+    c.save(); c.translate(x, y); c.fillStyle = c.strokeStyle = col; c.lineWidth = r * 0.3; c.lineCap = 'round'; const dot = (a, d, q) => { c.beginPath(); c.arc(Math.cos(a) * d, Math.sin(a) * d, q, 0, 7); c.fill(); };
+    if (f === 0) { for (let k = 0; k < 5; k++) dot(k / 5 * TAU - 1.57, r * 0.6, r * 0.42); }
+    else if (f === 1) { for (let k = 0; k < 3; k++) { const a = k / 3 * Math.PI + 0.52; c.beginPath(); c.moveTo(-Math.cos(a) * r, -Math.sin(a) * r); c.lineTo(Math.cos(a) * r, Math.sin(a) * r); c.stroke(); } }
+    else if (f === 2) { for (const d of [-1, 1]) { c.beginPath(); c.moveTo(0, r * 0.8); c.quadraticCurveTo(d * r * 1.5, r * 0.1, d * r * 0.7, -r * 0.8); c.quadraticCurveTo(0, -r * 0.4, 0, r * 0.8); c.fill(); } }
+    else if (f === 3) { dot(0, 0, r * 0.5); for (let k = 0; k < 8; k++) dot(k / 8 * TAU, r * 0.86, r * 0.17); }
+    else if (f === 5) { c.beginPath(); c.moveTo(0, r * 0.9); c.bezierCurveTo(-r * 1.6, -r * 0.2, -r * 0.7, -r * 1.2, 0, -r * 0.4); c.bezierCurveTo(r * 0.7, -r * 1.2, r * 1.6, -r * 0.2, 0, r * 0.9); c.fill(); }
+    else { c.beginPath(); for (let k = 0; k < 10; k++) { const a = k / 10 * TAU - 1.57, q = k % 2 ? r * 0.45 : r; c.lineTo(Math.cos(a) * q, Math.sin(a) * q); } c.fill(); }
+    c.restore();
+  }
+  const hOf = (s) => C * (0.44 + (s - 1) * 0.095);
+  // every doll is painted once and then copied; f = -1 is the golden one
+  function sprite(f, s) {
+    const key = `${f}-${s}`; if (sprites[key]) return sprites[key];
+    const h = hOf(s), w = h * 0.84, k = Math.min(3, dpr * 1.25), cn = document.createElement('canvas'); cn.width = Math.ceil(w * k); cn.height = Math.ceil(h * 1.12 * k);
+    const c = cn.getContext('2d'), q = f < 0 ? GOLD : FAMS[f]; c.scale(k, k); c.translate(w / 2, h * 1.05);
+    shape(c, h); const gr = c.createLinearGradient(-h * 0.3, 0, h * 0.3, 0); gr.addColorStop(0, q.c); gr.addColorStop(0.55, q.c); gr.addColorStop(1, q.d); c.fillStyle = gr; c.fill();
+    c.save(); c.clip();
+    // the painted hem, the apron with the number and the pattern round it
+    c.fillStyle = q.d; c.beginPath(); c.ellipse(0, h * 0.03, h * 0.4, h * 0.115, 0, 0, 7); c.fill(); for (let i = -4; i <= 4; i++) { c.fillStyle = q.a; c.beginPath(); c.arc(i * h * 0.062, -h * (0.075 - i * i * 0.0022), h * 0.015, 0, 7); c.fill(); }
+    c.fillStyle = '#fff8e8'; c.beginPath(); c.ellipse(0, -h * 0.315, h * 0.185, h * 0.185, 0, 0, 7); c.fill(); c.strokeStyle = q.d; c.lineWidth = h * 0.012; c.stroke();
+    for (const d of [-1, 1]) { sign(c, f < 0 ? 4 : f, d * h * 0.255, -h * 0.36, h * 0.04, q.a); sign(c, f < 0 ? 4 : f, d * h * 0.232, -h * 0.2, h * 0.032, q.a); }
+    // the face in the scarf
+    c.fillStyle = q.a; c.beginPath(); c.ellipse(0, -h * 0.755, h * 0.183, h * 0.17, 0, 0, 7); c.fill(); c.fillStyle = '#ffe0c2'; c.beginPath(); c.ellipse(0, -h * 0.75, h * 0.158, h * 0.148, 0, 0, 7); c.fill();
+    c.save(); c.clip(); c.fillStyle = ['#6a3b1e', '#8a5426', '#3a2418', '#a8672c', '#4a2a1a', '#7a4020', '#6a3b1e'][f + 1]; for (const d of [-1, 1]) { c.beginPath(); c.ellipse(d * h * 0.095, -h * 0.885, h * 0.125, h * 0.075, d * 0.55, 0, 7); c.fill(); } c.restore();
+    c.fillStyle = '#ff9d94a0'; for (const d of [-1, 1]) { c.beginPath(); c.arc(d * h * 0.095, -h * 0.705, h * 0.032, 0, 7); c.fill(); }
+    c.fillStyle = '#2a1a2c'; for (const d of [-1, 1]) { c.beginPath(); c.ellipse(d * h * 0.058, -h * 0.757, h * 0.016, h * 0.023, 0, 0, 7); c.fill(); } c.fillStyle = '#fff'; for (const d of [-1, 1]) { c.beginPath(); c.arc(d * h * 0.058 + h * 0.005, -h * 0.765, h * 0.006, 0, 7); c.fill(); }
+    c.strokeStyle = '#d8323f'; c.lineWidth = h * 0.014; c.lineCap = 'round'; c.beginPath(); c.arc(0, -h * 0.7, h * 0.032, 0.35, Math.PI - 0.35); c.stroke();
+    sign(c, f < 0 ? 4 : f, 0, -h * 0.945, h * 0.03, q.a);
+    // the knot, the seam, the shine of the lacquer
+    c.fillStyle = q.a; for (const d of [-1, 1]) { c.beginPath(); c.ellipse(d * h * 0.055, -h * 0.548, h * 0.06, h * 0.028, d * 0.5, 0, 7); c.fill(); } c.beginPath(); c.arc(0, -h * 0.565, h * 0.026, 0, 7); c.fill();
+    c.strokeStyle = '#00000030'; c.lineWidth = h * 0.012; c.beginPath(); c.moveTo(-h * 0.4, -h * 0.5); c.lineTo(h * 0.4, -h * 0.5); c.stroke();
+    c.fillStyle = '#ffffff50'; c.beginPath(); c.ellipse(-h * 0.225, -h * 0.4, h * 0.022, h * 0.1, 0.22, 0, 7); c.fill(); c.beginPath(); c.ellipse(-h * 0.16, -h * 0.9, h * 0.018, h * 0.045, 0.75, 0, 7); c.fill(); c.restore();
+    shape(c, h); c.strokeStyle = '#1a103040'; c.lineWidth = Math.max(1, h * 0.012); c.stroke();
+    c.fillStyle = '#2b1c3c'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = `800 ${h * 0.27}px Manrope, system-ui`; c.fillText(f < 0 ? '★' : String(s), 0, -h * 0.305);
+    return (sprites[key] = { cn, w, h, H: h * 1.12, b: h * 1.05, k });
+  }
+  // sc — the scale, lift — how far the top half is raised, in heights; inner is drawn between the halves
+  function doll(f, s, x, y, sc = 1, lift = 0, inner = null) {
+    const q = sprite(f, s), w = q.w * sc, H1 = q.H * sc, top = y - q.b * sc, cut = (q.b - q.h * 0.5) / q.H;
+    if (lift <= 0.01) { g.drawImage(q.cn, x - w / 2, top, w, H1); return; }
+    const cy = top + H1 * cut, rw = q.h * 0.265 * sc; g.fillStyle = '#7a4a2a'; g.beginPath(); g.ellipse(x, cy, rw, rw * 0.22, 0, 0, 7); g.fill();
+    if (inner) { g.save(); g.beginPath(); g.rect(x - C, y - C * 3, C * 2, cy - y + C * 3 + rw * 0.2); g.clip(); inner(); g.restore(); }
+    const ph = q.cn.height; g.drawImage(q.cn, 0, ph * cut, q.cn.width, ph * (1 - cut), x - w / 2, cy, w, H1 * (1 - cut));
+    g.save(); g.translate(x, cy - lift * q.h); g.rotate(lift * 0.25); g.drawImage(q.cn, 0, 0, q.cn.width, ph * cut, -w / 2, -H1 * cut, w, H1 * cut); g.restore();
+  }
+  function shadow(x, y, s, sc = 1) { g.fillStyle = '#1a0c1450'; g.beginPath(); g.ellipse(x, y, hOf(s) * 0.3 * sc, hOf(s) * 0.07 * sc, 0, 0, 7); g.fill(); }
+
+  // the fair at night and the shop, painted once per size of the window
+  function paintBg() {
+    bg = document.createElement('canvas'); bg.width = W * dpr; bg.height = H * dpr; const c = bg.getContext('2d'); c.scale(dpr, dpr);
+    let q = c.createLinearGradient(0, 0, 0, H); q.addColorStop(0, '#1a1547'); q.addColorStop(0.5, '#47307e'); q.addColorStop(0.8, '#a8568e'); q.addColorStop(1, '#f09a86'); c.fillStyle = q; c.fillRect(0, 0, W, H);
+    for (let i = 0; i < 80; i++) { c.fillStyle = `rgba(255,255,255,${0.2 + hash(i) * 0.6})`; c.beginPath(); c.arc(hash(i * 3) * W, hash(i * 7) * H * 0.55, 0.6 + hash(i * 11) * 1.1, 0, 7); c.fill(); }
+    const u = clamp(Math.min(W, H) / 700, 0.6, 1.3), base = H * 0.86;
+    // domes and roofs far away
+    for (let i = 0, x = -40; x < W + 60; i++) {
+      const w = (70 + hash(i * 5) * 70) * u, h = (90 + hash(i * 9) * 150) * u, y = base - h; c.fillStyle = i % 2 ? '#3a2766' : '#432d72'; c.fillRect(x, y, w, h + 30);
+      if (i % 3 === 1) { const m = x + w / 2, r = w * 0.32; c.fillStyle = i % 2 ? '#5a3a94' : '#6a3f8e'; c.beginPath(); c.moveTo(m - r * 0.6, y); c.bezierCurveTo(m - r * 1.7, y - r * 1.1, m - r * 0.5, y - r * 1.6, m, y - r * 2.6); c.bezierCurveTo(m + r * 0.5, y - r * 1.6, m + r * 1.7, y - r * 1.1, m + r * 0.6, y); c.fill(); c.fillStyle = '#ffd45e'; c.beginPath(); c.arc(m, y - r * 2.7, r * 0.14, 0, 7); c.fill(); }
+      else { c.fillStyle = '#e9e4ff'; c.beginPath(); c.moveTo(x - 8 * u, y + 4); c.lineTo(x + w / 2, y - 44 * u); c.lineTo(x + w + 8 * u, y + 4); c.fill(); }
+      c.fillStyle = '#ffcf6e'; for (let a = 0; a < 2; a++) for (let b = 0; b < 3; b++) if (hash(i * 31 + a * 7 + b) > 0.35) c.fillRect(x + w * (0.22 + a * 0.36), y + (22 + b * 34) * u, 13 * u, 17 * u); x += w + 6 * u;
+    }
+    q = c.createLinearGradient(0, base - 30, 0, H); q.addColorStop(0, '#f4f1ff'); q.addColorStop(1, '#b9b3e6'); c.fillStyle = q; c.beginPath(); c.moveTo(0, base); for (let x = 0; x <= W + 40; x += 40) c.lineTo(x, base + Math.sin(x * 0.012) * 9 - 4); c.lineTo(W, H); c.lineTo(0, H); c.fill();
+    for (let i = 0; i < 7; i++) { const x = (i + 0.2 + hash(i * 13) * 0.6) / 7 * W, h = (110 + hash(i * 17) * 80) * u, y = base + 26 * u; for (let k = 0; k < 4; k++) { const w = h * (0.34 - k * 0.065), t = y - h * (0.08 + k * 0.22); c.fillStyle = '#1f5a50'; c.beginPath(); c.moveTo(x - w, t); c.lineTo(x, t - h * 0.36); c.lineTo(x + w, t); c.fill(); c.fillStyle = '#eef0ff'; c.beginPath(); c.moveTo(x - w * 0.55, t - h * 0.17); c.lineTo(x, t - h * 0.36); c.lineTo(x + w * 0.55, t - h * 0.17); c.quadraticCurveTo(x, t - h * 0.1, x - w * 0.55, t - h * 0.17); c.fill(); } }
+    // the shop: the back wall, three shelves, posts and the awning
+    const m = C * 0.13, x0 = GX - m, w0 = C * 3 + m * 2, y0 = GY - C * 0.1, h0 = C * 3 + C * 0.24; c.fillStyle = '#0d08204d'; rr(c, x0 + 6, y0 + 10, w0, h0, 16); c.fill();
+    c.fillStyle = '#6a3d2a'; rr(c, x0, y0, w0, h0, 14); c.fill(); c.save(); c.clip(); for (let i = 0; i < 12; i++) { c.fillStyle = i % 2 ? '#84503444' : '#4e2a1c44'; c.fillRect(x0 + i * w0 / 12, y0, w0 / 12, h0); }
+    for (let i = 0; i < SLOTS; i++) { const [x, y] = at(i); const gl = c.createRadialGradient(x, y - C * 0.4, 0, x, y - C * 0.4, C * 0.62); gl.addColorStop(0, '#ffcf8a3c'); gl.addColorStop(1, '#ffcf8a00'); c.fillStyle = gl; c.fillRect(x - C / 2, y - C * 0.86, C, C); }
+    c.restore();
+    for (let r = 0; r < 3; r++) { const y = GY + (r + 0.86) * C; c.fillStyle = '#d99a62'; c.fillRect(x0 + 4, y - C * 0.05, w0 - 8, C * 0.08); c.fillStyle = '#a9683c'; c.fillRect(x0 + 4, y + C * 0.03, w0 - 8, C * 0.13); c.fillStyle = '#00000030'; c.fillRect(x0 + 4, y + C * 0.16, w0 - 8, C * 0.03); }
+    for (const x of [x0 - C * 0.03, x0 + w0 - C * 0.06]) { c.fillStyle = '#93552f'; rr(c, x, y0 - C * 0.05, C * 0.09, h0 + C * 0.12, 4); c.fill(); }
+    const ay = y0 - C * 0.3, ah = C * 0.32, n = 9, aw = (w0 + C * 0.24) / n, ax = x0 - C * 0.12;
+    for (let i = 0; i < n; i++) { c.fillStyle = i % 2 ? '#fff4e6' : '#e33b4e'; c.beginPath(); c.moveTo(ax + i * aw + (n / 2 - i) * aw * 0.1, ay); c.lineTo(ax + (i + 1) * aw + (n / 2 - i - 1) * aw * 0.1, ay); c.lineTo(ax + (i + 1) * aw, ay + ah); c.arc(ax + (i + 0.5) * aw, ay + ah, aw / 2, 0, Math.PI); c.closePath(); c.fill(); }
+    c.fillStyle = '#ffffff'; c.beginPath(); const sx = ax + aw * 0.35, sw = aw * (n - 0.7); c.moveTo(sx, ay + C * 0.05); for (let i = 0; i <= 14; i++) c.lineTo(sx + sw * i / 14, ay - C * (0.05 + hash(i * 3) * 0.05)); c.lineTo(sx + sw, ay + C * 0.05); for (let i = 14; i >= 0; i--) c.lineTo(sx + sw * i / 14, ay + C * (0.03 + hash(i * 5) * 0.06)); c.fill();
+  }
+  function lights() {
+    const x0 = GX - C * 0.2, w = C * 3.4, y = GY - C * 0.02, cs = ['#ffd45e', '#ff6b78', '#6fe0a0', '#74b8ff'];
+    for (let i = 0; i < 13; i++) { const u = i / 12, x = x0 + w * u, yy = y + C * 0.1 + Math.sin(u * Math.PI * 4) ** 2 * C * 0.05, on = 0.55 + 0.45 * Math.sin(time * 3 + i * 1.7); g.globalAlpha = on * 0.35; g.fillStyle = cs[i % 4]; g.beginPath(); g.arc(x, yy, C * 0.075, 0, 7); g.fill(); g.globalAlpha = 0.6 + on * 0.4; g.beginPath(); g.arc(x, yy, C * 0.03, 0, 7); g.fill(); } g.globalAlpha = 1;
+  }
+  function place(i) {
+    const [x, y] = at(i), s = slots[i], a = anims[i], d = queue[0], play = state === 'play';
+    const can = play && (mode === 'gift' ? s && !ice[i] : mode === 'joker' ? s && !ice[i] : drag && drag.moved ? joins(drag.i, i) : d && s && fits(d, i));
+    if (can || (sel === i && play)) { const p = 0.5 + 0.5 * Math.sin(time * 6); g.strokeStyle = can ? (mode === 'gift' ? '#ff9db5' : '#ffe27a') : '#ffffff'; g.globalAlpha = can ? 0.55 + p * 0.45 : 0.8; g.lineWidth = 3; rr(g, x - C * 0.45, y - C * 0.82, C * 0.9, C * 0.94, 12); g.stroke(); if (can) { g.globalAlpha = 0.1 + p * 0.1; g.fillStyle = g.strokeStyle; g.fill(); } g.globalAlpha = 1; }
+    if (hover === i && play && !s && !ice[i] && !drag && !mode && d) { g.globalAlpha = 0.35; doll(d.f, d.s, x, y); g.globalAlpha = 1; }
+    let v = s; if (a && a.t < 0) v = a.before;
+    if (v && !(drag && drag.moved && drag.i === i)) {
+      const jx = a && a.no ? Math.sin(a.t * 45) * (0.45 - a.t) * 14 : 0, u = a && !a.no && a.t >= 0 ? a.t / 0.45 : 1; shadow(x, y, v.hi);
+      if (u < 1 && a.inner) { const e = Math.pow(1 - u, 1.6); doll(v.f, v.hi, x, y, 1, e * 0.75, () => doll(v.f, a.inner, x, y - hOf(v.hi) * 0.06 - e * C * 0.06)); }
+      else doll(v.f, v.hi, x + jx, y, u < 1 ? 1 + Math.sin(u * Math.PI) * 0.08 : 1);
+    } else if (drag && drag.moved && drag.i === i && v) { g.globalAlpha = 0.25; doll(v.f, v.hi, x, y); g.globalAlpha = 1; }
+    // the sizes inside, on the edge of the shelf
+    if (v) for (let k = 1; k <= N; k++) { const px = x + (k - 3) * C * 0.145, py = y + C * 0.095, on = k >= v.lo && k <= v.hi; g.fillStyle = on ? FAMS[v.f].c : '#5a3018'; g.beginPath(); g.arc(px, py, C * 0.052, 0, 7); g.fill(); g.strokeStyle = on ? '#ffffff' : '#ffffff30'; g.lineWidth = 1.5; g.stroke(); }
+    if (ice[i]) { g.fillStyle = '#bfe6ffb0'; rr(g, x - C * 0.44, y - C * 0.8, C * 0.88, C * 0.92, 14); g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = 2.5; g.stroke(); g.lineWidth = 1.5; g.beginPath(); for (const [p, q, r, t] of [[-0.3, -0.7, -0.05, -0.45], [-0.05, -0.45, -0.25, -0.2], [-0.05, -0.45, 0.28, -0.55], [0.3, -0.1, 0.1, 0.05]]) { g.moveTo(x + p * C, y + q * C); g.lineTo(x + r * C, y + t * C); } g.stroke(); sign(g, 1, x, y - C * 0.34, C * 0.17, '#ffffff'); }
+  }
+  function panel(x, y, w, h, c = '#1b1440c8') { g.fillStyle = c; rr(g, x - w / 2, y - h / 2, w, h, 18); g.fill(); g.strokeStyle = '#ffffff2c'; g.lineWidth = 1.5; g.stroke(); }
+  function text(t, x, y, size, c = '#fff', st = '#1a1238') { g.font = `800 ${size}px Manrope, system-ui`; g.lineWidth = Math.max(3, size * 0.2); g.strokeStyle = st; g.strokeText(t, x, y); g.fillStyle = c; g.fillText(t, x, y); }
+  function drawGuest() {
+    const [x, y, w, h] = P.guest; panel(x, y, w, h); if (!guest) { g.globalAlpha = 0.6; text('ждём покупателя', x, y, Math.min(14, w / 11)); g.globalAlpha = 1; return; }
+    const s = Math.min(h * 0.62, w * 0.36), inn = Math.min(1, guest.t * 4), off = guest.gone ? -Math.min(1, guest.t * 1.4) * w * 0.3 : 0, a = guest.gone ? clamp(1 - guest.t, 0, 1) : inn, by = guest.happy ? -Math.abs(Math.sin(guest.t * 9)) * h * 0.12 : Math.sin(time * 2) * 2, tall = h > w * 0.8;
+    g.globalAlpha = a; g.fillStyle = '#fff'; const ex = tall ? x + off : x - w * 0.3 + off, ey = tall ? y - h * 0.2 : y; g.font = `${s}px system-ui`; g.fillText(guest.e, ex, ey + by);
+    const bx = tall ? x : x + w * 0.02, dy = tall ? y + h * 0.36 : y + h * 0.36, dh = tall ? h * 0.4 : h * 0.78, q = sprite(guest.f, N), sc = dh / q.h;
+    if (guest.happy) text('💖', bx, dy - dh * 0.5, dh * 0.5); else { g.drawImage(q.cn, bx - q.w * sc / 2, dy - q.b * sc, q.w * sc, q.H * sc); }
+    // how many dolls the guest will wait for
+    if (!guest.happy) { const tx = tall ? x + w * 0.3 : x + w * 0.32, ty = tall ? y + h * 0.18 : y, r = Math.min(20, h * 0.27, w * 0.13), u = guest.left / guest.all; g.lineWidth = 5; g.strokeStyle = '#ffffff30'; g.beginPath(); g.arc(tx, ty, r, 0, 7); g.stroke(); g.strokeStyle = u > 0.35 ? '#5df2a5' : '#ff6b78'; g.beginPath(); g.arc(tx, ty, r, -1.57, -1.57 + u * TAU); g.stroke(); text(String(Math.max(0, guest.left)), tx, ty + 1, r * 0.95); }
+    g.globalAlpha = 1;
+  }
+  function button(p, n, on, paint) { const [x, y, r] = p; g.globalAlpha = n ? 1 : 0.4; g.fillStyle = on ? '#ffe27a' : '#1b1440d8'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.strokeStyle = on ? '#ffffff' : '#ffffff40'; g.lineWidth = 2; g.stroke(); g.fillStyle = '#ffffff'; paint(x, y, r); g.fillStyle = '#ee3f52'; g.beginPath(); g.arc(x + r * 0.72, y - r * 0.68, r * 0.36, 0, 7); g.fill(); g.fillStyle = '#ffffff'; g.font = `800 ${r * 0.44}px Manrope, system-ui`; g.fillText(String(n), x + r * 0.72, y - r * 0.66); g.globalAlpha = 1; }
+  function hand() {
+    const [x, y] = P.hand, [nx, ny, nw, nh] = P.box; panel(nx, ny, nw, nh); if (!queue.length) return;
+    // the next two wait beside, smaller
+    const e = 1 - Math.pow(1 - handT, 3); [1, 2].forEach((k) => { const [ax, ay] = P.next[k - 1], [bx, by] = k === 1 ? P.next[1] : [P.next[1][0] + P.dir[0], P.next[1][1] + P.dir[1]]; g.globalAlpha = k === 2 ? 0.75 * e : 0.9; doll(queue[k].f, queue[k].s, lerp(bx, ax, e), lerp(by, ay, e), 0.5); }); g.globalAlpha = 1;
+    const d = queue[0], gone = drag && drag.moved && drag.i < 0; if (!gone) { const X = lerp(P.next[0][0], x, e), Y = lerp(P.next[0][1], y, e), bob = state === 'play' ? Math.abs(Math.sin(time * 2.4)) * C * 0.03 : 0; shadow(X, Y, d.s); doll(d.f, d.s, X, Y - bob, lerp(0.5, 1, e)); }
+    button(P.joker, jokers, mode === 'joker', (a, b, r) => { const q = sprite(-1, 3), sc = r * 1.5 / q.h; g.drawImage(q.cn, a - q.w * sc / 2, b + r * 0.74 - q.b * sc, q.w * sc, q.H * sc); });
+    button(P.gift, gifts, mode === 'gift', (a, b, r) => { g.font = `${r * 1.1}px system-ui`; g.fillText('🎁', a, b + r * 0.06); });
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); if (!bg) paintBg(); g.drawImage(bg, 0, 0, W, H); if (shake > 0) g.translate(Math.sin(time * 60) * shake * 6, 0);
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; lights();
+    for (let i = 0; i < SLOTS; i++) place(i);
+    if (state !== 'start') { drawGuest(); hand(); }
+    for (const f of flys) { const u = f.t * f.t * (3 - 2 * f.t); doll(f.f, f.s, lerp(f.x0, f.x1, u), lerp(f.y0, f.y1, u) - Math.sin(u * Math.PI) * C * 0.25); }
+    // the family hops out in a row, the smallest first, and leaves
+    for (const p of parades) if (p.t > 0) for (let s = N; s >= 1; s--) {
+      const t = p.t - 0.1 - (s - 1) * 0.07, out = clamp(t / 0.35, 0, 1), e = 1 - Math.pow(1 - out, 3), go = clamp((p.t - 1.15 - s * 0.04) / 0.5, 0, 1), cx = clamp(p.x, C * 1.45, W - C * 1.45), tx = p.to ? p.to[0] : W / 2, ty = p.to ? p.to[1] + C * 0.2 : -C;
+      const X = lerp(lerp(p.x, cx + (s - 3) * C * 0.5, e), tx, go * go), Y = lerp(p.y - Math.sin(out * Math.PI) * C * 0.45 - (out >= 1 ? Math.abs(Math.sin((p.t - s * 0.09) * 9)) * C * 0.09 * (1 - go) : 0), ty, go * go); g.globalAlpha = 1 - go * 0.7; if (t > -0.1) doll(p.f, s, X, Y, 1 - go * 0.6); g.globalAlpha = 1;
+    }
+    if (drag && drag.moved) { const s = drag.i < 0 ? { f: queue[0].f, hi: queue[0].s } : slots[drag.i]; if (s) doll(s.f, s.hi, drag.x, drag.y + hOf(s.hi) * 0.4, 1.08); }
+    for (const p of parts) if (p.t > 0) { g.globalAlpha = clamp(1 - p.t / p.life, 0, 1); g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, p.s, 0, 7); g.fill(); } g.globalAlpha = 1;
+    g.fillStyle = '#ffffffc0'; for (let i = 0; i < 40; i++) { const x = (hash(i) * W + Math.sin(time * 0.6 + i) * 14 + W) % W, y = (hash(i * 3) * H + time * (16 + (i % 5) * 6)) % H; g.beginPath(); g.arc(x, y, 1 + (i % 3) * 0.6, 0, 7); g.fill(); }
+    if (state !== 'start') hud();
+  }
+  function hud() {
+    const [x, y, k] = P.score; text(String(score), x, y, 30 * k); text(`День ${day} · 🪆 ${made}/${goalOf(day)}`, x, y + 25 * k, 15 * k, '#ffe0ea');
+    for (const p of pops) if (p.t > 0) { g.globalAlpha = 1 - p.t / 1.3; text(p.text, p.x, p.y - p.t * 38, clamp(C * 0.2, 16, 26), p.c); } g.globalAlpha = 1;
+    if (mode) text(mode === 'gift' ? 'кому подарок? нажми на матрёшку' : 'нажми на матрёшку, которой не хватает пары', W / 2, P.tip, Math.min(16, W / 24), '#ffe27a');
+    else if (msg && msg.t < msg.d) { g.globalAlpha = Math.min(1, (msg.d - msg.t) * 3); const f = Math.min(28, W / 15); text(msg.text, W / 2, P.tip - (msg.sub ? 11 : 0), f, msg.color); if (msg.sub) text(msg.sub, W / 2, P.tip + 14, Math.min(15, W / 25)); g.globalAlpha = 1; }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.033, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; sprites = {}; bg = null; wide = W > H * 1.1;
+    if (wide) {
+      // the shop in the middle, the guest on the left, the dolls to come on the right
+      C = Math.min((H - 30) / 3.75, W / 6.2); GX = W / 2 - C * 1.5; GY = H - C * 3.2 - Math.max(8, (H - C * 3.7) * 0.35); const side = (GX - C * 0.3) / 2, w = Math.min(side * 2 - 16, C * 1.75), x = W - side, my = GY + C * 1.55;
+      P = { score: [side, Math.max(84, GY - C * 0.02), clamp(C / 130, 0.7, 1.2)], guest: [side, my + C * 0.42, w, C * 1.95], box: [x, my + C * 0.14, w, C * 2.51], hand: [x, my - C * 0.12], next: [[x - w * 0.2, my + C * 0.5], [x + w * 0.2, my + C * 0.5]], dir: [w * 0.2, 0], joker: [x - w * 0.24, my + C * 0.98, C * 0.25], gift: [x + w * 0.24, my + C * 0.98, C * 0.25], tip: GY + C * 0.32 };
+    } else {
+      // under one another: the score, the guest, the shop, the hand
+      C = Math.min((W - 40) / 3.1, (H - 118) / 5.35, 190); const gh = C * 0.62, hh = C * 1.12, rest = H - 128 - gh - C * 3.55 - hh - 14, gap = Math.max(4, rest / 4), gy = 128 + gap * 0.6 + gh / 2; GX = W / 2 - C * 1.5; GY = gy + gh / 2 + gap + C * 0.44; const y = GY + C * 3.18 + gap + hh / 2, w = C * 3.1;
+      P = { score: [W / 2, 84, 1], guest: [W / 2, gy, C * 2.2, gh], box: [W / 2, y, w, hh], hand: [W / 2 - C * 0.92, y + C * 0.46], next: [[W / 2 - C * 0.2, y + C * 0.4], [W / 2 + C * 0.26, y + C * 0.4]], dir: [C * 0.3, 0], joker: [W / 2 + C * 0.76, y + C * 0.08, C * 0.24], gift: [W / 2 + C * 1.28, y + C * 0.08, C * 0.24], tip: GY - C * 0.18 };
+    }
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('famStart').textContent = $('famBestOver').textContent = bestFam; $('resume').hidden = !load(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'matryoshki',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну ярмарку.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'families', title: 'Семьи', column: 'best_families', order: 'desc', note: 'Больше всего матрёшкиных семей собрано за одну ярмарку.', format: (v) => `${v} ${famWord(v)}` },
+    ],
+    bests: () => [runs.score, runs.families].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: a tap puts the doll, a drag joins two dolls ———
+  const slotAt = (x, y) => { const c = Math.floor((x - GX) / C), r = Math.floor((y - GY) / C); return c >= 0 && c < 3 && r >= 0 && r < 3 ? r * 3 + c : -1; };
+  const on = (p, x, y) => Math.hypot(x - p[0], y - p[1]) < p[2] * 1.25;
+  function toggle(m) { if (state !== 'play') return; const n = m === 'gift' ? gifts : jokers; if (!n || !slots.some(Boolean)) { sfx.no(); say(m === 'gift' ? 'Подарков нет' : 'Золотых матрёшек нет', '#ff8a96', m === 'gift' ? 'новый будет завтра' : 'дают за каждую четвёртую семью', 1.8); return; } mode = mode === m ? null : m; }
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen() || drag) return; const x = e.clientX, y = e.clientY; sel = -1;
+    if (on(P.joker, x, y)) return toggle('joker'); if (on(P.gift, x, y)) return toggle('gift');
+    const i = slotAt(x, y), inHand = Math.hypot(x - P.hand[0], y - P.hand[1] + C * 0.35) < C * 0.5; if (i < 0 && !inHand) { mode = null; return; }
+    drag = { i, x0: x, y0: y, x, y, id: e.pointerId, moved: false, can: i < 0 || (slots[i] && !ice[i] && !mode) }; try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => { hover = e.pointerType === 'mouse' ? slotAt(e.clientX, e.clientY) : -1; if (!drag || drag.id !== e.pointerId) return; drag.x = e.clientX; drag.y = e.clientY; if (drag.can && Math.hypot(drag.x - drag.x0, drag.y - drag.y0) > 12) drag.moved = true; });
+  cv.addEventListener('pointerup', (e) => {
+    if (!drag || drag.id !== e.pointerId) return; const d = drag, j = slotAt(e.clientX, e.clientY);
+    if (state === 'play') { if (!d.moved) { if (d.i >= 0) { drag = null; tap(d.i); } } else if (d.i < 0) { drag = null; if (j >= 0) tap(j); } else if (j >= 0 && j !== d.i && !join(d.i, j) && slots[j]) { sfx.no(); say('Не соединить', '#ff8a96', slots[d.i].f !== slots[j].f ? 'нужен тот же цвет' : 'между ними не хватает размера', 1.6); } } drag = null;
+  });
+  cv.addEventListener('pointercancel', () => { drag = null; });
+  cv.addEventListener('contextmenu', (e) => e.preventDefault());
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    if ((e.code === 'Space' || e.code === 'Enter') && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); if (!e.repeat) begin(); return; }
+    if (state !== 'play') return; const mv = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1, ArrowUp: -3, KeyW: -3, ArrowDown: 3, KeyS: 3 }[e.code];
+    if (mv) { e.preventDefault(); if (sel < 0) sel = 4; else if (Math.abs(mv) === 1) sel = Math.floor(sel / 3) * 3 + (sel % 3 + mv + 3) % 3; else sel = (sel + mv + 9) % 9; return; }
+    if (e.repeat) return;
+    if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); if (sel < 0) sel = 4; else { unlockAudio(); tap(sel); } } else if (e.code === 'KeyJ') toggle('joker'); else if (e.code === 'KeyG') toggle('gift'); else if (e.code === 'Escape') mode = null;
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; $('over').hidden = true; reset(); }
+  $('go').addEventListener('click', begin);
+  $('again').addEventListener('click', begin);
+  $('resume').addEventListener('click', () => { unlockAudio(); $('start').hidden = true; resume(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('matryoshki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { sprites = {}; });
+  const shelf = () => { slots = [[0, 1, 3], [1, 2, 4], null, [2, 5, 5], null, [3, 1, 2], [4, 3, 5], [5, 1, 1], [1, 5, 5]].map((s) => s && { f: s[0], lo: s[1], hi: s[2] }); };
+  resize(); showBests(); reset(); shelf(); state = 'start'; msg = null;
+  // #preview: a full shelf, a doll opening, a guest waiting for the red family, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; reset(); shelf(); day = 5; made = 3; score = 3460; gifts = 2; jokers = 1; time = 4; msg = null; ice[2] = true; queue = [{ f: 0, s: 4 }, { f: 2, s: 4 }, { f: 4, s: 2 }];
+    guest = { e: '🦊', f: 0, left: 9, all: 14, t: 2, happy: 0, gone: 0 }; anims[1] = { t: 0.1, before: null, inner: 3 }; update = () => {};
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__matryoshki = { get state() { return state; }, get slots() { return slots; }, set slots(v) { slots = v; }, get ice() { return ice; }, get queue() { return queue; }, get day() { return day; }, get families() { return families; }, get score() { return score; }, get served() { return served; }, get turns() { return turns; }, get gifts() { return gifts; }, get jokers() { return jokers; }, get guest() { return guest; }, get P() { return P; }, mid, fits, joins, partner, stuck, put, join, giveAway, useJoker, tap, begin, end, resume, draw, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

@@ -1094,5 +1094,14 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже восемьдесят игр, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Eighty games already, with more to come.",
 "Пряники 3D": "Gingerbread 3D",
 "Объёмный кухонный стол со свечами, какао и скалкой: нарежь имбирное тесто на пряники по числам на конфетках, и противень зарумянится, а сверху ляжет белая глазурь. Те же правила и рекорды, что в 2D.": "A 3D kitchen table with candles, cocoa and a rolling pin: cut the gingerbread dough into cookies by the numbers on the candies, and the tray turns golden and gets white icing on top. The same rules and records as in 2D.",
-"Играть: Пряники 3D": "Play: Gingerbread 3D"
+"Играть: Пряники 3D": "Play: Gingerbread 3D",
+"95 бесплатных игр": "95 free games",
+"Матрёшки": "Matryoshkas",
+"Скриншот игры Матрёшки: лавка с полосатым навесом на зимней ярмарке, на трёх полках стоят матрёшки разных цветов и размеров с числами на фартуках, одно место замёрзло, слева ждёт лиса-покупатель": "Matryoshkas screenshot: a stall with a striped awning at a winter fair, three shelves of nesting dolls in different colours and sizes with numbers on their aprons, one place frozen over, and a fox customer waiting on the left",
+"Матрёшки приходят по одной, а мест на полке всего девять. Прячь соседние размеры одного цвета друг в друга, собирай семьи от 1 до 5, выручай покупателей и не дай полке заполниться. Дальше новые цвета и мороз, который сковывает места.": "Nesting dolls come one at a time, and the shelf has only nine places. Tuck neighbouring sizes of the same colour into each other, build families from 1 to 5, serve the customers and don't let the shelf fill up. Later come new colours and a frost that locks places.",
+"Открыть Матрёшки в новой вкладке": "Open Matryoshkas in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже восемьдесят одна игра, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Eighty-one games already, with more to come.",
+"Маяк 3D": "Lighthouse 3D",
+"Объёмное ночное море: маяк на снежном острове светит лучом на рыбаков, пароходы и лайнеры, на айсбергах сидят пингвины, в темноте крадутся пираты, а по утрам вода становится бирюзовой. Те же правила и рекорды, что в 2D.": "A 3D sea at night: a lighthouse on a snowy island shines its beam on fishing boats, steamers and liners, penguins sit on the icebergs, pirates creep through the dark, and in the mornings the water turns turquoise. The same rules and records as in 2D.",
+"Играть: Маяк 3D": "Play: Lighthouse 3D"
 });
