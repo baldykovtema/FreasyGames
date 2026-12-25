@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../../shared/session.js?v=3"></script>
+<script src="../../shared/i18n.js?v=3" data-game="3d-elka"></script>
+<script src="../../shared/fx.js" data-mute="elka-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0d0f1c">
+<title>Наряди ёлку 3D — FreasyGames 3D</title>
+<meta name="description" content="Наряди ёлку 3D на FreasyGames: объёмная комната с камином, пушистая ёлка в ведёрке и стеклянные игрушки разного веса. Держи равновесие, вешай одинаковые рядом и прогоняй рыжего кота. Общие рекорды с обычной игрой Наряди ёлку.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>#c { touch-action: none; } #ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="ov"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames 3D</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✦ 3D</div>
+    <h1>Наряди ёлку <span>3D</span></h1>
+    <p>В комнате трещит камин, а пушистая ёлка в ведёрке качается от каждой игрушки. Вес написан на бирке: чем дальше от ствола повесишь, тем сильнее потянет в эту сторону.</p>
+    <p>Держи равновесие, вешай одинаковые игрушки рядом ради бонуса и прогоняй кота. Рекорды общие с обычной игрой Наряди ёлку.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · больше всего игрушек: <b id="toysStart">0</b></p>
+    <button class="play" id="go" type="button">Наряжать ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми на свободный крючок или перетащи на него игрушку · нажми на кота, чтобы прогнать · клавиши: стрелки — крючок, пробел — повесить, C — кот</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow" id="overWhy">Ёлка упала</div>
+    <h1><span id="score">0</span> <small id="scoreWord">очков</small></h1>
+    <p>Игрушек повешено: <b id="toysOver">0</b> · наряжено ёлок: <b id="treesOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё раз ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), ov = $('ov'), g = ov.getContext('2d');
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const word = (n, a, b, c) => { const d = n % 10, h = n % 100; return d === 1 && h !== 11 ? a : d > 1 && d < 5 && (h < 11 || h > 14) ? b : c; };
+
+  let best = +store.get('elka-best', 0) || 0, bestToys = +store.get('elka-toys', 0) || 0;
+  let muted = store.get('elka-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+
+  // the toys and their weights; a star hangs next to anything as if it were the same toy
+  const KINDS = { cane: 1, ball: 2, man: 3, bell: 4, star: 1 };
+  const LIMIT = 16; // degrees: past this the tree tips over
+  let W = 0, H = 0, dpr = 1, dx = 50, dy = 50, R = 16, px = 0, py = 0, trunk = 30;
+  let state = 'start', score = 0, hearts = 3, tree = 1, rows = 3, toys = [], trees = 0, hungAll = 0, clean = true;
+  let hooks = [], queue = [], left = 0, a = 0, va = 0, cat = null, catIn = 0, draft = null, draftIn = 0, done = 0, note = 0;
+  let time = 0, msg = null, pops = [], falls = [], drag = null, sel = -1, hover = -1, keysOn = false, shake = 0;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'bandpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, Math.floor(ac.sampleRate * d)), ac.sampleRate), q = b.getChannelData(0);
+    for (let i = 0; i < q.length; i++) q[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / q.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const st = (n) => 523.25 * Math.pow(2, n / 12);
+  // every toy hung plays the next note of «Jingle Bells» (1857)
+  const TUNE = [4, 4, 4, 4, 4, 4, 4, 7, 0, 2, 4, 5, 5, 5, 5, 5, 4, 4, 4, 4, 2, 2, 4, 2, 7, 4, 4, 4, 4, 4, 4, 4, 7, 0, 2, 4, 5, 5, 5, 5, 5, 4, 4, 4, 7, 7, 5, 2, 0];
+  const sfx = {
+    hang: () => { const f = st(TUNE[note++ % TUNE.length]); tone(f, 0.4, 'triangle', 0.06); tone(f * 2, 0.5, 'sine', 0.03); tone(f * 4.02, 0.25, 'sine', 0.012); },
+    pair: (n) => { for (let k = 0; k < n + 1; k++) tone(st(12 + k * 4), 0.15, 'sine', 0.03, 1, 0.08 + k * 0.06); },
+    creak: () => { tone(140, 0.25, 'sawtooth', 0.012, 1.3); },
+    crash: () => { noise(0.5, 0.35, 1800, 'highpass'); noise(0.4, 0.3, 200, 'lowpass'); for (let k = 0; k < 6; k++) tone(2200 + Math.random() * 2500, 0.12, 'sine', 0.025, 0.9, k * 0.05); },
+    meow: () => { tone(620, 0.16, 'sawtooth', 0.022, 1.5); tone(930, 0.28, 'sawtooth', 0.022, 0.55, 0.15); },
+    shoo: () => { noise(0.18, 0.2, 2500); tone(900, 0.2, 'sawtooth', 0.025, 0.5); },
+    wind: () => noise(1.6, 0.12, 500),
+    done: () => [0, 4, 7, 12, 7, 12, 16, 19, 24].forEach((s, i) => tone(st(s), 0.25, 'triangle', 0.05, 1, i * 0.09)),
+    over: () => [7, 4, 0, -5].forEach((s, i) => tone(st(s), 0.35, 'triangle', 0.05, 1, i * 0.2)),
+  };
+
+  // ——— Rules ———
+  const rowsFor = (n) => (n === 1 ? 3 : n === 2 ? 4 : n <= 4 ? 5 : 6);
+  const holdTime = () => Math.max(3.4, 9.5 - (tree - 1) * 0.8);
+  const pull = () => Math.min(1.9, 1.5 + (tree - 1) * 0.06); // how many degrees one unit of torque tilts
+  const hookSum = () => hooks.reduce((s, h) => s + (h.toy ? KINDS[h.toy.kind] * h.x : 0), 0);
+  const torque = () => hookSum() + (cat && cat.st === 'sit' ? 2.4 * cat.x : 0) + (draft && draft.t > 1.2 ? draft.side * draft.pow : 0);
+  const free = () => hooks.filter((h) => !h.toy);
+  function newToy() {
+    const t = randomToy(), left0 = free().length; if (left0 > 7) return t;
+    // the last hooks leave little choice, so of two toys the one that is easier to balance comes
+    const o = randomToy(), fit = (k) => free().reduce((s, h) => Math.min(s, Math.abs(hookSum() + KINDS[k] * h.x)), 99);
+    return fit(o.kind) < fit(t.kind) ? o : t;
+  }
+  function randomToy() {
+    const r = Math.random(); if (tree > 1 && r < 0.07) return { kind: 'star' };
+    // heavy toys come more often on later trees
+    const w = [3.2, 3.2, 1.6 + tree * 0.3, 0.7 + tree * 0.35]; let x = Math.random() * w.reduce((p, q) => p + q, 0);
+    for (let i = 0; i < 4; i++) { x -= w[i]; if (x <= 0) return { kind: ['cane', 'ball', 'man', 'bell'][i] }; }
+    return { kind: 'ball' };
+  }
+  function plant() {
+    rows = rowsFor(tree); hooks = [];
+    // row r (from the top) has r + 2 hooks; x — the distance from the trunk, in branches
+    for (let r = 0; r < rows; r++) for (let i = 0; i < r + 2; i++) hooks.push({ r, i, n: r + 2, x: i - (r + 1) / 2, toy: null, sw: 0, vs: 0, t: 9 });
+    a = 0; va = 0; done = 0; clean = true; cat = null; catIn = 7 + Math.random() * 5; draft = null; draftIn = 9 + Math.random() * 6;
+    left = holdTime(); sel = -1; layout();
+  }
+  function reset() {
+    score = 0; hearts = 3; tree = 1; trees = 0; hungAll = 0; note = 0; falls = []; pops = []; drag = null; shake = 0;
+    queue = [{ kind: 'ball' }, { kind: 'ball' }, { kind: 'cane' }]; plant(); state = 'play';
+    say('Ёлка 1', '#ffffff', 'вешай игрушки по обе стороны от ствола');
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function pop(x, y, text, c) { pops.push({ x, y, text, c, t: 0 }); }
+  // toys of the same kind hanging side by side with hook h in its row
+  function mates(h, kind) {
+    let n = 0; const row = hooks.filter((q) => q.r === h.r);
+    for (const d of [-1, 1]) for (let i = h.i + d; row[i] && row[i].toy; i += d) { const k = row[i].toy.kind; if (k === kind || k === 'star' || kind === 'star') n++; else break; }
+    return n;
+  }
+  function hang(h) {
+    if (state !== 'play' || done || !h || h.toy) return false;
+    const toy = queue.shift(); queue.push(newToy()); const w = KINDS[toy.kind];
+    h.toy = toy; h.t = 0; h.vs = (Math.random() < 0.5 ? -1 : 1) * 2.5; hungAll++; va += w * h.x * 1.2;
+    const m = mates(h, toy.kind), even = Math.abs(hookSum()) < 0.6, add = 10 * w + m * 15 + (even ? 10 : 0); score += add;
+    sfx.hang(); if (m) sfx.pair(m);
+    const [sx, sy] = hookAt(h); pop(sx, sy - 8, m ? `+${add} ×${m + 1}` : even ? `+${add} ровно!` : `+${add}`, m ? '#ffd23f' : even ? '#5df2a5' : '#ffffff');
+    FX.burst(sx, sy + R, { color: m ? '#ffd23f' : '#ffffff', n: m ? 14 : 6, speed: 90, size: 3, shape: 'star' });
+    left = holdTime(); hover = -1; sel = -1;
+    if (!free().length) finish();
+    return true;
+  }
+  function finish() {
+    done = 0.001; trees++; const bonus = 100 * tree; score += bonus; sfx.done(); FX.win(); cat = null; draft = null; drag = null;
+    let sub = `+${bonus}`; if (clean && hearts < 3) { hearts++; sub += ' и сердечко — ничего не разбилось'; }
+    say('Ёлка наряжена!', '#5df2a5', sub);
+  }
+  function lose(title, sub) {
+    hearts--; clean = false; shake = 1; sfx.crash();
+    if (hearts <= 0) { state = 'ending'; say(title, '#ff8a8a', ''); setTimeout(() => end(title), 1300); } else say(title, '#ff8a8a', sub);
+  }
+  const dropToy = (kind, p, vx) => falls.push({ kind, p, vx, vy: 0.8 + Math.random(), vz: 0.5 + Math.random() * 1.2, a: 0, va: (Math.random() - 0.5) * 9, t: 0 });
+  // the tree leans too far: toys slide off the heavy side until it can stand again
+  function tip() {
+    const s = Math.sign(a) || 1;
+    const heavy = hooks.filter((h) => h.toy && h.x * s > 0).sort((p, q) => Math.abs(q.x) * KINDS[q.toy.kind] - Math.abs(p.x) * KINDS[p.toy.kind]);
+    for (const h of heavy) { if (hookSum() * s <= 1.5) break; dropToy(h.toy.kind, toyPos(h), s * (0.8 + Math.random() * 1.6)); h.toy = null; }
+    if (cat) { cat.st = 'run'; cat.t = 0; } if (draft) draft = null;
+    a = s * LIMIT * 0.85; va = -s * 45;
+    lose('Ёлка накренилась!', 'тяжёлое вешай ближе к стволу');
+  }
+  function shoo() {
+    if (!cat || cat.st === 'run' || state !== 'play') return false;
+    cat.st = 'run'; cat.t = 0; score += 15; sfx.shoo(); const [x, y] = catAt(); pop(x, y - 20, '+15 брысь!', '#ffb86b'); return true;
+  }
+  function end(why) {
+    if (state === 'over') return; state = 'over'; sfx.over();
+    const rec = score > best; best = Math.max(best, score); bestToys = Math.max(bestToys, hungAll); store.set('elka-best', best); store.set('elka-toys', bestToys);
+    $('overWhy').textContent = rec ? 'Новый рекорд!' : why; $('score').textContent = score; $('scoreWord').textContent = word(score, 'очко', 'очка', 'очков');
+    $('toysOver').textContent = hungAll; $('treesOver').textContent = trees; showBests(); $('over').hidden = false;
+    if (rec) FX.sfx('record'); lb.submit({ new_score: score, new_toys: hungAll });
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; shake = Math.max(0, shake - dt * 2.5);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.1);
+    for (const f of falls) {
+      f.t += dt; f.vy -= 12 * dt; f.p.x += f.vx * dt; f.p.y += f.vy * dt; f.p.z += f.vz * dt; f.a += f.va * dt;
+      if (f.p.y < FLOOR + 0.22) { f.p.y = FLOOR + 0.22; if (!f.hit) { f.hit = true; const [x, y] = project(f.p); FX.burst(x, y, { color: '#ffb0b8', n: 12, speed: 140, size: 4, shape: 'square' }); } f.vy = Math.abs(f.vy) * 0.3; f.vx *= 0.5; f.vz *= 0.5; f.va *= 0.5; }
+    }
+    falls = falls.filter((f) => f.t < 1.6);
+    if (state !== 'play' && state !== 'ending') return;
+    // the tree: a damped spring round the angle the weights ask for
+    const eq = done ? 0 : torque() * pull(); let acc = 0;
+    for (let s = 0; s < 2; s++) { acc = (eq - a) * 13 - va * 2.3; va += acc * dt / 2; a += va * dt / 2; }
+    if (done) a *= Math.exp(-dt * 3);
+    for (const h of hooks) { h.t += dt; if (!h.toy) continue; h.vs += (-h.sw * 45 - h.vs * 2.2 - acc * 0.03) * dt; h.sw += h.vs * dt; h.sw = clamp(h.sw, -0.8, 0.8); }
+    if (state === 'ending') { a = clamp(a, -LIMIT * 1.2, LIMIT * 1.2); return; }
+    if (done) { done += dt; if (done > 3.1) { tree++; plant(); say(`Ёлка ${tree}`, '#ffffff', tree === 2 ? 'осторожно: дома кот' : tree === 4 ? 'из форточки дует сквозняк' : rowsFor(tree) !== rowsFor(tree - 1) ? 'эта ещё выше' : 'игрушки тяжелее, а времени меньше'); } return; }
+    if (Math.abs(a) > LIMIT) { tip(); return; }
+    // the toy in the hand
+    left -= dt;
+    if (left <= 0) { const t = queue.shift(); queue.push(newToy()); left = holdTime(); drag = null; hover = -1; dropToy(t.kind, new THREE.Vector3(0.3, 0.6, treeZ() + 1), 0.6); lose('Игрушка выпала из рук!', 'вешай, пока не кончилось кольцо'); return; }
+    // the cat: looks out, climbs to the end of a branch, sits there and pulls it down
+    if (cat) {
+      cat.t += dt;
+      if (cat.st === 'look' && cat.t > 1.4) { cat.st = 'sit'; cat.t = 0; va += cat.x * 5; sfx.meow(); }
+      else if (cat.st === 'sit' && cat.t > 7) { cat.st = 'run'; cat.t = 0; }
+      else if (cat.st === 'run' && cat.t > 0.8) { cat = null; catIn = Math.max(5, 15 - tree) * (0.7 + Math.random() * 0.6); }
+    } else if (tree >= 2 && (catIn -= dt) <= 0) {
+      const r = 1 + Math.floor(Math.random() * (rows - 1)), side = Math.random() < 0.5 ? -1 : 1; cat = { st: 'look', t: 0, r, side, x: side * (r + 1.6) / 2 };
+      if (tree === 2 && !cat.told) say('Кот!', '#ffb86b', 'нажми на него, пока не свалил ёлку');
+    }
+    if (draft) { draft.t += dt; if (draft.t > 4.2) { draft = null; draftIn = 9 + Math.random() * 7; } }
+    else if (tree >= 4 && (draftIn -= dt) <= 0) { draft = { t: 0, side: Math.random() < 0.5 ? -1 : 1, pow: Math.min(5, 2.4 + tree * 0.25) }; sfx.wind(); say('Сквозняк!', '#a8d8ff', draft.side > 0 ? 'дует вправо' : 'дует влево'); }
+  }
+  // a simple decorator: keeps the balance first, puts the same toys together second
+  function autoHook() {
+    const kind = queue[0].kind, w = KINDS[kind], now = torque(); let bh = null, bs = 1e9;
+    for (const h of free()) { const s = Math.abs(now + w * h.x) * 4 - mates(h, kind) * 5 - Math.abs(h.x) * 0.5; if (s < bs) { bs = s; bh = h; } }
+    return bh;
+  }
+
+  // ——— 3D ———
+  // one world unit is `dy` screen pixels; the tree turns round the point (0, 0, 0) — the middle of the bucket's top
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); } catch (e) {
+    document.body.insertAdjacentHTML('beforeend', '<div class="screen"><div class="box"><h1><span>3D</span> не запускается</h1><p>Браузер не поддерживает WebGL. Наряди ёлку в обычной игре.</p><a class="play" style="text-decoration:none;display:block" href="../../elka/">Обычная ёлка ↗</a></div></div>');
+    return;
+  }
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const FLOOR = -0.62, WALL = -4.6, FOV = 30, DEEP = 0.66;
+  const scene = new THREE.Scene(); scene.background = new THREE.Color('#1a1020');
+  const camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 200);
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  scene.add(new THREE.HemisphereLight('#fff0dc', '#5a3a4c', 0.56));
+  const lamp = new THREE.DirectionalLight('#ffe6c4', 0.72); lamp.position.set(-7, 12, 13); lamp.castShadow = true; lamp.shadow.mapSize.set(2048, 2048); lamp.shadow.bias = -0.0012;
+  { const s = lamp.shadow.camera; s.left = -9; s.right = 9; s.top = 10; s.bottom = -5; s.near = 1; s.far = 45; } scene.add(lamp);
+  const fireL = new THREE.PointLight('#ff8a3a', 1, 22, 1.4); scene.add(fireL);
+  const treeL = new THREE.PointLight('#ffe0a0', 0, 16, 1.2); treeL.position.set(0, 3, 4); scene.add(treeL);
+  const M = (color, o) => new THREE.MeshLambertMaterial({ color, ...o }), P = (color, o) => new THREE.MeshPhongMaterial({ color, shininess: 90, specular: '#777777', ...o });
+  const sphG = new THREE.SphereGeometry(1, 24, 16), boxG = new THREE.BoxGeometry(1, 1, 1), cylG = new THREE.CylinderGeometry(1, 1, 1, 24), coneG = new THREE.ConeGeometry(1, 1, 7), planeG = new THREE.PlaneGeometry(1, 1);
+  const part = (o, geo, mat, sx, sy, sz, x, y, z, sh = true) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = sh; m.receiveShadow = true; o.add(m); return m; };
+  const tex = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.anisotropy = 8; return t; };
+  const glowTex = tex(64, 64, (c) => { const q = c.createRadialGradient(32, 32, 0, 32, 32, 32); q.addColorStop(0, '#ffffffff'); q.addColorStop(0.35, '#ffffff70'); q.addColorStop(1, '#ffffff00'); c.fillStyle = q; c.fillRect(0, 0, 64, 64); });
+  const glow = (o, color, s, x, y, z) => { const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); m.scale.set(s, s, 1); m.position.set(x, y, z); o.add(m); return m; };
+  const whiteM = P('#fbf4ea'), redM = P('#d8203a'), goldM = P('#f0b433', { specular: '#ffe9a0' }), woodM = M('#a86d3c'), darkM = M('#5a3520');
+
+  // ——— The room ———
+  const wallTex = tex(256, 256, (c) => { c.fillStyle = '#d8d0dc'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#ffffff'; c.fillRect(0, 0, 64, 256); c.fillRect(128, 0, 64, 256); c.fillStyle = '#b8aec4'; for (const [x, y] of [[96, 64], [224, 192]]) for (let k = 0; k < 6; k++) { c.save(); c.translate(x, y); c.rotate(k * Math.PI / 3); c.fillRect(-2, -22, 4, 22); c.fillRect(-9, -15, 18, 3); c.restore(); } }); wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping; wallTex.repeat.set(26, 14);
+  const wallM = M('#ffffff', { map: wallTex }), wall = new THREE.Mesh(new THREE.PlaneGeometry(65, 35), wallM); wall.position.set(0, FLOOR + 17.5, WALL); wall.receiveShadow = true; scene.add(wall);
+  part(scene, boxG, whiteM, 65, 0.4, 0.14, 0, FLOOR + 0.2, WALL + 0.07);
+  {
+    const t = tex(1024, 512, (c) => { for (let i = 0; i < 8; i++) { const y = i * 64; c.fillStyle = ['#8a5632', '#93603a', '#7f4d2c', '#9a653c'][(i * 3) % 4]; c.fillRect(0, y, 1024, 64); for (let k = 0; k < 16; k++) { c.strokeStyle = k % 2 ? '#5f371d40' : '#b87c4c30'; c.lineWidth = 1 + hash(k + i * 31) * 2; const v = y + hash(k * 3 + i) * 64; c.beginPath(); c.moveTo(0, v); c.bezierCurveTo(300, v + 6 * hash(k), 700, v - 6 * hash(k * 5), 1024, v); c.stroke(); } c.fillStyle = '#3f2313'; c.fillRect(0, y, 1024, 3); c.fillRect(hash(i * 7) * 1000, y, 3, 64); } }); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(7, 6);
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(65, 36), M('#ffffff', { map: t })); f.rotation.x = -Math.PI / 2; f.position.set(0, FLOOR, WALL + 18); f.receiveShadow = true; scene.add(f);
+    const rug = tex(512, 512, (c) => { for (const [r, k] of [[256, '#f0c96a'], [244, '#8f1f33'], [206, '#f0c96a'], [199, '#b02a40'], [120, '#f0c96a'], [115, '#8f1f33']]) { c.fillStyle = k; c.beginPath(); c.arc(256, 256, r, 0, 7); c.fill(); } c.strokeStyle = '#fff3d8'; c.lineWidth = 6; for (let k = 0; k < 16; k++) { c.save(); c.translate(256, 256); c.rotate(k * Math.PI / 8); c.translate(0, -160); for (let n = 0; n < 3; n++) { c.rotate(Math.PI / 3); c.beginPath(); c.moveTo(0, -20); c.lineTo(0, 20); c.stroke(); } c.restore(); } });
+    const m = new THREE.Mesh(new THREE.CircleGeometry(1, 64), M('#ffffff', { map: rug })); m.rotation.x = -Math.PI / 2; m.scale.set(4.4, 3.2, 1); m.position.set(0, FLOOR + 0.02, 0.5); m.receiveShadow = true; scene.add(m);
+  }
+  // the window: a snowy night outside and curtains that fly up in a draught
+  const win = new THREE.Group(); scene.add(win); const WW = 3.4, WH = 4.2, SN = 90;
+  {
+    const night = tex(256, 320, (c) => { const q = c.createLinearGradient(0, 0, 0, 320); q.addColorStop(0, '#0b1440'); q.addColorStop(1, '#4562ad'); c.fillStyle = q; c.fillRect(0, 0, 256, 320); c.fillStyle = '#fff6d0'; c.beginPath(); c.arc(188, 70, 24, 0, 7); c.fill(); c.fillStyle = '#ffffff'; for (let i = 0; i < 40; i++) c.fillRect(hash(i) * 256, hash(i * 3) * 190, 2, 2); c.fillStyle = '#1c2c5e'; for (let i = 0; i < 9; i++) { const x = i * 32, h = 50 + hash(i * 7) * 50; c.beginPath(); c.moveTo(x - 26, 290); c.lineTo(x, 290 - h); c.lineTo(x + 26, 290); c.fill(); } c.fillStyle = '#dfe8ff'; c.beginPath(); c.ellipse(100, 330, 220, 62, 0, 0, 7); c.fill(); c.fillStyle = '#5a3a30'; c.fillRect(60, 244, 44, 34); c.fillStyle = '#ffffff'; c.beginPath(); c.moveTo(52, 246); c.lineTo(82, 220); c.lineTo(112, 246); c.fill(); c.fillStyle = '#ffd86a'; c.fillRect(74, 254, 14, 14); });
+    const p = new THREE.Mesh(planeG, new THREE.MeshBasicMaterial({ map: night })); p.scale.set(WW, WH, 1); p.position.z = 0.03; win.add(p);
+    for (const [w, h, x, y] of [[0.22, WH + 0.4, -WW / 2, 0], [0.22, WH + 0.4, WW / 2, 0], [WW + 0.4, 0.22, 0, WH / 2], [0.1, WH, 0, 0], [WW, 0.1, 0, WH * 0.12]]) part(win, boxG, whiteM, w, h, 0.18, x, y, 0.1); part(win, boxG, whiteM, WW + 0.9, 0.16, 0.6, 0, -WH / 2 - 0.05, 0.3);
+    part(win, cylG, goldM, 0.06, WW + 2, 0.06, 0, WH / 2 + 0.5, 0.45).rotation.z = Math.PI / 2;
+    // a flowerpot with a tiny cactus in a Santa hat
+    part(win, cylG, M('#c8693a'), 0.24, 0.36, 0.24, 0.9, -WH / 2 + 0.2, 0.32); part(win, sphG, M('#3d9a58'), 0.24, 0.36, 0.24, 0.9, -WH / 2 + 0.6, 0.32); const hat = part(win, new THREE.ConeGeometry(1, 1, 20), redM, 0.18, 0.36, 0.18, 0.9, -WH / 2 + 1.06, 0.32); hat.rotation.z = -0.25; part(win, sphG, whiteM, 0.07, 0.07, 0.07, 0.96, -WH / 2 + 1.26, 0.32); part(win, sphG, whiteM, 0.19, 0.06, 0.19, 0.89, -WH / 2 + 0.9, 0.32);
+  }
+  const snow = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(SN * 3), 3)), new THREE.PointsMaterial({ color: '#ffffff', size: 0.09, map: glowTex, transparent: true, depthWrite: false })); snow.frustumCulled = false; win.add(snow);
+  const curtains = [-1, 1].map((s) => { const gm = new THREE.PlaneGeometry(1.25, WH + 0.9, 16, 10), base = gm.attributes.position.array.slice(), m = new THREE.Mesh(gm, M('#b3243c', { side: THREE.DoubleSide })); m.position.set(s * (WW / 2 + 0.3), 0.02, 0.45); m.castShadow = true; win.add(m); return { m, base, s }; });
+  // the fireplace
+  const hearth = new THREE.Group(); scene.add(hearth); const flames = [], FW = 3.8, FH = 3.1;
+  {
+    const br = tex(256, 256, (c) => { c.fillStyle = '#d8b8a4'; c.fillRect(0, 0, 256, 256); for (let y = 0; y < 8; y++) for (let x = -1; x < 4; x++) { const v = hash(y * 13 + x * 7); c.fillStyle = `hsl(${8 + v * 10},${42 + v * 12}%,${36 + v * 12}%)`; c.fillRect(x * 64 + (y % 2) * 32 + 2, y * 32 + 2, 60, 28); } }); br.wrapS = br.wrapT = THREE.RepeatWrapping;
+    const brick = (w, h, d, x, y, z) => { const t = br.clone(); t.needsUpdate = true; t.repeat.set(w / 1.6, h / 1.6); part(hearth, boxG, M('#ffffff', { map: t }), w, h, d, x, y, z); };
+    brick(0.95, FH, 1.1, -FW / 2 + 0.47, FH / 2, 0.55); brick(0.95, FH, 1.1, FW / 2 - 0.47, FH / 2, 0.55); brick(FW - 1.9, 1.05, 1.1, 0, FH - 0.52, 0.55); brick(2.6, 14, 0.7, 0, FH + 7, 0.35);
+    part(hearth, boxG, M('#1a0c10'), FW - 1.9, 2.1, 0.1, 0, 1.05, 0.08, false); part(hearth, boxG, woodM, FW + 0.6, 0.24, 1.5, 0, FH + 0.12, 0.7); part(hearth, boxG, M('#6b6470'), FW + 0.5, 0.14, 2.1, 0, 0.07, 1.05);
+    for (const [x, y, z, k] of [[-0.3, 0.28, 0.6, 0.1], [0.3, 0.28, 0.62, -0.12], [0, 0.48, 0.58, 0.05]]) { const l = part(hearth, cylG, darkM, 0.15, 1.35, 0.15, x, y, z, false); l.rotation.set(0, k * 2, Math.PI / 2 + k); }
+    for (let i = 0; i < 9; i++) { const m = part(hearth, new THREE.ConeGeometry(1, 1, 10), new THREE.MeshBasicMaterial({ color: ['#ff6a1f', '#ff9a2e', '#ffd45a'][i % 3], transparent: true, opacity: 0.88 }), 0.2, 1, 0.14, (i - 4) * 0.15, 0.9, 0.56 + (i % 3) * 0.1, false); m.receiveShadow = false; flames.push(m); }
+    hearth.fire = glow(hearth, '#ff8a3a', 4.6, 0, 1.0, 1.25);
+    ['#d8203a', '#2f9a5c', '#3d7be0'].forEach((c, i) => { const x = (i - 1) * 0.85, m = M(c); part(hearth, boxG, m, 0.3, 0.62, 0.22, x, FH - 0.42, 1.5); part(hearth, sphG, m, 0.17, 0.16, 0.13, x, FH - 0.74, 1.5); part(hearth, sphG, m, 0.28, 0.15, 0.13, x + 0.17, FH - 0.76, 1.5); part(hearth, boxG, whiteM, 0.38, 0.17, 0.28, x, FH - 0.1, 1.5); });
+    for (const [x, h] of [[-1.7, 0.6], [-1.3, 0.38], [1.65, 0.5]]) { part(hearth, cylG, whiteM, 0.12, h, 0.12, x, FH + 0.24 + h / 2, 0.8); part(hearth, sphG, new THREE.MeshBasicMaterial({ color: '#ffe08a' }), 0.05, 0.12, 0.05, x, FH + 0.34 + h, 0.8, false); glow(hearth, '#ffb04a', 0.9, x, FH + 0.34 + h, 0.85); }
+    // a snow globe in the middle of the mantel
+    part(hearth, cylG, darkM, 0.34, 0.2, 0.34, 0.3, FH + 0.34, 0.85); part(hearth, sphG, M('#ffffff'), 0.3, 0.1, 0.3, 0.3, FH + 0.5, 0.85, false); part(hearth, coneG, M('#2f8a58'), 0.15, 0.4, 0.15, 0.3, FH + 0.76, 0.85, false); part(hearth, sphG, P('#cfe6ff', { transparent: true, opacity: 0.28, shininess: 200, specular: '#ffffff' }), 0.4, 0.4, 0.4, 0.3, FH + 0.78, 0.85, false);
+  }
+  // a picture between them, a present for every tree done
+  const pic = new THREE.Group(); scene.add(pic); part(pic, boxG, goldM, 1.7, 1.3, 0.12, 0, 0, 0.06);
+  { const m = new THREE.Mesh(planeG, new THREE.MeshBasicMaterial({ map: tex(256, 192, (c) => { const q = c.createLinearGradient(0, 0, 0, 192); q.addColorStop(0, '#ff9d7a'); q.addColorStop(1, '#ffe0b0'); c.fillStyle = q; c.fillRect(0, 0, 256, 192); c.fillStyle = '#fff'; c.beginPath(); c.moveTo(0, 150); c.lineTo(70, 60); c.lineTo(120, 120); c.lineTo(180, 40); c.lineTo(256, 140); c.lineTo(256, 192); c.lineTo(0, 192); c.fill(); c.fillStyle = '#2d6a5a'; for (let i = 0; i < 8; i++) { const x = 16 + i * 32; c.beginPath(); c.moveTo(x - 13, 180); c.lineTo(x, 136 + hash(i) * 14); c.lineTo(x + 13, 180); c.fill(); } }) })); m.scale.set(1.45, 1.05, 1); m.position.z = 0.13; pic.add(m); }
+  const gifts = []; for (let i = 0; i < 8; i++) { const o = new THREE.Group(), s = 0.62 + hash(i * 3) * 0.32, h = s * (0.7 + hash(i * 5) * 0.4), r = P(['#ffd23f', '#ffffff', '#d8203a', '#ffe9a0'][i % 4]); part(o, boxG, P(['#3d7be0', '#d8203a', '#2f9a5c', '#8a4fd8'][i % 4], { shininess: 40 }), s, h, s, 0, h / 2, 0); part(o, boxG, r, s * 0.16, h + 0.02, s + 0.02, 0, h / 2, 0); part(o, boxG, r, s + 0.02, h + 0.02, s * 0.16, 0, h / 2, 0); for (const k of [-1, 1]) { const b = part(o, new THREE.TorusGeometry(1, 0.32, 8, 18), r, s * 0.15, s * 0.11, s * 0.13, k * s * 0.14, h + s * 0.08, 0); b.rotation.z = k * 0.5; } o.rotation.y = hash(i * 9) * 1.2 - 0.6; o.visible = false; scene.add(o); gifts.push(o); }
+
+  // ——— Toys: every model is built once for a radius of 1 and hangs 1.35 below the hook ———
+  const starG = (() => { const s = new THREE.Shape(); for (let i = 0; i < 10; i++) { const n = i * Math.PI / 5, d = i % 2 ? 0.46 : 1; if (i) s.lineTo(Math.sin(n) * d, Math.cos(n) * d); else s.moveTo(0, d); } s.closePath(); const q = new THREE.ExtrudeGeometry(s, { depth: 0.16, bevelEnabled: true, bevelSize: 0.08, bevelThickness: 0.14, bevelSegments: 2 }); q.translate(0, 0, -0.08); return q; })();
+  const starM = P('#ffcf3a', { specular: '#fff2b0', emissive: '#7a4a00', emissiveIntensity: 0.55 }), litM = []; // the toys' own materials glow a little when the tree is done
+  const T = (m) => { litM.push(m); return m; };
+  const MODEL = {};
+  {
+    const o = (k, f) => { const q = new THREE.Group(); f(q); MODEL[k] = q; };
+    o('ball', (q) => { part(q, sphG, T(P('#e0203c', { shininess: 160, specular: '#ffffff', emissive: '#5a0010' })), 1, 1, 1, 0, 0, 0); part(q, cylG, goldM, 0.24, 0.3, 0.24, 0, 1.05, 0); const w = T(M('#ffffff', { emissive: '#666666' })); for (let i = 0; i < 18; i++) { const n = i / 18 * Math.PI * 2, y = i % 2 ? 0.16 : -0.14, r = Math.sqrt(1 - y * y); part(q, sphG, w, 0.11, 0.11, 0.11, Math.cos(n) * r, y, Math.sin(n) * r, false); } for (let i = 0; i < 12; i++) { const n = i / 12 * Math.PI * 2; part(q, sphG, goldM, 0.07, 0.07, 0.07, Math.cos(n) * 0.86, 0.5, Math.sin(n) * 0.86, false); part(q, sphG, goldM, 0.07, 0.07, 0.07, Math.cos(n) * 0.86, -0.5, Math.sin(n) * 0.86, false); } });
+    o('cane', (q) => {
+      const pts = [V(0.35, -1.05, 0), V(0.35, -0.5, 0), V(0.35, 0.05, 0), V(0.35, 0.4, 0)]; for (let i = 1; i <= 8; i++) { const n = i / 8 * Math.PI; pts.push(V(-0.12 + Math.cos(n) * 0.47, 0.4 + Math.sin(n) * 0.47, 0)); } pts.push(V(-0.59, 0.1, 0));
+      const t = tex(64, 64, (c) => { c.fillStyle = '#ffffff'; c.fillRect(0, 0, 64, 64); c.fillStyle = '#e0203c'; for (const x of [-64, 0, 64]) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x + 32, 0); c.lineTo(x + 96, 64); c.lineTo(x + 64, 64); c.fill(); } }); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 1);
+      const m = T(P('#ffffff', { map: t, emissive: '#442222' })), c = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 0.23, 12), m); c.castShadow = true; q.add(c); part(q, sphG, redM, 0.23, 0.23, 0.23, 0.35, -1.05, 0); part(q, sphG, redM, 0.23, 0.23, 0.23, -0.59, 0.1, 0); part(q, sphG, M('#2f9a5c'), 0.3, 0.15, 0.12, 0.12, -0.12, 0.24); part(q, sphG, M('#2f9a5c'), 0.3, 0.15, 0.12, 0.6, -0.12, 0.24); part(q, sphG, redM, 0.13, 0.13, 0.13, 0.36, -0.1, 0.32);
+    });
+    o('man', (q) => {
+      const b = T(M('#b8692e', { emissive: '#3a1a05' })), w = M('#ffffff', { emissive: '#555555' }), limb = (x0, y0, x1, y1, r) => { const l = Math.hypot(x1 - x0, y1 - y0), m = part(q, cylG, b, r, l, 0.2, (x0 + x1) / 2, (y0 + y1) / 2, 0); m.rotation.z = Math.atan2(y1 - y0, x1 - x0) - Math.PI / 2; part(q, sphG, b, r, r, 0.2, x1, y1, 0); };
+      part(q, sphG, b, 0.52, 0.52, 0.26, 0, 0.62, 0); part(q, sphG, b, 0.46, 0.56, 0.26, 0, -0.2, 0); limb(0, 0.02, -0.8, 0.02, 0.24); limb(0, 0.02, 0.8, 0.02, 0.24); limb(0, -0.3, -0.48, -0.92, 0.26); limb(0, -0.3, 0.48, -0.92, 0.26);
+      for (const s of [-1, 1]) { part(q, sphG, M('#24120c'), 0.075, 0.09, 0.06, s * 0.18, 0.72, 0.24, false); part(q, boxG, w, 0.07, 0.4, 0.05, s * 0.82, 0.02, 0.2, false); part(q, boxG, w, 0.42, 0.07, 0.05, s * 0.48, -0.9, 0.2, false).rotation.z = s * 0.6; } const sm = part(q, new THREE.TorusGeometry(0.25, 0.045, 8, 20, Math.PI * 0.8), w, 1, 1, 1, 0, 0.62, 0.23, false); sm.rotation.z = Math.PI * 1.1; part(q, sphG, redM, 0.1, 0.1, 0.07, 0, 0, 0.25, false); part(q, sphG, redM, 0.1, 0.1, 0.07, 0, -0.32, 0.25, false);
+    });
+    o('bell', (q) => { const pts = [[0.02, 0.98], [0.3, 0.92], [0.55, 0.65], [0.64, 0.1], [0.7, -0.35], [1.02, -0.76], [0.98, -0.82], [0.86, -0.76]].map(([x, y]) => new THREE.Vector2(x, y)), m = new THREE.Mesh(new THREE.LatheGeometry(pts, 36), T(P('#f2b32a', { side: THREE.DoubleSide, shininess: 140, specular: '#fff0b0', emissive: '#5a3500' }))); m.castShadow = true; q.add(m); part(q, new THREE.TorusGeometry(0.78, 0.05, 8, 36), P('#a8701a'), 1, 1, 1, 0, -0.46, 0).rotation.x = Math.PI / 2; part(q, sphG, P('#a8701a'), 0.24, 0.24, 0.24, 0, -0.9, 0); for (const s of [-1, 1]) part(q, sphG, M('#2f9a5c'), 0.42, 0.17, 0.2, s * 0.36, 0.92, 0.2).rotation.z = -s * 0.4; part(q, sphG, redM, 0.18, 0.18, 0.18, 0, 0.95, 0.36); });
+    o('star', (q) => { part(q, starG, T(starM.clone()), 1.05, 1.05, 1.05, 0, 0, 0); });
+    for (const k in MODEL) { const s = part(MODEL[k], cylG, goldM, 0.03, 0.55, 0.03, 0, 1.2, 0, false); s.receiveShadow = false; }
+  }
+
+  // ——— The tree ———
+  const treeG = new THREE.Group(); scene.add(treeG); let built = '', body = null, lights = [], DX = 1;
+  const toysG = new THREE.Group(); treeG.add(toysG); const topStar = part(treeG, starG, starM, 0.36, 0.36, 0.36, 0, 5, 0), topGlow = glow(treeG, '#ffd98a', 3, 0, 5, 0.2);
+  const tierR = (r) => ((r + 1) / 2 + 0.42) * DX, tierY = (r) => 0.72 + (rows - 1 - r);
+  const treeZ = () => tierR(rows - 1) * DEEP;
+  const twigG = (() => { const q = new THREE.ConeGeometry(1, 1, 6); q.translate(0, 0.5, 0); return q; })(), LIGHTS = ['#ff4a62', '#ffd23f', '#5df2a5', '#6fb7ff'];
+  function buildTree() {
+    const key = rows + ':' + DX.toFixed(3); if (key === built) return; built = key;
+    if (body) { treeG.remove(body); body.traverse((m) => { if (m.isMesh && m.geometry !== twigG && m.geometry !== sphG && m.geometry !== cylG) m.geometry.dispose(); }); }
+    body = new THREE.Group(); treeG.add(body); part(body, cylG, darkM, 0.13, tierY(0) + 0.7, 0.13, 0, tierY(0) / 2, 0);
+    const spots = [], bulbs = [[], [], [], []], up = V(0, 1, 0), dummy = new THREE.Object3D(), col = new THREE.Color();
+    for (let r = 0; r < rows; r++) {
+      const R0 = tierR(r), y = tierY(r), h = r ? 1.35 : 1.5, pts = []; for (let i = 0; i <= 8; i++) { const u = i / 8; pts.push(new THREE.Vector2(Math.max(0.001, R0 * 0.86 * (u * 0.55 + u * u * 0.45)), y + h * (1 - u))); } pts.push(new THREE.Vector2(0.05, y + 0.16));
+      const m = new THREE.Mesh(new THREE.LatheGeometry(pts, 28), M('#123f2c', { side: THREE.DoubleSide })); m.scale.z = DEEP; m.castShadow = m.receiveShadow = true; body.add(m);
+      // twigs grow in rings, the lowest ring hangs over the edge
+      const rings = 4 + Math.round(R0 * 1.4);
+      for (let k = 0; k < rings; k++) { const u = 0.18 + 0.82 * k / (rings - 1), rr0 = R0 * 0.86 * (u * 0.55 + u * u * 0.45), n = Math.round(7 + rr0 * 12); for (let i = 0; i < n; i++) spots.push([(i + k * 0.5 + hash(i + k * 17 + r * 71) * 0.4) / n * Math.PI * 2, Math.max(0.02, rr0 - 0.16), y + h * (1 - u) + 0.1, 0.34 + u * 0.2, r]); }
+      const nb = 12 + r * 5; for (let i = 0; i < nb; i++) { const u = 0.66, n = (i + 0.3 * r) / nb * Math.PI * 2, q = R0 * 0.86 * (u * 0.55 + u * u * 0.45) + 0.2; bulbs[(i + r) % 4].push(V(Math.cos(n) * q, y + h * (1 - u) + 0.06 + Math.sin(n * 4) * 0.06, Math.sin(n) * q * DEEP + 0.06)); }
+    }
+    const tw = new THREE.InstancedMesh(twigG, M('#ffffff'), spots.length); tw.castShadow = tw.receiveShadow = true;
+    spots.forEach(([n, q, y, l, r], i) => { dummy.position.set(Math.cos(n) * q, y, Math.sin(n) * q * DEEP); dummy.quaternion.setFromUnitVectors(up, V(Math.cos(n), -0.42 - hash(i) * 0.25, Math.sin(n) * 0.8).normalize()); dummy.scale.set(0.13, l, 0.1); dummy.updateMatrix(); tw.setMatrixAt(i, dummy.matrix); tw.setColorAt(i, col.setHSL(0.405 + hash(i * 3) * 0.03, 0.5, 0.25 + hash(i * 7) * 0.13 + (r % 2) * 0.015)); }); body.add(tw);
+    lights = bulbs.map((b, c) => { const m = new THREE.InstancedMesh(sphG, new THREE.MeshBasicMaterial({ color: LIGHTS[c] }), b.length); b.forEach((p, i) => { dummy.position.copy(p); dummy.quaternion.identity(); dummy.scale.setScalar(0.07); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); }); body.add(m); return m; });
+    topStar.position.y = topGlow.position.y = tierY(0) + 1.62;
+  }
+  // the bucket
+  { const pts = [[0.46, FLOOR], [0.5, FLOOR + 0.02], [0.64, 0], [0.68, 0.03], [0.62, 0.02], [0.6, -0.05]].map(([x, y]) => new THREE.Vector2(x, y)), b = new THREE.Mesh(new THREE.LatheGeometry(pts, 40), P('#b9c2da', { side: THREE.DoubleSide, specular: '#ffffff' })); b.castShadow = b.receiveShadow = true; scene.add(b); part(scene, new THREE.CylinderGeometry(0.6, 0.55, 0.16, 40), redM, 1, 1, 1, 0, -0.3, 0); part(scene, cylG, M('#5a3a26'), 0.6, 0.04, 0.6, 0, -0.03, 0); }
+
+  // ——— The cat ———
+  const catG = new THREE.Group(); scene.add(catG); let tail = null;
+  {
+    const f = M('#e8883a'), d = M('#b85f1e'), l = M('#ffe3c2'); part(catG, sphG, f, 0.64, 0.72, 0.56, 0, -0.35, 0); part(catG, sphG, l, 0.4, 0.5, 0.3, 0.05, -0.42, 0.34); part(catG, sphG, f, 0.6, 0.53, 0.52, 0, 0.42, 0.12);
+    for (const s of [-1, 1]) { const e = part(catG, new THREE.ConeGeometry(1, 1, 12), f, 0.2, 0.42, 0.13, s * 0.36, 0.95, 0.1); e.rotation.z = -s * 0.25; const i = part(catG, new THREE.ConeGeometry(1, 1, 12), M('#ff9aa8'), 0.11, 0.26, 0.06, s * 0.35, 0.92, 0.19); i.rotation.z = -s * 0.25; part(catG, sphG, P('#c8f25a', { emissive: '#4a6a10' }), 0.14, 0.16, 0.08, s * 0.24, 0.46, 0.59, false); part(catG, sphG, M('#0c0c10'), 0.05, 0.13, 0.05, s * 0.24, 0.46, 0.66, false); part(catG, sphG, l, 0.17, 0.12, 0.12, s * 0.12, 0.24, 0.58, false); part(catG, sphG, l, 0.17, 0.12, 0.2, s * 0.3, -0.98, 0.35); for (const k of [-1, 1]) { const w = part(catG, cylG, whiteM, 0.01, 0.6, 0.01, s * 0.52, 0.26 + k * 0.05, 0.56, false); w.rotation.z = Math.PI / 2 + s * k * 0.14; } }
+    part(catG, sphG, M('#ff7a8e'), 0.07, 0.05, 0.05, 0, 0.33, 0.69, false); for (const k of [-0.2, 0, 0.2]) part(catG, boxG, d, 0.07, 0.26, 0.05, k, 0.84, 0.36, false).rotation.x = -0.7; for (const k of [0.05, -0.25, -0.55]) for (const s of [-1, 1]) part(catG, boxG, d, 0.1, 0.08, 0.5, s * 0.58, k - 0.1, 0, false);
+    tail = new THREE.Group(); tail.position.set(-0.45, -0.75, -0.25); let at = tail; for (let i = 0; i < 6; i++) { part(at, sphG, i % 2 ? d : f, 0.14, 0.2, 0.14, 0, 0.12, 0); const n = new THREE.Group(); n.position.y = 0.24; at.add(n); at = n; } catG.add(tail); catG.visible = false;
+  }
+
+  // ——— From the world to the screen ———
+  function layout() {
+    const top = W < 560 ? 150 : 96, bottom = 190;
+    dy = Math.min(84, (H - top - bottom) / (rows + 1.75)); dx = Math.min(dy * 1.3, 92, (W - 34) / (rows + 1.5)); R = Math.min(dx, dy) * 0.31;
+    px = W / 2; py = H - bottom + 4 - Math.max(0, H - top - bottom - dy * (rows + 1.75)) * 0.35; DX = dx / dy; buildTree(); aim();
+    // the furniture keeps to the edges of the picture
+    const half = W / dy / 2 * (CAMD - WALL) / CAMD, wide = W >= 700; win.position.set(wide ? -Math.max(half * 0.66, 4.6) : -half - 0.2, Math.max(4.1, rows * 0.5 + 2.4), WALL + 0.02); hearth.position.set(wide ? Math.max(half * 0.66, 4.8) : half + 0.75, FLOOR, WALL + 0.02); pic.position.set(wide ? win.position.x * 0.42 : 0.3, win.position.y + (wide ? 0.4 : 2.2), WALL + 0.02); pic.visible = wide;
+    fireL.position.set(hearth.position.x, FLOOR + 1.2, WALL + 2.4);
+    gifts.forEach((o, i) => { const s = i % 2 ? 1 : -1; o.position.set(s * (tierR(rows - 1) + 0.35 + Math.floor(i / 2) * 0.95), FLOOR + 0.02, i < 4 ? 0.4 : -1.6); });
+  }
+  let CAMD = 20;
+  function aim() {
+    CAMD = H / dy / 2 / Math.tan(FOV / 2 * Math.PI / 180); const cy = (py - H / 2) / dy, sway = Math.sin(time * 0.23) * CAMD * 0.045; // the point in the middle of the screen
+    camera.aspect = W / H; camera.position.set(sway + (shake ? Math.sin(time * 60) * shake * 0.08 : 0), cy + CAMD * 0.075, CAMD); camera.lookAt(0, cy, 0); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
+  }
+  const _v = V(0, 0, 0);
+  function project(p) { _v.copy(p).project(camera); return [(_v.x + 1) / 2 * W, (1 - _v.y) / 2 * H]; }
+  const lean = (p) => { const q = a * Math.PI / 180, s = Math.sin(q), c = Math.cos(q), x = p.x * c + p.y * s, y = p.y * c - p.x * s; p.x = x; p.y = y; return p; };
+  // the hooks run along the front edge of every tier
+  const hookPos = (h) => { const x = h.x * DX, q = tierR(h.r); return V(x, tierY(h.r) - 0.02 - Math.abs(x) / q * 0.06, Math.sqrt(Math.max(0, q * q - x * x)) * DEEP + 0.1); };
+  const TR = () => R / dy;
+  const toyPos = (h) => { const p = lean(hookPos(h)), l = TR() * 1.35; p.x -= Math.sin(h.sw) * l; p.y -= Math.cos(h.sw) * l; return p; };
+  const hookAt = (h) => project(lean(hookPos(h)));
+  const boxAt = () => [px, H - 62];
+  const catSeat = () => { const q = tierR(cat.r), x = clamp(cat.x * DX, -q, q); return lean(V(x, tierY(cat.r) + 0.42, Math.sqrt(Math.max(0, q * q - x * x)) * DEEP * 0.6 + 0.25)); };
+  const catAt = () => project(catSeat());
+
+  // ——— Drawing ———
+  function rr(x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  function toy(kind, x, y, r, ang, lit) {
+    g.save(); g.translate(x, y); g.rotate(ang || 0); g.lineCap = 'round'; g.lineJoin = 'round';
+    if (lit) { const q = g.createRadialGradient(0, 0, 0, 0, 0, r * 2.4); q.addColorStop(0, `rgba(255,226,140,${0.55 * lit})`); q.addColorStop(1, 'rgba(255,226,140,0)'); g.fillStyle = q; g.beginPath(); g.arc(0, 0, r * 2.4, 0, 7); g.fill(); }
+    if (kind === 'ball') {
+      const q = g.createRadialGradient(-r * 0.35, -r * 0.35, r * 0.1, 0, 0, r); q.addColorStop(0, '#ff9aa6'); q.addColorStop(0.45, '#e5283f'); q.addColorStop(1, '#8c0f28'); g.fillStyle = q; g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill();
+      g.strokeStyle = '#ffffffb0'; g.lineWidth = r * 0.12; g.beginPath(); for (let i = -4; i <= 4; i++) { const u = i / 4 * r * 0.93, v = (i % 2 ? 1 : -1) * r * 0.12 + r * 0.12; if (i === -4) g.moveTo(u, v); else g.lineTo(u, v); } g.stroke();
+      g.fillStyle = '#e8b93c'; rr(-r * 0.24, -r * 1.2, r * 0.48, r * 0.3, 2); g.fill();
+    } else if (kind === 'cane') {
+      const path = () => { g.beginPath(); g.moveTo(r * 0.35, r * 1.05); g.lineTo(r * 0.35, -r * 0.35); g.arc(-r * 0.12, -r * 0.35, r * 0.47, 0, Math.PI, true); g.lineTo(-r * 0.59, -r * 0.05); };
+      g.strokeStyle = '#ffffff'; g.lineWidth = r * 0.46; path(); g.stroke(); g.strokeStyle = '#e5283f'; g.lineWidth = r * 0.46; g.lineCap = 'butt'; g.setLineDash([r * 0.3, r * 0.34]); path(); g.stroke(); g.setLineDash([]);
+      g.strokeStyle = '#ffffff90'; g.lineWidth = r * 0.09; g.beginPath(); g.moveTo(r * 0.22, r * 0.9); g.lineTo(r * 0.22, -r * 0.3); g.stroke();
+    } else if (kind === 'man') {
+      g.strokeStyle = g.fillStyle = '#b8692e'; g.lineWidth = r * 0.5; g.beginPath(); g.moveTo(-r * 0.78, -r * 0.02); g.lineTo(r * 0.78, -r * 0.02); g.moveTo(-r * 0.5, r * 0.95); g.lineTo(0, r * 0.2); g.lineTo(r * 0.5, r * 0.95); g.stroke(); g.beginPath(); g.ellipse(0, r * 0.2, r * 0.42, r * 0.5, 0, 0, 7); g.fill(); g.beginPath(); g.arc(0, -r * 0.62, r * 0.5, 0, 7); g.fill();
+      g.strokeStyle = '#fff'; g.lineWidth = r * 0.09; g.beginPath(); g.arc(0, -r * 0.6, r * 0.25, 0.3, Math.PI - 0.3); g.stroke(); for (const s of [-1, 1]) { g.beginPath(); g.moveTo(s * r * 0.82, -r * 0.18); g.lineTo(s * r * 0.82, r * 0.14); g.moveTo(s * r * 0.62, r * 0.78); g.lineTo(s * r * 0.34, r * 0.98); g.stroke(); }
+      g.fillStyle = '#2a1510'; for (const s of [-1, 1]) { g.beginPath(); g.arc(s * r * 0.17, -r * 0.72, r * 0.07, 0, 7); g.fill(); } g.fillStyle = '#e5283f'; g.beginPath(); g.arc(0, 0.02 * r, r * 0.09, 0, 7); g.arc(0, r * 0.32, r * 0.09, 0, 7); g.fill();
+    } else if (kind === 'bell') {
+      g.fillStyle = '#a8761c'; g.beginPath(); g.arc(0, r * 0.88, r * 0.24, 0, 7); g.fill();
+      const q = g.createLinearGradient(-r, 0, r, 0); q.addColorStop(0, '#c98a1c'); q.addColorStop(0.35, '#ffe27a'); q.addColorStop(1, '#b97a14'); g.fillStyle = q;
+      g.beginPath(); g.moveTo(-r * 1.02, r * 0.76); g.quadraticCurveTo(-r * 0.68, r * 0.5, -r * 0.64, -r * 0.1); g.quadraticCurveTo(-r * 0.6, -r * 0.95, 0, -r * 0.98); g.quadraticCurveTo(r * 0.6, -r * 0.95, r * 0.64, -r * 0.1); g.quadraticCurveTo(r * 0.68, r * 0.5, r * 1.02, r * 0.76); g.closePath(); g.fill();
+      g.strokeStyle = '#9c6712'; g.lineWidth = r * 0.09; g.beginPath(); g.moveTo(-r * 0.8, r * 0.48); g.lineTo(r * 0.8, r * 0.48); g.stroke();
+      g.fillStyle = '#2f9a5c'; for (const s of [-1, 1]) { g.beginPath(); g.ellipse(s * r * 0.32, -r * 0.9, r * 0.34, r * 0.16, s * 0.4, 0, 7); g.fill(); } g.fillStyle = '#e5283f'; g.beginPath(); g.arc(0, -r * 0.88, r * 0.15, 0, 7); g.fill();
+    } else star(0, 0, r * 1.05, '#fff3b0', '#ffc928');
+    g.restore();
+  }
+  function star(x, y, r, c1, c2) { const q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, c1); q.addColorStop(1, c2); g.fillStyle = q; g.beginPath(); for (let i = 0; i < 10; i++) { const n = -Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? r * 0.46 : r; g.lineTo(x + Math.cos(n) * d, y + Math.sin(n) * d); } g.closePath(); g.fill(); g.strokeStyle = '#d99a12'; g.lineWidth = r * 0.07; g.stroke(); }
+  // the paper tag with the weight
+  function tag(kind, x, y, r) { g.fillStyle = '#fff8e6'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.strokeStyle = '#8a5a2c'; g.lineWidth = Math.max(1, r * 0.14); g.stroke(); g.fillStyle = '#4a2a14'; g.font = `800 ${Math.round(r * 1.45)}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(KINDS[kind], x, y + r * 0.08); }
+  // the spirit level: the bubble shows the tilt, the pale one — where the tree will lean with this toy
+  function level() {
+    const w = Math.min(260, W * 0.56), x = px - w / 2, y = H - 131, f = (v) => px + clamp(v / LIMIT, -1, 1) * (w / 2 - 12);
+    const c = g.createLinearGradient(x, 0, x + w, 0); c.addColorStop(0, '#ff5a6e'); c.addColorStop(0.22, '#ffd23f'); c.addColorStop(0.42, '#5df2a5'); c.addColorStop(0.58, '#5df2a5'); c.addColorStop(0.78, '#ffd23f'); c.addColorStop(1, '#ff5a6e');
+    g.fillStyle = '#120c1ecc'; rr(x - 4, y - 4, w + 8, 24, 12); g.fill(); g.fillStyle = c; rr(x, y, w, 16, 8); g.fill(); g.fillStyle = '#0006'; g.fillRect(px - 1, y, 2, 16);
+    const h = hooks[hover >= 0 ? hover : sel]; if (h && !h.toy) { const e = (torque() + KINDS[queue[0].kind] * h.x) * pull(); g.strokeStyle = Math.abs(e) > LIMIT * 0.8 ? '#fff' : '#ffffffc0'; g.lineWidth = 2.5; g.setLineDash([4, 3]); g.beginPath(); g.arc(f(e), y + 8, 9, 0, 7); g.stroke(); g.setLineDash([]); }
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(f(a), y + 8, 8, 0, 7); g.fill(); g.strokeStyle = '#2a1c3a'; g.lineWidth = 2; g.stroke();
+  }
+  const fallObjs = [];
+  function sync3() {
+    const lit = done ? Math.min(1, done * 1.5) : 0; treeG.rotation.z = -a * Math.PI / 180;
+    // the toys on the hooks
+    const live = new Set(), tr = TR();
+    for (const h of hooks) {
+      if (!h.toy) continue; if (!h.o || h.ok !== h.toy.kind) { if (h.o) toysG.remove(h.o); h.o = new THREE.Group(); h.ok = h.toy.kind; const m = MODEL[h.ok].clone(); m.position.y = -1.35; h.o.add(m); toysG.add(h.o); }
+      live.add(h.o); const s = h.t < 0.25 ? 0.6 + h.t * 1.6 : 1; h.o.position.copy(hookPos(h)); h.o.scale.setScalar(tr * s); h.o.rotation.set(0, Math.sin(time * 0.8 + h.i * 2 + h.r) * 0.35, a * Math.PI / 180 - h.sw);
+    }
+    for (let i = toysG.children.length - 1; i >= 0; i--) if (!live.has(toysG.children[i])) toysG.remove(toysG.children[i]);
+    for (const h of hooks) if (!h.toy) h.o = null;
+    for (const m of litM) m.emissiveIntensity = 0.45 + lit * 0.9;
+    // toys on their way to the floor
+    for (const f of falls) { if (!f.o) { f.o = MODEL[f.kind].clone(); scene.add(f.o); fallObjs.push(f); } f.o.position.copy(f.p); f.o.scale.setScalar(tr * clamp((1.6 - f.t) * 3, 0.01, 1)); f.o.rotation.set(f.a * 0.6, f.a, f.a); }
+    for (let i = fallObjs.length - 1; i >= 0; i--) if (!falls.includes(fallObjs[i])) { scene.remove(fallObjs[i].o); fallObjs.splice(i, 1); }
+    // the garland glimmers softly and wakes up when the tree is done
+    lights.forEach((m, c) => { const on = lit ? (Math.sin(time * 6 + c * 1.7) > -0.3 ? 1.15 : 0.35) : 0.5 + Math.sin(time * 1.6 + c * 1.5) * 0.16; m.material.color.set(LIGHTS[c]).multiplyScalar(on); });
+    topStar.rotation.y = lit ? time * 2.4 : Math.sin(time * 0.7) * 0.5; topStar.scale.setScalar(0.36 * (1 + lit * 0.25)); topGlow.material.opacity = 0.35 + lit * 0.6; topGlow.scale.setScalar(2.2 + lit * 3); treeL.intensity = lit * 0.75; treeL.position.set(0, tierY(0), 5);
+    // fire, snow and curtains
+    flames.forEach((m, i) => { const f = 0.75 + Math.sin(time * 9 + i * 2.1) * 0.17 + Math.sin(time * 5.3 + i) * 0.12, h = (1.25 - Math.abs(i - 4) * 0.16) * f; m.scale.y = h; m.position.y = 0.4 + h / 2; m.rotation.z = Math.sin(time * 4 + i) * 0.09; });
+    fireL.intensity = 1.15 + Math.sin(time * 7) * 0.09 + Math.sin(time * 11.3) * 0.07; hearth.fire.material.opacity = 0.4 + Math.sin(time * 8) * 0.05;
+    const blow = draft && draft.t > 0.4 ? Math.min(1, draft.t - 0.4) * Math.min(1, (4.2 - draft.t) * 2) : 0, sp = snow.geometry.attributes.position; for (let i = 0; i < SN; i++) sp.setXYZ(i, ((hash(i) * WW + Math.sin(time * 0.6 + i) * 0.2 + (blow ? time * 2 * draft.side : 0)) % WW + WW) % WW - WW / 2, WH / 2 - (hash(i * 3) * WH + time * (0.35 + i % 5 * 0.12)) % WH, 0.06); sp.needsUpdate = true;
+    for (const c of curtains) { const p = c.m.geometry.attributes.position; for (let i = 0; i < p.count; i++) { const x = c.base[i * 3], y = c.base[i * 3 + 1], u = 0.5 - y / (WH + 0.9); p.setX(i, x + c.s * u * u * -0.1 + blow * u * u * (draft ? draft.side : 0) * 0.9); p.setZ(i, Math.sin(x * 15) * 0.09 + u * u * blow * (1.3 + Math.sin(time * 9 + x * 3 + u * 5) * 0.4)); } p.needsUpdate = true; c.m.geometry.computeVertexNormals(); }
+    wallM.color.setHSL([350, 212, 265, 165, 28, 305][(tree - 1) % 6] / 360, 0.42, 0.42); gifts.forEach((o, i) => { o.visible = i < trees && Math.abs(o.position.x) < W / dy / 2; });
+    // the cat walks in from the side, sits on a branch, flies off when shooed
+    catG.visible = !!cat;
+    if (cat) {
+      const q = catSeat(), e = W / dy / 2 + 1.5; let s = 0.4, rz = 0;
+      if (cat.st === 'look') { const u = clamp(cat.t / 1.4, 0, 1), k = u * u; q.set(cat.side * e * (1 - k) + q.x * k, 0 * (1 - k) + q.y * k + Math.sin(u * Math.PI) * 0.9, 2.6 * (1 - k) + q.z * k); }
+      else if (cat.st === 'run') { const u = cat.t / 0.8; q.x += cat.side * u * 3.4; q.y += Math.sin(u * 2.4) * 1.1 - u * u * 3; q.z += u; rz = -cat.side * u * 2; s *= 1 - u * 0.25; } else rz = -a * Math.PI / 180;
+      catG.position.copy(q); catG.scale.setScalar(s); catG.rotation.set(0, cat.st === 'run' ? cat.side * 1.2 : cat.st === 'look' ? -cat.side * 0.9 * (1 - cat.t / 1.4) : Math.sin(time * 1.3) * 0.2, rz); let t = tail; while (t) { t.rotation.z = 0.18 + Math.sin(time * 3) * 0.2; t = t.children.find((n) => n.isGroup); } tail.rotation.z += 0.4;
+    }
+  }
+  function draw() {
+    aim(); sync3(); renderer.render(scene, camera);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (state !== 'start' && !done) {
+      hooks.forEach((h, i) => {
+        if (h.toy) return; const [x, y] = hookAt(h), on = i === hover || i === sel, k = R * (on ? 0.62 : 0.36) * (1 + Math.sin(time * 4 + i) * 0.06);
+        g.fillStyle = on ? '#ffd23fcc' : '#0c2a1fc0'; g.beginPath(); g.arc(x, y + R * 0.2, k, 0, 7); g.fill(); g.strokeStyle = on ? '#fff' : '#ffe9a0'; g.lineWidth = on ? 3 : 2; g.stroke();
+        if (on) { g.globalAlpha = 0.6; toy(queue[0].kind, x, y + R * 1.35, R, 0); g.globalAlpha = 1; }
+      });
+      for (const h of hooks) if (h.toy) { const [x, y] = project(toyPos(h)); tag(h.toy.kind, x + R * 0.98, y + R * 0.75, Math.max(6.5, R * 0.4)); }
+    }
+    if (cat && cat.st === 'sit') { const [x, y] = catAt(); g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.globalAlpha = 0.5 + Math.sin(time * 9) * 0.3; g.beginPath(); g.arc(x, y, dy * 0.66, 0, 7); g.stroke(); g.globalAlpha = 1; }
+    if (draft && draft.t > 0.5) { g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.lineCap = 'round'; for (let i = 0; i < 16; i++) { const u = (hash(i) + time * (0.7 + hash(i * 3) * 0.5)) % 1, x = draft.side > 0 ? u * (W + 200) - 100 : W + 100 - u * (W + 200), y = H * (0.18 + hash(i * 7) * 0.55); g.globalAlpha = 0.3 * Math.sin(u * Math.PI); g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x - draft.side * 40, y + Math.sin(time * 3 + i) * 10, x - draft.side * 90, y); g.stroke(); } g.globalAlpha = 1; }
+    if (state === 'start') return;
+    // the box with the toy in hand and the next ones
+    if (state === 'play' && !done) {
+      level(); const [bx, by] = boxAt(), u = left / holdTime();
+      g.fillStyle = '#1b1228e0'; g.beginPath(); g.arc(bx, by, 42, 0, 7); g.fill(); g.lineWidth = 6; g.strokeStyle = '#ffffff22'; g.stroke();
+      g.strokeStyle = u > 0.5 ? '#5df2a5' : u > 0.25 ? '#ffd23f' : '#ff5a6e'; g.lineCap = 'round'; g.beginPath(); g.arc(bx, by, 42, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * u); g.stroke();
+      const k = queue[0].kind; if (!drag || !drag.held) toy(k, bx, by, 22, Math.sin(time * 2.4) * 0.12); tag(k, bx + 28, by + 26, 13);
+      g.font = '800 11px Manrope, system-ui'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillStyle = '#ffffffb0'; g.fillText('дальше', bx + 101, by - 30);
+      for (let i = 1; i < 3; i++) { const x = bx + 34 + i * 45, r = i === 1 ? 14 : 11; g.fillStyle = '#1b1228b0'; g.beginPath(); g.arc(x, by, r + 8, 0, 7); g.fill(); toy(queue[i].kind, x, by, r, 0); tag(queue[i].kind, x + r * 0.95, by + r * 0.95, 8); }
+      if (drag && drag.held) toy(k, drag.x, drag.y, Math.max(18, R * 1.15), 0);
+    }
+    for (const p of pops) { const u = p.t / 1.1; g.globalAlpha = 1 - u * u; g.font = '800 17px Manrope, system-ui'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = '#1d1430'; g.strokeText(p.text, p.x, p.y - u * 34); g.fillStyle = p.c; g.fillText(p.text, p.x, p.y - u * 34); } g.globalAlpha = 1;
+    // the score
+    const ty = W < 560 ? 88 : 40; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.shadowColor = '#000a'; g.shadowBlur = 8; g.fillStyle = '#fff'; g.font = '800 30px Manrope, system-ui'; g.fillText(score, W / 2, ty);
+    g.font = '800 14px Manrope, system-ui'; g.fillStyle = '#ffd98a'; g.fillText(`Ёлка ${tree} · 🎁 ${hooks.length - free().length}/${hooks.length} · ${'❤️'.repeat(Math.max(0, hearts))}${'🖤'.repeat(3 - Math.max(0, hearts))}`, W / 2, ty + 23); g.shadowBlur = 0;
+    if (msg && msg.t < 2.3) {
+      const al = Math.min(1, (2.3 - msg.t) * 3), y = ty + 56; g.globalAlpha = al; g.font = '800 24px Manrope, system-ui'; g.lineJoin = 'round'; g.lineWidth = 6; g.strokeStyle = '#1d1430'; g.strokeText(msg.text, W / 2, y); g.fillStyle = msg.color; g.fillText(msg.text, W / 2, y);
+      if (msg.sub) { g.font = '800 14px Manrope, system-ui'; g.lineWidth = 5; g.strokeText(msg.sub, W / 2, y + 21); g.fillStyle = '#fff'; g.fillText(msg.sub, W / 2, y + 21); } g.globalAlpha = 1;
+    }
+  }
+
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600;
+    renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); ov.width = W * dpr; ov.height = H * dpr; layout();
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('toysStart').textContent = bestToys; }
+
+  const lb = FreasyLeaderboard({
+    key: 'elka',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну игру: игрушки, пары, ровная ёлка и прогнанный кот.', format: (v) => `🎄 ${v}` },
+      { id: 'toys', title: 'Игрушки', column: 'best_toys', order: 'desc', note: 'Больше всего игрушек повешено за одну игру.', format: (v) => `🎁 ${v}` },
+    ],
+    bests: () => (best ? { new_score: best, new_toys: bestToys } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: tap a free hook or drag the toy there; tap the cat to chase it off ———
+  function hookNear(x, y) {
+    let bi = -1, bd = Math.max(28, Math.min(dx, dy) * 0.68);
+    hooks.forEach((h, i) => { if (h.toy) return; const [hx, hy] = hookAt(h), d = Math.hypot(x - hx, y - hy - R * 0.5); if (d < bd) { bd = d; bi = i; } });
+    return bi;
+  }
+  const onCat = (x, y) => { if (!cat || cat.st === 'run') return false; const [cx, cy] = catAt(); return Math.hypot(x - cx, y - cy) < Math.max(30, dy * 0.6); };
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || done || lb.isOpen()) return;
+    const x = e.clientX, y = e.clientY; sel = -1;
+    if (onCat(x, y)) { shoo(); return; }
+    const [bx, by] = boxAt(), held = Math.hypot(x - bx, y - by) < 50; drag = { id: e.pointerId, x, y, held }; hover = held ? -1 : hookNear(x, y);
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (state !== 'play' || done) return;
+    if (drag && e.pointerId === drag.id) { drag.x = e.clientX; drag.y = e.clientY; hover = hookNear(drag.x, drag.y); if (drag.held) cv.style.cursor = 'grabbing'; }
+    else if (!drag && e.pointerType === 'mouse') { hover = onCat(e.clientX, e.clientY) ? -1 : hookNear(e.clientX, e.clientY); if (hover >= 0) sel = -1; cv.style.cursor = hover >= 0 || onCat(e.clientX, e.clientY) || Math.hypot(e.clientX - px, e.clientY - H + 62) < 50 ? 'pointer' : ''; }
+  });
+  cv.addEventListener('pointerup', (e) => { if (!drag || e.pointerId !== drag.id) return; const i = hookNear(e.clientX, e.clientY); drag = null; hover = -1; cv.style.cursor = ''; if (i >= 0) hang(hooks[i]); });
+  cv.addEventListener('pointercancel', () => { drag = null; hover = -1; });
+  cv.addEventListener('pointerleave', () => { if (!drag) hover = -1; });
+  function step(ddx, ddy) {
+    if (sel < 0 || hooks[sel].toy) { sel = hooks.indexOf(free().sort((p, q) => Math.abs(p.x) - Math.abs(q.x))[0]); return; }
+    // the nearest free hook in that direction
+    const h = hooks[sel]; let bi = -1, bs = 1e9;
+    hooks.forEach((q, i) => { if (q.toy || i === sel) return; const u = (q.x - h.x) * ddx + (q.r - h.r) * ddy, v = Math.abs((q.x - h.x) * ddy) + Math.abs((q.r - h.r) * ddx); if (u <= 0.1) return; const s = u + v * 2.2; if (s < bs) { bs = s; bi = i; } });
+    if (bi >= 0) sel = bi;
+  }
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return;
+    const go = e.code === 'Space' || e.code === 'Enter';
+    if (state === 'play' && !done) {
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.code];
+      if (d) { e.preventDefault(); hover = -1; step(d[0], d[1]); } else if (go) { e.preventDefault(); unlockAudio(); if (!e.repeat && sel >= 0) hang(hooks[sel]); } else if (e.code === 'KeyC') shoo();
+    } else if (go && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); begin(); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; $('over').hidden = true; reset(); }
+  $('go').addEventListener('click', begin);
+  $('again').addEventListener('click', begin);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('elka-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  resize(); showBests(); reset(); state = 'start'; msg = null;
+  // #preview: a tall tree nearly done, leaning towards the cat, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; reset(); msg = null; tree = 3; trees = 4; plant(); state = 'play'; score = 1240; hearts = 2; time = 3; a = 4.5; left = 5;
+    const row = ['ball ball', 'cane star bell', 'ball ball ball cane', 'man man - cane bell', 'cane bell bell - man ball'].map((s) => s.split(' '));
+    for (const h of hooks) { const k = row[h.r][h.i]; if (k !== '-') h.toy = { kind: k }; }
+    queue = [{ kind: 'man' }, { kind: 'bell' }, { kind: 'cane' }]; cat = { st: 'sit', t: 1, r: 3, side: 1, x: 2.3 }; hover = 11;
+    const [x, y] = hookAt(hooks.find((h) => h.r === 2 && h.i === 1)); pops = [{ x, y: y - 6, text: '+50 ×3', c: '#ffd23f', t: 0.15 }]; update = () => {};
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__elka = { draw, cv, ov, renderer, scene, camera, project, setA(v) { a = v; }, setCat(c) { cat = c; }, get state() { return state; }, get hooks() { return hooks; }, get score() { return score; }, get hearts() { return hearts; }, get tree() { return tree; }, get trees() { return trees; }, get hung() { return hungAll; }, get cat() { return cat; }, get a() { return a; }, get done() { return done; }, get queue() { return queue; }, get left() { return left; }, get sel() { return sel; }, hookAt, boxAt, catAt, free, hang, shoo, autoHook, begin, reset, setTree(n) { tree = n; plant(); }, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../../shared/chat-boot.js?v=5"></script>
+</body>
+</html>

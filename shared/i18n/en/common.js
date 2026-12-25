@@ -1103,5 +1103,14 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже восемьдесят одна игра, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Eighty-one games already, with more to come.",
 "Маяк 3D": "Lighthouse 3D",
 "Объёмное ночное море: маяк на снежном острове светит лучом на рыбаков, пароходы и лайнеры, на айсбергах сидят пингвины, в темноте крадутся пираты, а по утрам вода становится бирюзовой. Те же правила и рекорды, что в 2D.": "A 3D sea at night: a lighthouse on a snowy island shines its beam on fishing boats, steamers and liners, penguins sit on the icebergs, pirates creep through the dark, and in the mornings the water turns turquoise. The same rules and records as in 2D.",
-"Играть: Маяк 3D": "Play: Lighthouse 3D"
+"Играть: Маяк 3D": "Play: Lighthouse 3D",
+"96 бесплатных игр": "96 free games",
+"Куранты": "Tower Chimes",
+"Скриншот игры Куранты: внутри часовой башни перед светящимся циферблатом крутятся медные, латунные и стальные шестерни, вращение дошло до зелёной шестерни со стрелками, а до колокола не хватает последней": "Tower Chimes screenshot: inside a clock tower, in front of a glowing dial, copper, brass and steel gears are turning; the motion has reached the green gear with the clock hands, and the bell is one last gear away",
+"Башенные часы встали перед праздником! Расставь шестерни по штырькам, чтобы вращение дошло от завода до стрелок и колокола, да ещё и в нужную сторону. Дальше — лишние штырьки, ржавые шестерни и три цели сразу.": "The tower clock has stopped right before the holiday! Put gears on the pegs so the motion gets from the motor to the hands and the bell, and in the right direction too. Later come spare pegs, rusty gears and three goals at once.",
+"Открыть Куранты в новой вкладке": "Open Tower Chimes in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже восемьдесят две игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Eighty-two games already, with more to come.",
+"Наряди ёлку 3D": "Trim the Tree 3D",
+"Объёмная комната с камином, снегом за окном и пушистой ёлкой в ведёрке: развешивай стеклянные шары, пряничных человечков и колокольчики так, чтобы ёлка не упала, и прогоняй рыжего кота. Те же правила и рекорды, что в 2D.": "A 3D room with a fireplace, snow outside the window and a fluffy tree in a bucket: hang glass baubles, gingerbread men and bells so that the tree doesn't fall, and chase the ginger cat away. The same rules and records as in 2D.",
+"Играть: Наряди ёлку 3D": "Play: Trim the Tree 3D"
 });

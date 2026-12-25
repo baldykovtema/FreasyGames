@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="kuranty"></script>
+<script src="../shared/fx.js" data-mute="kuranty-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Куранты — FreasyGames</title>
+<meta name="description" content="Куранты на FreasyGames: башенные часы встали перед самым праздником. Расставь шестерни по штырькам так, чтобы вращение дошло от завода до стрелок и колокола, да ещё и в нужную сторону. Уровни бесконечные, дальше — ржавые шестерни, лишние штырьки и три цели сразу.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 11px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  @media (max-width: 460px) { .bar { gap: 5px; } .bar button { padding: 11px 9px; font-size: 13px; min-width: 40px; } }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .22; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="prev" type="button" aria-label="Предыдущий уровень">‹</button>
+  <button id="restart" type="button" aria-label="Заново">⟲</button>
+  <button id="undo" type="button">↶ Назад</button>
+  <button id="hint" type="button">💡 Подсказка</button>
+  <button id="next" type="button" aria-label="Следующий уровень">›</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🕛 Новая игра</div>
+    <h1><span>Куранты</span></h1>
+    <p>Башенные часы встали перед самым праздником! Расставь шестерни по штырькам, чтобы вращение дошло от золотого завода до стрелок и колокола.</p>
+    <p>Соседние шестерни крутятся в разные стороны, а каждой цели нужна своя — смотри на стрелку вокруг неё. Одна лишняя шестерня меняет направление.</p>
+    <p>Пройдено уровней: <b id="levelStart">0</b> · звёзд: <b id="starsStart">0</b></p>
+    <button class="play" id="go" type="button">Чинить часы ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Перетащи шестерню на штырёк · нажми на стоящую — она вернётся в ящик · клавиши: 1–4 — размер, стрелки — штырёк, пробел — поставить, Z — назад, R — заново</div>
+  </div>
+</div>
+
+<div class="screen" id="win" hidden>
+  <div class="box">
+    <div class="eyebrow" id="winWhy">Уровень пройден</div>
+    <div class="stars" id="winStars">★★★</div>
+    <p id="winText">за 0:20</p>
+    <p>Пройдено уровней: <b id="levelOver">0</b> · звёзд: <b id="starsOver">0</b></p>
+    <button class="play" id="nextLevel" type="button">Дальше ↗</button>
+    <button class="ghost" id="retry" type="button">⟲ Пройти лучше</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), TAU = Math.PI * 2;
+
+  let starsBy = {}; try { starsBy = JSON.parse(store.get('kuranty-stars', '{}')) || {}; } catch { starsBy = {}; }
+  let cur = Math.max(1, +store.get('kuranty-level', 1) || 1);
+  let muted = store.get('kuranty-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  const passed = () => Object.keys(starsBy).reduce((m, k) => Math.max(m, +k), 0);
+  const starSum = () => Object.values(starsBy).reduce((a, b) => a + b, 0);
+
+  // gear sizes: the radius in board units; the number of teeth goes with it, so any two gears fit together
+  const RAD = [1, 1.5, 2, 2.5], TEETH = RAD.map((r) => r * 8);
+  const MESH = 0.1; // two gears hold when the gap between them is smaller than this
+  let W = 0, H = 0, dpr = 1, U = 40, ox = 0, oy = 0, flip = false, trayY = 0, traySlots = [], bg = null;
+  // pegs: { x, y, kind: peg | motor | goal | rust, gear: size or -1, lock, want, a: angle, w: speed }; sol: size of the answer on every peg
+  let state = 'start', BW = 10, BH = 6.5, pegs = [], stock = [0, 0, 0, 0], has = [0, 0, 0, 0], jam = false, jamWhy = '';
+  let time = 0, played = 0, hints = 0, msg = null, won = 0, drag = null, undo = [], pick = -1, kp = -1, pops = [], flash = null, sparks = [], stay = null;
+
+  // ——— Sound ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (muted || state === 'start' || !ac) return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function noise(d, v, freq, type = 'bandpass', delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const b = ac.createBuffer(1, Math.max(1, Math.floor(ac.sampleRate * d)), ac.sampleRate), q = b.getChannelData(0);
+    for (let i = 0; i < q.length; i++) q[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / q.length, 2);
+    const s = ac.createBufferSource(), gn = ac.createGain(), f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; gn.gain.value = v;
+    s.buffer = b; s.connect(f).connect(gn).connect(ac.destination); s.start(ac.currentTime + delay);
+  }
+  const bell = (f, delay, v = 0.06) => { tone(f, 1.6, 'sine', v, 1, delay); tone(f * 2.01, 1.1, 'sine', v * 0.5, 1, delay); tone(f * 2.76, 0.6, 'sine', v * 0.3, 1, delay); tone(f * 5.4, 0.2, 'sine', v * 0.15, 1, delay); };
+  const sfx = {
+    take: () => tone(620, 0.06, 'triangle', 0.03, 1.2),
+    put: (s) => { noise(0.05, 0.25, 2600); tone(520 - s * 90, 0.14, 'triangle', 0.05, 0.9); tone(1900 - s * 260, 0.2, 'sine', 0.02); },
+    turn: () => { for (let k = 0; k < 6; k++) noise(0.025, 0.14, 3200 + k * 120, 'bandpass', 0.05 + k * 0.055); },
+    off: () => { noise(0.05, 0.15, 900); tone(300, 0.08, 'triangle', 0.03, 0.8); },
+    no: () => tone(180, 0.14, 'square', 0.02, 0.8),
+    jam: () => { noise(0.3, 0.25, 700); tone(130, 0.3, 'sawtooth', 0.03, 0.7); },
+    goal: (k) => bell(784 * Math.pow(2, [0, 4, 7][k % 3] / 12), 0, 0.045),
+    hint: () => [0, 7].forEach((s, i) => tone(784 * Math.pow(2, s / 12), 0.1, 'sine', 0.04, 1, i * 0.07)),
+    // our own little chime, then the big bell
+    win: () => { [16, 12, 14, 7, 7, 14, 16, 12].forEach((s, i) => bell(262 * Math.pow(2, s / 12), 0.15 + i * 0.22 + (i > 3 ? 0.2 : 0), 0.05)); for (let k = 0; k < 3; k++) bell(131, 2.3 + k * 0.75, 0.09); },
+  };
+
+  // ——— Levels: a train of gears is grown from the motor to every goal, then the gears are taken off the pegs ———
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+  function config(lv) {
+    const goals = lv < 6 ? 1 : lv < 16 ? 2 : 3, n = lv <= 10 ? [1, 2, 2, 3, 3, 3, 4, 4, 5, 5][lv - 1] : Math.min(8, 5 + Math.floor((lv - 9) / 5));
+    const rust = lv < 10 ? 0 : lv < 18 ? 1 : 2, lock = lv < 7 ? 0 : lv < 20 ? 1 : 2, m = 1 + goals + n + lock + rust;
+    return { goals, n, rust, lock, decoys: lv < 3 ? 0 : Math.min(7, 2 + Math.floor((lv - 3) / 3)), extra: lv < 4 ? 0 : Math.min(4, 1 + Math.floor((lv - 4) / 5)), size: m <= 4 ? [10, 6] : m <= 6 ? [12, 7.5] : m <= 9 ? [14, 9] : m <= 12 ? [16, 10] : m <= 14 ? [18, 11.5] : [19.5, 12.5] };
+  }
+  // the gap between two pegs must be clear: either some pair of gears fits exactly, or it plainly doesn't
+  const clear = (d) => { if (d < 1.9 || d > 5.3) return true; const f = d - Math.floor(d * 2 + 1e-6) / 2; return f <= MESH || f >= 0.2; };
+  function attempt(cf, R) {
+    const [bw, bh] = cf.size, list = [];
+    const inside = (x, y, r) => x - r > 0.35 && y - r > 0.35 && x + r < bw - 0.35 && y + r < bh - 0.35;
+    const free = (x, y, r, parent) => inside(x, y, r) && list.every((q) => { const d = Math.hypot(x - q.x, y - q.y); return q === parent || (d >= r + RAD[q.s] + 0.2 && clear(d)); });
+    const m = { x: 1.9 + R() * 0.6, y: 1.9 + R() * (bh - 3.8), s: 1, kind: 'motor', par: 0 }; list.push(m);
+    let inner = cf.n + cf.lock; const parts = []; for (let k = 0; k < cf.goals; k++) parts.push(1); inner -= cf.goals;
+    while (inner > 0) { parts[inner % 2 ? 0 : Math.floor(R() * cf.goals)]++; inner--; }
+    const grow = (from, s, kind, ahead) => {
+      for (let t = 0; t < 60; t++) {
+        const a = ahead ? (R() - 0.5) * 2.7 : R() * TAU, d = RAD[from.s] + RAD[s], x = from.x + Math.cos(a) * d, y = from.y + Math.sin(a) * d;
+        if (free(x, y, RAD[s], from)) { const q = { x, y, s, kind, par: 1 - from.par, up: from }; list.push(q); return q; }
+      }
+      return null;
+    };
+    for (let k = 0; k < cf.goals; k++) {
+      let at = m; if (k) { const inn = list.filter((q) => q.kind === 'peg'); at = R() < 0.25 ? m : inn[Math.floor(R() * inn.length)]; }
+      for (let i = 0; i < parts[k]; i++) { const r = R(), s = r < 0.32 ? 0 : r < 0.64 ? 1 : r < 0.88 ? 2 : 3; at = grow(at, s, 'peg', k === 0); if (!at) return null; }
+      const e = grow(at, R() < 0.5 ? 1 : 2, 'goal', k === 0); if (!e) return null; e.icon = k;
+    }
+    for (let k = 0; k < cf.rust; k++) {
+      let ok = false;
+      for (let t = 0; t < 80 && !ok; t++) { const s = R() < 0.6 ? 0 : 1, x = R() * bw, y = R() * bh; if (free(x, y, RAD[s], null) && list.some((q) => Math.hypot(q.x - x, q.y - y) < RAD[q.s] + RAD[s] + 1.2)) { list.push({ x, y, s, kind: 'rust' }); ok = true; } }
+      if (!ok) return null;
+    }
+    // false pegs: another gear would fit there, but they never stand under the gears of the answer
+    const real = list.length;
+    for (let k = 0; k < cf.decoys; k++) {
+      let ok = false;
+      for (let t = 0; t < 120 && !ok; t++) {
+        const from = list[Math.floor(R() * list.length)]; if (from.kind === 'rust' || from.kind === 'goal') continue;
+        const s = Math.floor(R() * 4), a = R() * TAU, d = RAD[from.s] + RAD[s], x = from.x + Math.cos(a) * d, y = from.y + Math.sin(a) * d;
+        if (!inside(x, y, 0.6)) continue;
+        if (!list.every((q, i) => { const e = Math.hypot(q.x - x, q.y - y); return e >= (i < real ? RAD[q.s] + 0.35 : 1.1) && clear(e); })) continue;
+        list.push({ x, y, s, kind: 'false' }); ok = true;
+      }
+    }
+    const inn = list.filter((q) => q.kind === 'peg'), st = [0, 0, 0, 0];
+    for (let k = 0; k < cf.lock; k++) { const q = inn.splice(Math.floor(R() * inn.length), 1)[0]; q.lock = true; }
+    for (const q of inn) st[q.s]++;
+    for (let k = 0; k < cf.extra; k++) st[Math.floor(R() * 4)]++;
+    const ps = list.map((q) => {
+      const hand = q.kind === 'peg' && !q.lock || q.kind === 'false';
+      return { x: q.x, y: q.y, kind: q.kind === 'false' ? 'peg' : q.kind, gear: hand ? -1 : q.s, lock: !hand, sol: q.kind === 'false' ? -1 : q.s, want: q.kind === 'goal' ? (q.par ? -1 : 1) : 0, icon: q.icon || 0, a: R() * TAU, w: 0, d: 0, t: 9, on: 0 };
+    });
+    return { bw, bh, pegs: ps, stock: st };
+  }
+  // the shortest train that turns goal `e` the right way, no longer than `lim` gears
+  function shortest(ps, st, e, lim) {
+    const left = st.slice(); let best = lim + 1;
+    const rec = (used) => {
+      const r = drive(ps); if (r.jam) return;
+      if (e.d === e.want) { best = Math.min(best, used); return; } if (e.d) return;
+      if (used + 1 >= best) return;
+      const live = ps.filter((p) => p.d);
+      for (const p of ps) {
+        if (p.gear >= 0 || p.kind !== 'peg') continue;
+        for (let s = 0; s < 4; s++) { if (!left[s] || !live.some((q) => Math.abs(dist(p, q) - RAD[q.gear] - RAD[s]) <= MESH) || blocked(ps, p, s)) continue; left[s]--; p.gear = s; rec(used + 1); p.gear = -1; left[s]++; }
+      }
+    };
+    rec(0); drive(ps); return best;
+  }
+  function generate(lv) {
+    const cf = config(lv), R = rng(lv * 7919 + 2027); let spare = null;
+    for (let t = 0; t < 60000 && !(spare && t > 12000); t++) {
+      // a crowded board that won't come together gets a gear less
+      if (t && t % 9000 === 0 && cf.n > cf.goals + 1) cf.n--;
+      const l = attempt(cf, R); if (!l) continue;
+      const r = drive(l.pegs), goals = l.pegs.filter((p) => p.kind === 'goal'); if (r.jam || goals.some((p) => p.d)) continue;
+      // the answer itself must work
+      l.pegs.forEach((p) => { if (p.sol >= 0) p.gear = p.sol; }); const q = drive(l.pegs), good = !q.jam && goals.every((p) => p.d === p.want); l.pegs.forEach((p) => { if (!p.lock) p.gear = -1; }); drive(l.pegs);
+      if (!good) continue; if (!spare) spare = l;
+      if (lv > 3 && t < 11000) { const need = Math.min(3, cf.n - cf.goals + 1); if (goals.some((p, i) => shortest(l.pegs, l.stock, p, 3) < (i ? 1 : need))) continue; }
+      return l;
+    }
+    return spare;
+  }
+
+  // ——— Rules ———
+  // why gear s can't stand on peg p: it would hit another gear or lie on a bare peg
+  function blocked(ps, p, s) {
+    for (const q of ps) { if (q === p) continue; const d = dist(p, q); if (q.gear >= 0 ? d < RAD[s] + RAD[q.gear] - MESH : d < RAD[s] + 0.25) return q.gear >= 0 ? 'gear' : 'peg'; }
+    return '';
+  }
+  const touch = (p, q) => p !== q && p.gear >= 0 && q.gear >= 0 && Math.abs(dist(p, q) - RAD[p.gear] - RAD[q.gear]) <= MESH;
+  // the turn goes from the motor over all the gears that touch: each next one turns the other way
+  function drive(ps) {
+    for (const p of ps) { p.d = 0; p.from = null; } const m = ps[0], line = [m]; m.d = 1; let bad = '';
+    for (let i = 0; i < line.length; i++) { const p = line[i]; for (const q of ps) { if (!touch(p, q)) continue; if (q.kind === 'rust') { bad = 'rust'; q.d = 0; continue; } if (!q.d) { q.d = -p.d; q.from = p; line.push(q); } else if (q.d === p.d) bad = bad || 'loop'; } }
+    return { jam: !!bad, why: bad, line };
+  }
+  // turns gear q a little so that its teeth fall between the teeth of p
+  function align(p, q) {
+    const th = Math.atan2(q.y - p.y, q.x - p.x), n = TEETH[p.gear], m = TEETH[q.gear], u = (th - p.a) * n / TAU, a = th + Math.PI - (0.5 - u) * TAU / m, st = TAU / m;
+    q.a += ((a - q.a) % st + st * 1.5) % st - st / 2;
+  }
+  function settle(quiet) {
+    const was = pegs.filter((p) => p.kind === 'goal').map((p) => p.d === p.want && !jam), before = jam, had = pegs.filter((p) => p.d).length, wrong = pegs.filter((p) => p.kind === 'goal').map((p) => p.d === -p.want);
+    const r = drive(pegs); jam = r.jam; jamWhy = r.why;
+    for (const p of r.line) if (p.from) align(p.from, p);
+    for (const p of pegs) p.w = p.d && !jam ? p.d * 1.1 / RAD[p.gear] : 0;
+    if (quiet) return;
+    if (jam && !before) { sfx.jam(); say('Заклинило!', '#ff8a8a', jamWhy === 'rust' ? 'ржавая шестерня не крутится — не касайся её' : 'нечётное кольцо шестерён не провернуть'); }
+    else if (!jam && r.line.length > had) sfx.turn();
+    if (jam) return;
+    pegs.filter((p) => p.kind === 'goal').forEach((p, i) => {
+      if (p.d === p.want && !was[i]) { sfx.goal(p.icon); p.on = 1; const [x, y] = scr(p.x, p.y); FX.burst(x, y, { color: '#5df2a5', n: 16, speed: 150, size: 4, shape: 'star' }); }
+      if (p.d === -p.want && !wrong[i]) { const [x, y] = scr(p.x, p.y); pops.push({ x, y: y - U * RAD[p.gear] * 0.6, text: 'не в ту сторону!', c: '#ff9a9a', t: 0 }); sfx.no(); }
+    });
+    if (solved()) win();
+  }
+  const solved = () => !jam && pegs.every((p) => p.kind !== 'goal' || p.d === p.want);
+  const snap = () => pegs.map((p) => p.gear);
+  const count = () => { stock = has.slice(); for (const p of pegs) if (p.gear >= 0 && !p.lock) stock[p.gear]--; };
+  function put(p, s) {
+    if (state !== 'play' || !p || p.lock || !stock[s] && p.gear !== s) return false;
+    if (p.gear === s) return false;
+    const old = p.gear, b = snap(); p.gear = -1; const why = blocked(pegs, p, s);
+    if (why) { p.gear = old; sfx.no(); const [x, y] = scr(p.x, p.y); pops.push({ x, y: y - U * 0.8, text: why === 'gear' ? 'не помещается' : 'мешает штырёк', c: '#ff9a9a', t: 0 }); return false; }
+    undo.push(b); p.gear = s; p.t = 0; p.a = 0; const nb = pegs.find((q) => !q.d && touch(p, q)); if (nb) align(nb, p);
+    count(); sfx.put(s); if (!stock[pick]) pick = -1; updateBar(); settle(); return true;
+  }
+  function take(p, b) { if (state !== 'play' || p.lock || p.gear < 0) return -1; undo.push(b || snap()); const s = p.gear; p.gear = -1; count(); updateBar(); settle(); return s; }
+  function undoMove() { const b = undo.pop(); if (!b || state !== 'play') return; pegs.forEach((p, i) => { if (p.gear !== b[i]) p.t = 0; p.gear = b[i]; }); count(); drag = null; sfx.off(); updateBar(); settle(); }
+  function hint() {
+    if (state !== 'play') return;
+    // the next gear of the answer, counting from the motor; whatever stands in its way goes back to the box
+    const line = [pegs[0]], seen = new Set(line); let p = null;
+    for (let i = 0; i < line.length && !p; i++) for (const q of pegs) { if (seen.has(q) || q.sol < 0 || q.kind === 'rust' || Math.abs(dist(line[i], q) - RAD[line[i].sol] - RAD[q.sol]) > MESH) continue; seen.add(q); line.push(q); if (q.gear !== q.sol) { p = q; break; } }
+    if (!p) { // everything of the answer is in place, so something extra is in the way
+      const odd = pegs.filter((q) => !q.lock && q.gear >= 0 && q.gear !== q.sol); if (!odd.length) return; hints++; undo.push(snap()); odd.forEach((q) => { q.gear = -1; }); count(); sfx.hint(); updateBar(); settle(); return;
+    }
+    hints++; undo.push(snap()); const s = p.sol; p.gear = -1;
+    for (const q of pegs) if (!q.lock && q.gear >= 0 && q.gear !== q.sol && dist(p, q) < RAD[s] + RAD[q.gear] + 0.15) q.gear = -1;
+    count(); if (!stock[s]) { const q = pegs.find((e) => !e.lock && e.gear === s && e.sol !== s); if (q) q.gear = -1; }
+    p.gear = s; p.t = 0; count(); flash = { p, t: 0 }; sfx.hint(); say('Подсказка', '#ffd23f', hints === 1 ? 'не больше двух звёзд' : 'не больше одной звезды'); updateBar(); settle();
+  }
+  const par = () => { const c = config(cur), k = c.n * 9 + c.decoys * 3 + c.goals * 4; return [k + 6, k * 3 + 20]; };
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function load(lv) {
+    cur = lv; store.set('kuranty-level', lv); const l = generate(lv); BW = l.bw; BH = l.bh; pegs = l.pegs; has = l.stock.slice(); stock = l.stock.slice();
+    undo = []; hints = 0; played = 0; won = 0; drag = null; pick = -1; kp = -1; pops = []; flash = null; sparks = []; jam = false; stay = null;
+    state = 'play'; $('win').hidden = true; resize(); settle(true); updateBar();
+    const c = config(lv), o = lv > 1 ? config(lv - 1) : c;
+    if (lv === 1) say('Запусти часы', '#ffffff', 'поставь шестерню на свободный штырёк');
+    else if (lv === 2) say('Длинная передача', '#ffffff', 'соседние шестерни крутятся в разные стороны');
+    else if (lv === 3) say('Лишние штырьки', '#ffd23f', 'занимать их все не нужно');
+    else if (lv === 4) say('Лишние шестерни', '#ffd23f', 'что-то останется в ящике');
+    else if (c.goals > o.goals) say(c.goals === 2 ? 'Две цели' : 'Три цели', '#ffd23f', c.goals === 2 ? 'стрелки и колокол — каждой своя сторона' : 'теперь ещё и звезда на шпиле');
+    else if (c.lock > o.lock) say('Прикрученная шестерня', '#ffd23f', 'её не снять, но она пригодится');
+    else if (c.rust > o.rust) say('Ржавчина!', '#ffb06a', 'коснёшься ржавой шестерни — всё заклинит');
+    else msg = null;
+  }
+  function say(text, color, sub) { msg = { text, color, sub, t: 0 }; }
+  function win() {
+    if (state !== 'play') return;
+    state = 'won'; won = 0; drag = null; msg = null; pick = -1;
+    const [p3, p2] = par(); let stars = played <= p3 ? 3 : played <= p2 ? 2 : 1; stars = Math.min(stars, 3 - Math.min(2, hints));
+    const was = starsBy[cur] || 0; if (stars > was) starsBy[cur] = stars; store.set('kuranty-stars', JSON.stringify(starsBy));
+    lb.submit({ new_level: passed(), new_stars: starSum() });
+    sfx.win(); if (stars === 3) FX.win();
+    $('winStars').innerHTML = '★'.repeat(stars) + `<span class="off">${'★'.repeat(3 - stars)}</span>`;
+    $('winWhy').textContent = `Уровень ${cur} пройден`;
+    $('winText').textContent = hints ? `за ${clock(played)}, с подсказкой` : stars === 3 ? `за ${clock(played)} — часы идут секунда в секунду!` : `за ${clock(played)}, на три звезды — ${clock(p3)}`;
+    $('retry').hidden = stars === 3;
+    showBests(); updateBar(); setTimeout(() => { if (state === 'won') $('win').hidden = false; }, 3600);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; if (flash && (flash.t += dt) > 1.6) flash = null;
+    if (state === 'play') played += dt;
+    if (state === 'won') { const b = Math.floor(won / 0.45); won += dt; if (Math.floor(won / 0.45) !== b && won < 5) firework(); }
+    for (const p of pegs) { p.t += dt; p.a += p.w * dt * (state === 'won' ? 1.7 : 1); p.on = Math.max(0, p.on - dt * 1.4); }
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    for (const s of sparks) { s.t += dt; s.vy += 60 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.vx *= 0.985; s.vy *= 0.985; } sparks = sparks.filter((s) => s.t < s.life);
+  }
+  function firework() {
+    const x = W * (0.15 + Math.random() * 0.7), y = H * (0.12 + Math.random() * 0.35), c = ['#ff5a6e', '#ffd23f', '#5df2a5', '#6fb7ff', '#d08bff'][Math.floor(Math.random() * 5)];
+    for (let i = 0; i < 34; i++) { const a = i / 34 * TAU, v = 90 + Math.random() * 90; sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 0.9 + Math.random() * 0.5, c }); }
+  }
+
+  // ——— Drawing ———
+  const scr = (x, y) => (flip ? [ox + (BH - y) * U, oy + x * U] : [ox + x * U, oy + y * U]);
+  const TURN = () => (flip ? Math.PI / 2 : 0);
+  function rr(c, x, y, w, h, r) { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr;
+    const low = H < 520, top = W < 560 ? 122 : low ? 60 : 84, trayH = low ? 58 : W < 560 ? 88 : 96, bottom = 68 + trayH + 10; trayY = H - 66 - trayH / 2;
+    const aw = W - 24, ah = H - top - bottom; flip = Math.min(aw / BH, ah / BW) > Math.min(aw / BW, ah / BH);
+    const w = flip ? BH : BW, h = flip ? BW : BH; U = Math.min(aw / w, ah / h, 74); ox = (W - w * U) / 2; oy = top + (ah - h * U) / 2;
+    traySlots = []; const sizes = [0, 1, 2, 3].filter((s) => has[s]), sw = Math.min(trayH * 1.15, (W - 30) / Math.max(1, sizes.length));
+    sizes.forEach((s, i) => traySlots.push({ s, x: W / 2 + (i - (sizes.length - 1) / 2) * sw, y: trayY, w: sw - 8, h: trayH, k: Math.min(U, Math.min(trayH, sw) * 0.4 / (RAD[sizes[sizes.length - 1]] + 0.12)) }));
+    paintBack();
+  }
+  const ROMAN = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
+  let face = { x: 0, y: 0, r: 100 };
+  // the inside of the clock tower: bricks and the big glowing dial seen from behind
+  function paintBack() {
+    bg = document.createElement('canvas'); bg.width = W * dpr; bg.height = H * dpr; const c = bg.getContext('2d'); c.scale(dpr, dpr);
+    const q = c.createLinearGradient(0, 0, 0, H); q.addColorStop(0, '#1a1730'); q.addColorStop(1, '#2b1c2b'); c.fillStyle = q; c.fillRect(0, 0, W, H);
+    for (let r = 0; r * 26 < H; r++) for (let x = -(r % 2) * 32; x < W; x += 64) { const v = hash(r * 91 + x); c.fillStyle = `hsl(${330 + v * 30},${18 + v * 10}%,${13 + v * 5}%)`; rr(c, x + 1.5, r * 26 + 1.5, 61, 23, 3); c.fill(); }
+    const h = flip ? BW : BH, w = flip ? BH : BW; face = { x: W / 2, y: oy + h * U / 2, r: Math.max(Math.min(W * 0.48, H * 0.47), Math.min(w, h) * U * 0.6) };
+    const gl = c.createRadialGradient(face.x, face.y, face.r * 0.7, face.x, face.y, face.r * 1.9); gl.addColorStop(0, '#8fb4ff66'); gl.addColorStop(1, '#8fb4ff00'); c.fillStyle = gl; c.fillRect(0, 0, W, H);
+    c.save(); c.translate(face.x, face.y); const f = face.r;
+    c.fillStyle = '#5a3f24'; c.beginPath(); c.arc(0, 0, f * 1.06, 0, TAU); c.fill(); c.strokeStyle = '#c99a4a'; c.lineWidth = f * 0.025; c.stroke();
+    const d = c.createRadialGradient(-f * 0.2, -f * 0.3, f * 0.1, 0, 0, f); d.addColorStop(0, '#dfeaff'); d.addColorStop(0.6, '#9db9ee'); d.addColorStop(1, '#5f7cc4'); c.fillStyle = d; c.beginPath(); c.arc(0, 0, f, 0, TAU); c.fill();
+    c.strokeStyle = '#2b3868'; c.lineWidth = f * 0.012; c.beginPath(); c.arc(0, 0, f * 0.95, 0, TAU); c.stroke(); c.beginPath(); c.arc(0, 0, f * 0.76, 0, TAU); c.stroke();
+    for (let i = 0; i < 60; i++) { const a = i * TAU / 60; c.lineWidth = i % 5 ? f * 0.006 : f * 0.02; c.beginPath(); c.moveTo(Math.sin(a) * f * 0.91, -Math.cos(a) * f * 0.91); c.lineTo(Math.sin(a) * f * 0.95, -Math.cos(a) * f * 0.95); c.stroke(); }
+    // we look from the inside, so the numbers are mirrored
+    c.scale(-1, 1); c.fillStyle = '#2b3868'; c.font = `800 ${f * 0.13}px Georgia, serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    ROMAN.forEach((t, i) => { c.save(); c.rotate(i * TAU / 12); c.translate(0, -f * 0.835); c.fillText(t, 0, 0); c.restore(); }); c.restore();
+  }
+  const pathOf = [];
+  function gearPath(s) {
+    if (pathOf[s]) return pathOf[s]; const r = RAD[s], n = TEETH[s], p = new Path2D(), st = TAU / n, o = r + 0.11, i = r - 0.13;
+    for (let k = 0; k < n; k++) { const a = k * st; p[k ? 'lineTo' : 'moveTo'](Math.cos(a - st * 0.29) * i, Math.sin(a - st * 0.29) * i); p.lineTo(Math.cos(a - st * 0.15) * o, Math.sin(a - st * 0.15) * o); p.lineTo(Math.cos(a + st * 0.15) * o, Math.sin(a + st * 0.15) * o); p.lineTo(Math.cos(a + st * 0.29) * i, Math.sin(a + st * 0.29) * i); }
+    p.closePath(); return (pathOf[s] = p);
+  }
+  // the holes between the spokes
+  const holeOf = [];
+  function holes(s) {
+    if (holeOf[s]) return holeOf[s]; const r = RAD[s], p = new Path2D(), n = [3, 4, 5, 6][s], a0 = r - 0.36, b0 = 0.42 + s * 0.08;
+    if (s === 0) { for (let k = 0; k < 4; k++) { const a = k * TAU / 4; p.moveTo(Math.cos(a) * 0.53 + 0.12, Math.sin(a) * 0.53); p.arc(Math.cos(a) * 0.53, Math.sin(a) * 0.53, 0.12, 0, TAU); } } else
+    for (let k = 0; k < n; k++) { const a = k * TAU / n, w = TAU / n, g1 = 0.13 / a0, g2 = 0.13 / b0; p.moveTo(Math.cos(a + g1) * a0, Math.sin(a + g1) * a0); p.arc(0, 0, a0, a + g1, a + w - g1); p.arc(0, 0, b0, a + w - g2, a + g2, true); p.closePath(); }
+    return (holeOf[s] = p);
+  }
+  const METAL = { 0: ['#ffc9a0', '#d97b45', '#7d3b1c'], 1: ['#fff0b0', '#dba93a', '#7d5512'], 2: ['#f4f8ff', '#a9b6cf', '#525f7d'], 3: ['#e6d0ff', '#a07fd0', '#4f3580'], motor: ['#fff6c8', '#ffc62e', '#a06a00'], goal: ['#a8f0cf', '#2f9a78', '#0f4a3c'], rust: ['#b98a64', '#8a4a26', '#3f1f10'] };
+  function gear(x, y, s, a, u, look, o = {}) {
+    const m = METAL[look ?? s], p = gearPath(s), h = holes(s), r = RAD[s];
+    g.save(); g.translate(x, y); g.scale(u, u);
+    if (!o.flat) { g.save(); g.translate(0.07, 0.13); g.rotate(a); g.fillStyle = '#05061455'; g.fill(p); g.restore(); }
+    g.rotate(a); const q = g.createLinearGradient(-Math.sin(a - 0.6) * -r, -Math.cos(a - 0.6) * r, Math.sin(a - 0.6) * -r, Math.cos(a - 0.6) * r); q.addColorStop(0, m[0]); q.addColorStop(0.5, m[1]); q.addColorStop(1, m[2]);
+    g.fillStyle = m[2]; g.fill(p); g.save(); g.scale(0.975, 0.975); g.fillStyle = q; g.fill(p); g.restore();
+    g.strokeStyle = m[2]; g.lineWidth = 0.04; g.globalAlpha *= 0.6; g.beginPath(); g.arc(0, 0, r - 0.25, 0, TAU); g.stroke(); g.globalAlpha /= 0.6;
+    if (!o.solid) { g.fillStyle = '#141428'; g.globalAlpha *= 0.82; g.fill(h); g.globalAlpha /= 0.82; g.strokeStyle = m[0]; g.lineWidth = 0.03; g.stroke(h); }
+    g.fillStyle = m[2]; g.beginPath(); g.arc(0, 0, 0.3, 0, TAU); g.fill(); g.fillStyle = q; g.beginPath(); g.arc(0, 0, 0.25, 0, TAU); g.fill();
+    if (look === 'rust') { g.fillStyle = '#d9773a66'; for (let k = 0; k < 9; k++) { const b = k * 2.4, e = hash(k) * r * 0.85; g.beginPath(); g.arc(Math.cos(b) * e, Math.sin(b) * e, 0.07 + hash(k * 3) * 0.12, 0, TAU); g.fill(); } }
+    if (o.lock) { g.fillStyle = '#2a2a44'; for (let k = 0; k < 4; k++) { const b = k * TAU / 4 + 0.4; g.beginPath(); g.arc(Math.cos(b) * (r - 0.25), Math.sin(b) * (r - 0.25), 0.07, 0, TAU); g.fill(); } }
+    g.restore();
+  }
+  // a curved arrow round the middle of a goal: the way it has to turn
+  function arrow(x, y, r, dir, col, lw) {
+    const t = time * 0.9 * dir; g.strokeStyle = g.fillStyle = col; g.lineWidth = lw; g.lineCap = 'butt';
+    for (const k of [0, Math.PI]) { const a = t + k, b = a + dir * 2.0; g.beginPath(); g.arc(x, y, r, a, b, dir < 0); g.stroke(); const hx = x + Math.cos(b) * r, hy = y + Math.sin(b) * r, tx = -Math.sin(b) * dir, ty = Math.cos(b) * dir, nx = Math.cos(b), ny = Math.sin(b), q = lw * 1.5; g.beginPath(); g.moveTo(hx + tx * q * 1.4, hy + ty * q * 1.4); g.lineTo(hx + nx * q, hy + ny * q); g.lineTo(hx - nx * q, hy - ny * q); g.fill(); }
+  }
+  function emblem(p, x, y, r) {
+    const ok = p.d === p.want && !jam; g.save(); g.translate(x, y);
+    g.fillStyle = '#0b1530'; g.beginPath(); g.arc(0, 0, r * 1.12, 0, TAU); g.fill(); g.fillStyle = ok ? '#fff9e2' : '#c9d2ea'; g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fill();
+    if (p.icon === 0) {
+      g.strokeStyle = '#33406e'; g.lineWidth = r * 0.09; for (let k = 0; k < 12; k++) { const a = k * TAU / 12; g.beginPath(); g.moveTo(Math.sin(a) * r * 0.78, -Math.cos(a) * r * 0.78); g.lineTo(Math.sin(a) * r * 0.9, -Math.cos(a) * r * 0.9); g.stroke(); }
+      const m = ok ? (state === 'won' ? 0 : time * 2.5) : -0.9, h = ok ? (state === 'won' ? 0 : time * 0.21) : -0.35; g.lineCap = 'round'; g.strokeStyle = '#1d2547'; g.lineWidth = r * 0.17; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.sin(h) * r * 0.45, -Math.cos(h) * r * 0.45); g.stroke(); g.strokeStyle = '#d8343f'; g.lineWidth = r * 0.11; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.sin(m) * r * 0.7, -Math.cos(m) * r * 0.7); g.stroke(); g.fillStyle = '#d8343f'; g.beginPath(); g.arc(0, 0, r * 0.12, 0, TAU); g.fill();
+    } else if (p.icon === 1) {
+      g.translate(0, -r * 0.55); g.rotate(ok ? Math.sin(time * 9) * 0.35 : 0); g.translate(0, r * 0.55); const b = r * 0.62; g.fillStyle = '#a06a10'; g.beginPath(); g.arc(0, b * 0.88, b * 0.24, 0, TAU); g.fill();
+      g.fillStyle = '#eab02c'; g.beginPath(); g.moveTo(-b, b * 0.75); g.quadraticCurveTo(-b * 0.65, b * 0.45, -b * 0.62, -b * 0.1); g.quadraticCurveTo(-b * 0.55, -b * 0.95, 0, -b); g.quadraticCurveTo(b * 0.55, -b * 0.95, b * 0.62, -b * 0.1); g.quadraticCurveTo(b * 0.65, b * 0.45, b, b * 0.75); g.closePath(); g.fill(); g.strokeStyle = '#8a5a08'; g.lineWidth = r * 0.06; g.stroke(); g.fillStyle = '#ffffff88'; g.beginPath(); g.ellipse(-b * 0.25, -b * 0.15, b * 0.1, b * 0.42, 0.12, 0, TAU); g.fill();
+    } else {
+      g.rotate(ok ? time * 1.4 : 0); g.fillStyle = '#e5283f'; g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? r * 0.34 : r * 0.78; g.lineTo(Math.cos(a) * d, Math.sin(a) * d); } g.closePath(); g.fill(); g.strokeStyle = '#ffd23f'; g.lineWidth = r * 0.08; g.stroke();
+    }
+    g.restore();
+  }
+  function peg(p, i) {
+    const [x, y] = scr(p.x, p.y), s = held(), can = s >= 0 && !blocked(pegs, p, s), on = i === kp || (stay && stay.p === p);
+    g.fillStyle = '#05061488'; g.beginPath(); g.arc(x + U * 0.05, y + U * 0.09, U * 0.25, 0, TAU); g.fill();
+    if (s >= 0 && can || on) { g.strokeStyle = on ? '#ffffff' : '#ffe08a'; g.lineWidth = 2; g.globalAlpha = 0.55 + Math.sin(time * 5) * 0.25; g.beginPath(); g.arc(x, y, U * 0.38, 0, TAU); g.stroke(); g.globalAlpha = 1; }
+    const q = g.createRadialGradient(x - U * 0.07, y - U * 0.08, 0, x, y, U * 0.23); q.addColorStop(0, '#ffffff'); q.addColorStop(0.4, '#d3dbef'); q.addColorStop(1, '#66708f'); g.fillStyle = q; g.beginPath(); g.arc(x, y, U * 0.22, 0, TAU); g.fill();
+  }
+  // the size in the player's hand: dragged, picked from the box
+  const held = () => (state !== 'play' ? -1 : drag && drag.s >= 0 && drag.moved ? drag.s : pick);
+  function draw() {
+    g.setTransform(1, 0, 0, 1, 0, 0); if (bg) g.drawImage(bg, 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // snow behind the glass and the shadows of the hands
+    const f = face.r; g.save(); g.beginPath(); g.arc(face.x, face.y, f * 0.985, 0, TAU); g.clip(); g.fillStyle = '#ffffffb0';
+    for (let i = 0; i < 46; i++) { g.beginPath(); g.arc(face.x - f + ((hash(i) * 2 * f + Math.sin(time * 0.7 + i) * 14) % (2 * f)), face.y - f + (hash(i * 3) * 2 * f + time * (18 + i % 5 * 7)) % (2 * f), 1.6 + i % 4 * 0.8, 0, TAU); g.fill(); }
+    if (state === 'won') { g.fillStyle = `rgba(255,214,120,${Math.min(0.42, won * 0.3)})`; g.fillRect(face.x - f, face.y - f, f * 2, f * 2); }
+    g.restore();
+    // seen from behind the hands go the other way; at the win they come to twelve
+    const e = state === 'won' ? 1 - Math.pow(1 - clamp(won / 2, 0, 1), 3) : 0, ma = 0.62 * (1 - e), ha = 0.055 * (1 - e); g.save(); g.translate(face.x, face.y); g.fillStyle = '#1b2550cc';
+    for (const [a, l, w] of [[ma, 0.86, 0.035], [ha + 0.0, 0.6, 0.055]]) { g.save(); g.rotate(a); g.beginPath(); g.moveTo(-f * w * 0.5, f * 0.12); g.lineTo(-f * w, -f * l * 0.75); g.lineTo(0, -f * l); g.lineTo(f * w, -f * l * 0.75); g.lineTo(f * w * 0.5, f * 0.12); g.fill(); g.restore(); } g.restore();
+    for (const s of sparks) { g.globalAlpha = 1 - s.t / s.life; g.fillStyle = s.c; g.beginPath(); g.arc(s.x, s.y, 2.6, 0, TAU); g.fill(); } g.globalAlpha = 1;
+    // the plate that holds the pegs
+    const w = (flip ? BH : BW) * U, h = (flip ? BW : BH) * U; g.fillStyle = '#141a3acc'; rr(g, ox, oy, w, h, 18); g.fill(); g.strokeStyle = '#c99a4a'; g.lineWidth = 4; g.stroke(); g.strokeStyle = '#fff0b030'; g.lineWidth = 1; rr(g, ox + 6, oy + 6, w - 12, h - 12, 13); g.stroke();
+    g.fillStyle = '#e3b765'; for (const [x, y] of [[ox + 13, oy + 13], [ox + w - 13, oy + 13], [ox + 13, oy + h - 13], [ox + w - 13, oy + h - 13]]) { g.beginPath(); g.arc(x, y, 4, 0, TAU); g.fill(); }
+    pegs.forEach((p, i) => { if (p.gear < 0) peg(p, i); });
+    if (state !== 'start') {
+      const T = TURN();
+      for (const p of pegs) {
+        if (p.gear < 0) continue; let [x, y] = scr(p.x, p.y); if (jam && p.d) { x += Math.sin(time * 70 + p.x) * 1.3; y += Math.cos(time * 63 + p.y) * 1.3; }
+        const s = p.t < 0.22 ? 1.25 - p.t / 0.22 * 0.25 : 1, look = p.kind === 'peg' ? undefined : p.kind;
+        if (flash && flash.p === p) { g.fillStyle = `rgba(255,210,63,${0.5 * (1 - flash.t / 1.6)})`; g.beginPath(); g.arc(x, y, (RAD[p.gear] + 0.4) * U, 0, TAU); g.fill(); }
+        gear(x, y, p.gear, p.a + T, U * s, look, { lock: p.lock && p.kind === 'peg', solid: p.kind !== 'peg' });
+        if (jam && p.d) { g.fillStyle = `rgba(255,60,70,${0.22 + Math.sin(time * 8) * 0.1})`; g.beginPath(); g.arc(x, y, RAD[p.gear] * U, 0, TAU); g.fill(); }
+        if (p.kind === 'motor') { g.save(); g.translate(x, y); g.rotate(p.a + T); g.fillStyle = '#8f1428'; for (const k of [-1, 1]) { g.beginPath(); g.ellipse(k * U * 0.5, 0, U * 0.44, U * 0.31, 0, 0, TAU); g.fill(); } g.fillStyle = '#ff6a76'; for (const k of [-1, 1]) { g.beginPath(); g.ellipse(k * U * 0.54, 0, U * 0.24, U * 0.14, 0, 0, TAU); g.fill(); } g.fillStyle = '#8f1428'; g.beginPath(); g.arc(0, 0, U * 0.17, 0, TAU); g.fill(); g.restore(); }
+        if (p.kind === 'goal') { const ok = p.d === p.want && !jam, bad = p.d === -p.want; const R = RAD[p.gear]; if (p.on) { g.strokeStyle = `rgba(93,242,165,${p.on})`; g.lineWidth = 5; g.beginPath(); g.arc(x, y, (R + 0.3 + (1 - p.on) * 0.8) * U, 0, TAU); g.stroke(); } emblem(p, x, y, (R - 0.72) * U); arrow(x, y, (R - 0.38) * U, p.want, ok ? '#7dffbe' : bad ? '#ff6a76' : '#ffe08a', Math.max(3, U * 0.12)); }
+      }
+      if (kp >= 0 && pegs[kp].gear >= 0) { const [x, y] = scr(pegs[kp].x, pegs[kp].y); g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, (RAD[pegs[kp].gear] + 0.22) * U, 0, TAU); g.stroke(); }
+      // where the gear in the hand would stand
+      if (state === 'play' && stay && held() >= 0) { const s = held(), [x, y] = scr(stay.p.x, stay.p.y), no = blocked(pegs, stay.p, s); g.globalAlpha = 0.6; gear(x, y, s, 0, U, no ? 'rust' : undefined, { flat: true }); g.globalAlpha = 1; g.strokeStyle = no ? '#ff6a76' : '#5df2a5'; g.lineWidth = 2.5; g.setLineDash([7, 5]); g.beginPath(); g.arc(x, y, (RAD[s] + 0.14) * U, 0, TAU); g.stroke(); g.setLineDash([]);
+        if (!no) for (const q of pegs) if (q !== stay.p && q.gear >= 0 && Math.abs(dist(q, stay.p) - RAD[s] - RAD[q.gear]) <= MESH) { const [a, b] = scr(q.x, q.y), k = RAD[s] / (RAD[s] + RAD[q.gear]), cx = x + (a - x) * k, cy = y + (b - y) * k; g.fillStyle = q.kind === 'rust' ? '#ff6a76' : '#5df2a5'; g.beginPath(); g.arc(cx, cy, 6 + Math.sin(time * 8) * 1.5, 0, TAU); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke(); } }
+      tray();
+      if (state === 'play' && drag && drag.moved && drag.s >= 0) { g.globalAlpha = 0.92; gear(drag.x, drag.y - (drag.touch ? U * 0.6 : 0), drag.s, time, U); g.globalAlpha = 1; }
+    }
+    for (const p of pops) { const u = p.t / 1.2; g.globalAlpha = 1 - u * u; text(p.text, clamp(p.x, 80, W - 80), p.y - u * 26, 16, p.c); } g.globalAlpha = 1;
+    if (state === 'start') return;
+    const ty = W < 560 ? 88 : 34; text(`Уровень ${cur}`, W / 2, ty, 22, '#ffffff'); text(clock(played), W / 2, ty + 22, 14, '#ffd98a');
+    if (msg && msg.t < 3.2) { g.globalAlpha = Math.min(1, (3.2 - msg.t) * 3, msg.t * 6); const y = oy + 34; text(msg.text, W / 2, y, 24, msg.color); if (msg.sub) text(msg.sub, W / 2, y + 23, 14, '#ffffff'); g.globalAlpha = 1; }
+  }
+  function text(t, x, y, s, c) { g.font = `800 ${s}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; g.lineWidth = Math.max(4, s * 0.25); g.strokeStyle = '#14122b'; g.strokeText(t, x, y); g.fillStyle = c; g.fillText(t, x, y); }
+  // the wooden box with the spare gears
+  function tray() {
+    if (!traySlots.length) return; const a = traySlots[0], b = traySlots[traySlots.length - 1], x = a.x - a.w / 2 - 9, w = b.x + b.w / 2 + 9 - x;
+    g.fillStyle = '#5b3821'; rr(g, x, a.y - a.h / 2, w, a.h, 14); g.fill(); g.strokeStyle = '#a8703f'; g.lineWidth = 3; g.stroke();
+    for (const t of traySlots) {
+      const n = stock[t.s], on = pick === t.s; g.fillStyle = on ? '#8a5a2c' : '#3a2214'; rr(g, t.x - t.w / 2 + 3, t.y - t.h / 2 + 7, t.w - 6, t.h - 14, 9); g.fill(); if (on) { g.strokeStyle = '#ffe08a'; g.lineWidth = 2.5; g.stroke(); }
+      g.globalAlpha = n ? 1 : 0.25; gear(t.x - t.w * 0.04, t.y - 3, t.s, on ? time : 0.2, t.k); g.globalAlpha = 1;
+      g.fillStyle = n ? '#fff8e6' : '#8a7a6a'; g.beginPath(); g.arc(t.x + t.w * 0.33, t.y + t.h * 0.25, 11, 0, TAU); g.fill(); g.fillStyle = '#3a2214'; g.font = '800 13px Manrope, system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(n, t.x + t.w * 0.33, t.y + t.h * 0.25 + 1);
+    }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = clamp((now - last) / 1000, 0, 0.05); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function showBests() { $('levelStart').textContent = $('levelOver').textContent = passed(); $('starsStart').textContent = $('starsOver').textContent = starSum(); }
+  function updateBar() { $('bar').hidden = state === 'start'; $('undo').disabled = !undo.length || state !== 'play'; $('hint').disabled = state !== 'play'; $('prev').disabled = cur <= 1; $('next').disabled = cur > passed(); }
+
+  const lb = FreasyLeaderboard({
+    key: 'kuranty',
+    boards: [
+      { id: 'level', title: 'Уровни', column: 'best_level', order: 'desc', note: 'Самый дальний пройденный уровень.', format: (v) => `🕛 ${v}` },
+      { id: 'stars', title: 'Звёзды', column: 'best_stars', order: 'desc', note: 'Сколько звёзд собрано за все уровни.', format: (v) => `★ ${v}` },
+    ],
+    bests: () => (passed() ? { new_level: passed(), new_stars: starSum() } : null),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: drag a gear from the box to a peg, or pick it and tap the peg; tap a standing gear to take it off ———
+  function pegNear(x, y, ok, lim) { let b = null, bd = lim; for (const p of pegs) { if (!ok(p)) continue; const [a, c] = scr(p.x, p.y), d = Math.hypot(a - x, c - y); if (d < bd) { bd = d; b = p; } } return b; }
+  const spot = (x, y, except) => pegNear(x, y, (p) => !p.lock && (p.gear < 0 || p === except), Math.max(30, U * 0.95));
+  const gearAt = (x, y) => pegs.find((p) => { if (p.gear < 0) return false; const [a, c] = scr(p.x, p.y); return Math.hypot(a - x, c - y) < RAD[p.gear] * U; });
+  const slotAt = (x, y) => traySlots.find((t) => Math.abs(x - t.x) < t.w / 2 && Math.abs(y - t.y) < t.h / 2);
+  const lift = (d) => (d.touch ? U * 0.6 : 0);
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (state !== 'play' || drag || lb.isOpen()) return; kp = -1;
+    const x = e.clientX, y = e.clientY, t = slotAt(x, y), d = { id: e.pointerId, x, y, sx: x, sy: y, s: -1, moved: false, touch: e.pointerType !== 'mouse', p: null };
+    if (t) { if (stock[t.s]) d.s = t.s; else { sfx.no(); return; } d.slot = true; }
+    else { const p = gearAt(x, y); if (p) { if (p.lock) { sfx.no(); if (p.kind !== 'motor') pops.push({ x, y: y - 20, text: p.kind === 'rust' ? 'приржавела!' : 'её не снять', c: '#ffd98a', t: 0 }); return; } d.p = p; d.s = p.gear; } }
+    drag = d; stay = null; if (d.s < 0 && pick >= 0) { const p = spot(x, y); stay = p ? { p } : null; } try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (state !== 'play') return; const x = e.clientX, y = e.clientY;
+    if (!drag) { if (e.pointerType === 'mouse') { const p = pick >= 0 ? spot(x, y) : null; stay = p ? { p } : null; const q = gearAt(x, y); cv.style.cursor = p || slotAt(x, y) || (q && !q.lock) ? 'pointer' : ''; } return; }
+    if (e.pointerId !== drag.id) return; drag.x = x; drag.y = y;
+    if (!drag.moved && Math.hypot(x - drag.sx, y - drag.sy) > 9) { drag.moved = true; if (drag.s >= 0) { pick = -1; sfx.take(); if (drag.p) { drag.back = snap(); drag.p.gear = -1; count(); settle(true); } } }
+    if (drag.moved && drag.s >= 0) { const p = spot(x, y - lift(drag)); stay = p ? { p } : null; cv.style.cursor = 'grabbing'; } else if (pick >= 0) { const p = spot(x, y); stay = p ? { p } : null; }
+  });
+  function drop(e, cancel) {
+    if (!drag || e.pointerId !== drag.id) return; const d = drag, p = stay && stay.p; drag = null; stay = null; cv.style.cursor = ''; if (state !== 'play') return;
+    if (!d.moved && !cancel) {
+      if (d.slot) { pick = pick === d.s ? -1 : d.s; sfx.take(); }
+      else if (d.p) { take(d.p); sfx.off(); }
+      else if (pick >= 0) { const q = spot(e.clientX, e.clientY); if (q) put(q, pick); else pick = -1; }
+      else { const q = spot(e.clientX, e.clientY); if (q) pops.push({ x: d.x, y: d.y - 24, text: 'возьми шестерню из ящика', c: '#ffffff', t: 0 }); }
+      return;
+    }
+    if (d.s < 0) return;
+    if (d.p) { // a standing gear was moved: to another peg, back to its own, or into the box
+      if (p === d.p || cancel) { d.p.gear = d.s; count(); settle(true); return; }
+      const why = p ? blocked(pegs, p, d.s) : ''; if (p && !why) { p.gear = d.s; p.t = 0; p.a = 0; undo.push(d.back); count(); sfx.put(d.s); updateBar(); settle(); return; }
+      if (why) { d.p.gear = d.s; count(); settle(true); sfx.no(); const [x, y] = scr(p.x, p.y); pops.push({ x, y: y - U * 0.8, text: why === 'gear' ? 'не помещается' : 'мешает штырёк', c: '#ff9a9a', t: 0 }); return; }
+      undo.push(d.back); count(); sfx.off(); updateBar(); settle(); return;
+    }
+    if (p && !cancel) put(p, d.s); else sfx.off();
+  }
+  cv.addEventListener('pointerup', (e) => drop(e, false));
+  cv.addEventListener('pointercancel', (e) => drop(e, true));
+  function step(dx, dy) {
+    const open = pegs.filter((p) => !p.lock); if (!open.length) return; if (kp < 0) { kp = pegs.indexOf(open[0]); return; }
+    const [x, y] = scr(pegs[kp].x, pegs[kp].y); let b = null, bs = 1e9;
+    for (const p of open) { const [a, c] = scr(p.x, p.y), u = (a - x) * dx + (c - y) * dy, v = Math.abs((a - x) * dy) + Math.abs((c - y) * dx); if (u < 3) continue; const s = u + v * 2; if (s < bs) { bs = s; b = p; } }
+    if (b) kp = pegs.indexOf(b);
+  }
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button, .bar button')) return;
+    const go = e.code === 'Space' || e.code === 'Enter';
+    if (state === 'play') {
+      if (drag) return; unlockAudio(); const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.code], n = +(e.code.match(/^(?:Digit|Numpad)([1-4])$/) || [])[1];
+      if (d) { e.preventDefault(); step(d[0], d[1]); }
+      else if (n) { if (stock[n - 1]) { pick = pick === n - 1 ? -1 : n - 1; sfx.take(); } else sfx.no(); }
+      else if (go) { e.preventDefault(); if (e.repeat || kp < 0) return; const p = pegs[kp]; if (p.gear >= 0) { take(p); sfx.off(); } else if (pick >= 0) put(p, pick); }
+      else if (e.code === 'KeyR') load(cur); else if (e.code === 'KeyZ') undoMove();
+      return;
+    }
+    if (go && !$('start').hidden) { e.preventDefault(); begin(); } else if (go && !$('win').hidden) { e.preventDefault(); load(cur + 1); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; load(Math.min(cur, passed() + 1)); }
+  $('go').addEventListener('click', begin);
+  $('nextLevel').addEventListener('click', () => load(cur + 1));
+  $('retry').addEventListener('click', () => load(cur));
+  $('restart').addEventListener('click', (e) => { if (state !== 'start') load(cur); e.currentTarget.blur(); });
+  $('undo').addEventListener('click', (e) => { undoMove(); e.currentTarget.blur(); });
+  $('hint').addEventListener('click', (e) => { hint(); e.currentTarget.blur(); });
+  $('prev').addEventListener('click', (e) => { if (cur > 1) load(cur - 1); e.currentTarget.blur(); });
+  $('next').addEventListener('click', (e) => { if (cur <= passed()) load(cur + 1); e.currentTarget.blur(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('kuranty-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', () => { drag = null; stay = null; resize(); });
+  resize(); showBests();
+  // #preview: a big mechanism with a couple of gears still in the box, for the site's screenshot.
+  if (location.hash === '#preview') {
+    const keep = store.get('kuranty-level', null); $('start').hidden = true; load(12); if (keep !== null) store.set('kuranty-level', keep); msg = null; let k = 0; const all = pegs.filter((p) => !p.lock && p.sol >= 0); for (const p of all) if (k++ < all.length - 1) p.gear = p.sol;
+    count(); settle(true); stay = { p: all[all.length - 1] }; pick = stay.p.sol; played = 41;
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__kuranty = { get state() { return state; }, get pegs() { return pegs; }, get stock() { return stock; }, get jam() { return jam; }, get cur() { return cur; }, get U() { return U; }, get slots() { return traySlots; }, scr, put, take, hint, load, begin, undoMove, generate, solved, shortest, config, drive, blocked, tick: (dt) => update(dt), draw };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
