@@ -1112,5 +1112,14 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже восемьдесят две игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Eighty-two games already, with more to come.",
 "Наряди ёлку 3D": "Trim the Tree 3D",
 "Объёмная комната с камином, снегом за окном и пушистой ёлкой в ведёрке: развешивай стеклянные шары, пряничных человечков и колокольчики так, чтобы ёлка не упала, и прогоняй рыжего кота. Те же правила и рекорды, что в 2D.": "A 3D room with a fireplace, snow outside the window and a fluffy tree in a bucket: hang glass baubles, gingerbread men and bells so that the tree doesn't fall, and chase the ginger cat away. The same rules and records as in 2D.",
-"Играть: Наряди ёлку 3D": "Play: Trim the Tree 3D"
+"Играть: Наряди ёлку 3D": "Play: Trim the Tree 3D",
+"97 бесплатных игр": "97 free games",
+"Вырезалки": "Paper Snowflakes",
+"Скриншот игры Вырезалки: на коврике лежит сложенный белый лист с вырезами, ножницы режут следующий, рядом образец снежинки с таймером, а на ночном окне висят разноцветные бумажные снежинки": "Paper Snowflakes screenshot: a folded white sheet with cuts in it lies on a mat, scissors are making the next one, beside it is a sample snowflake with a timer, and colourful paper snowflakes hang on the window at night",
+"Сложенный лист, ножницы и образец: вырежи уголки и дырочки, разверни — и посмотри, похожа ли снежинка. Готовые остаются висеть на окне. Дальше — заказы по памяти, а без таймера можно резать для себя.": "A folded sheet, scissors and a sample: snip corners and holes, unfold it and see how close your snowflake is. Finished ones stay hanging on the window. Later come orders from memory, and with no timer you can cut just for fun.",
+"Открыть Вырезалки в новой вкладке": "Open Paper Snowflakes in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже восемьдесят три игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Eighty-three games already, with more to come.",
+"Матрёшки 3D": "Matryoshkas 3D",
+"Объёмная лавка с полосатым навесом на снежной ярмарке: точёные матрёшки раскрываются и прячутся друг в друга, семьи прыгают к покупателям — лисам, пандам и совам. Те же правила, рекорды и сохранение, что в 2D.": "A 3D stall with a striped awning at a snowy fair: turned wooden dolls open up and hide inside each other, and whole families hop over to the customers — foxes, pandas and owls. The same rules, records and saved game as in 2D.",
+"Играть: Матрёшки 3D": "Play: Matryoshkas 3D"
 });

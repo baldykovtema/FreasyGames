@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="vyrezalki"></script>
+<script src="../shared/fx.js" data-mute="vyrezalki-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111a3a">
+<title>Вырезалки — FreasyGames</title>
+<meta name="description" content="Вырезалки на FreasyGames: сложенный лист бумаги, ножницы и образец снежинки. Вырежи уголки и дырочки, разверни лист и посмотри, похоже ли вышло. Есть заказы по памяти, разные сложения и спокойный режим без времени. Таблицы лидеров по очкам и снежинкам.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+  .bar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; z-index: 5; }
+  .bar[hidden] { display: none; }
+  .bar button { font: 800 15px Manrope, system-ui, sans-serif; color: #f8f7ff; background: #1d1e31e6; border: 1px solid #b79aff55; border-radius: 14px; padding: 12px 15px; cursor: pointer; min-width: 48px; white-space: nowrap; }
+  .bar button[hidden] { display: none; }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  .bar #open { background: #bca0ff; color: #171225; border-color: #bca0ff; }
+  @media (max-width: 460px) { .bar { gap: 6px; } .bar button { padding: 12px 11px; font-size: 14px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+<div class="bar" id="bar" hidden>
+  <button id="fresh" type="button">📄 Новый лист</button>
+  <button id="pencil" type="button" aria-label="Карандаш: показать контур">✏️ <span id="pencils">2</span></button>
+  <button id="finish" type="button" hidden>Закончить</button>
+  <button id="open" type="button">Развернуть ✨</button>
+</div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">✂️ Новая игра</div>
+    <h1><span>Вырезалки</span></h1>
+    <p>Перед тобой сложенный лист и образец снежинки. Вырезай уголки ножницами, потом разверни лист — все вырезы повторятся по кругу!</p>
+    <p>Чем больше похоже на образец, тем больше очков. Меньше 60% — минус сердечко.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · больше всего снежинок: <b id="flakesStart">0</b></p>
+    <button class="play" id="go" type="button">Взять ножницы ↗</button>
+    <button class="ghost" id="free" type="button">🎨 Вырезать для себя, без времени</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Веди ножницами от края до края — кусочек отпадёт · обведи кружок — будет дырочка · клавиши: пробел — развернуть, N — новый лист, K — карандаш</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow">Ножницы затупились</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Снежинок на окне: <b id="flakesOver">0</b> · почти точь-в-точь: <b id="perfectOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · больше всего снежинок: <b id="flakesBestOver">0</b></p>
+    <button class="play" id="again" type="button">Ещё раз ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, u) => a + (b - a) * u, rnd = (a, b) => a + Math.random() * (b - a), pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков'), flakeWord = (n) => plural(n, 'снежинка', 'снежинки', 'снежинок');
+  const TAU = Math.PI * 2, PASS = 0.6, GREAT = 0.9;
+  const PAPERS = ['#ffffff', '#dff1ff', '#ffe3ee', '#fff3c9', '#dcf9e6', '#e9e0ff'];
+
+  let best = +store.get('vyrezalki-best', 0) || 0, bestFlakes = +store.get('vyrezalki-best-flakes', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('vyrezalki-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('vyrezalki-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, wide = false, X0 = 0, Y0 = 0, R = 400, S = { x: 0, y: 0, r: 100 }, SC = [0, 0], slots = [], bg = null;
+  let state = 'start', free = false, time = 0, score = 0, hearts = 3, order = 0, flakes = 0, perfect = 0, streak = 0, pencils = 2, used = false, cuts = 0;
+  let target = null, left = 0, all = 1, memo = 0, peek = 0, stroke = null, scraps = [], hung = [], show = null, msg = null, mouse = null, snipAt = 0, told = {};
+
+  // ——— Sound ———
+  let ac = null, nz = null;
+  function unlockAudio() { try { if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); nz = ac.createBuffer(1, 4000, ac.sampleRate); const d = nz.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; } if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  function hiss(d, v, f, delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const t = ac.currentTime + delay, s = ac.createBufferSource(), fl = ac.createBiquadFilter(), gn = ac.createGain(); s.buffer = nz; s.loop = true; fl.type = 'bandpass'; fl.frequency.value = f; fl.Q.value = 1.2;
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); s.connect(fl).connect(gn).connect(ac.destination); s.start(t); s.stop(t + d + 0.02);
+  }
+  const semi = (s) => 440 * Math.pow(2, s / 12);
+  const sfx = {
+    snip: () => { hiss(0.05, 0.16, 4200); hiss(0.03, 0.1, 6500, 0.05); },
+    fall: () => hiss(0.25, 0.07, 1400),
+    no: () => tone(170, 0.14, 'square', 0.02, 0.8),
+    sheet: () => { hiss(0.12, 0.14, 2200); hiss(0.2, 0.09, 3000, 0.1); },
+    open: () => { for (let i = 0; i < 5; i++) hiss(0.12, 0.1, 1800 + i * 500, i * 0.17); },
+    good: (k) => [0, 4, 7, 12, 16].slice(0, 3 + k).forEach((s, i) => { tone(semi(s), 0.35, 'triangle', 0.05, 1, i * 0.09); tone(semi(s + 12), 0.2, 'sine', 0.02, 1, i * 0.09); }),
+    bad: () => [3, 0, -4].forEach((s, i) => tone(semi(s - 12), 0.28, 'triangle', 0.06, 1, i * 0.14)),
+    tick: () => tone(1300, 0.04, 'square', 0.015),
+    over: () => [7, 4, 0, -5].forEach((s, i) => tone(semi(s - 5), 0.26, 'triangle', 0.05, 1, i * 0.14)),
+  };
+  function say(text, color, sub, d = 2.6) { msg = { text, color, sub, t: 0, d }; }
+
+  // ——— The folded sheet ———
+  // Units of the radius: the tip (the middle of the snowflake) is (0, 0) and y goes up. The sheet is a mask of MR pixels per unit.
+  const MR = 720, MW = 600, MH = 760, MX = 300, MY = 740, LOW = 4, LW = MW / LOW, LH = MH / LOW;
+  const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  const sheet = canvas(MW, MH), sh = sheet.getContext('2d', { willReadFrequently: true }), under = canvas(MW, MH), un = under.getContext('2d'), low = canvas(LW, LH), lo = low.getContext('2d', { willReadFrequently: true });
+  let fold = 6, paper = PAPERS[0], solid = null;
+  const half = () => Math.PI / fold / 2;
+  function wedge(c, hf) { c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, 1, -Math.PI / 2 - hf, -Math.PI / 2 + hf); c.closePath(); }
+  // paints a sheet into any context of the mask's proportions, k times smaller
+  function paintSheet(c, k, hf, polys, col) {
+    c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, MW / k, MH / k); c.setTransform(MR / k, 0, 0, MR / k, MX / k, MY / k); c.fillStyle = col; wedge(c, hf); c.fill();
+    c.globalCompositeOperation = 'destination-out'; for (const p of polys) { c.beginPath(); p.forEach(([x, y]) => c.lineTo(x, -y)); c.closePath(); c.fill(); } c.globalCompositeOperation = 'source-over'; c.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  function newSheet() {
+    paintSheet(sh, 1, half(), [], paper); sh.globalCompositeOperation = 'source-atop'; for (let i = 0; i < 260; i++) { sh.fillStyle = i % 2 ? '#7a8ab812' : '#ffffff50'; sh.fillRect(hash(i) * MW, hash(i * 3) * MH, 2 + hash(i * 5) * 22, 1.5); } sh.globalCompositeOperation = 'source-over'; cuts = 0; refresh();
+  }
+  function refresh() {
+    un.globalCompositeOperation = 'copy'; un.drawImage(sheet, 0, 0); un.globalCompositeOperation = 'source-atop'; un.fillStyle = '#8f9fc4'; un.fillRect(0, 0, MW, MH); un.globalCompositeOperation = 'source-over';
+    solid = sh.getImageData(0, 0, MW, MH).data;
+  }
+  const paperAt = (x, y) => { const px = Math.round(MX + x * MR), py = Math.round(MY - y * MR); return px >= 0 && py >= 0 && px < MW && py < MH && solid[(py * MW + px) * 4 + 3] > 128; };
+  // islands of paper: labels for every solid pixel and the biggest one
+  function islands(a, w, h, step) {
+    const lab = new Int32Array(w * h), stack = new Int32Array(w * h), size = [0]; let main = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (lab[i] || a[i * step + step - 1] <= 128) continue; const id = size.length; let n = 0, top = 0; stack[top++] = i; lab[i] = id;
+      const go = (j) => { if (!lab[j] && a[j * step + step - 1] > 128) { lab[j] = id; stack[top++] = j; } };
+      while (top) { const p = stack[--top], x = p % w; n++; if (x) go(p - 1); if (x < w - 1) go(p + 1); if (p >= w) go(p - w); if (p < w * (h - 1)) go(p + w); }
+      size.push(n); if (!main || n > size[main]) main = id;
+    }
+    return { lab, size, main };
+  }
+  // a stroke of the scissors: whatever it separates from the biggest piece falls off
+  function snip(pts) {
+    if (pts.length < 2) return 0; pts = pts.map((p) => [p[0], p[1]]);
+    // an end that stops just short of the edge is finished for the player
+    const reach = (i, j) => { const p = pts[i]; if (!paperAt(p[0], p[1])) return true; for (let r = 0.008; r <= 0.05; r += 0.007) for (let k = 0; k < 20; k++) { const x = p[0] + Math.cos(k / 20 * TAU) * r, y = p[1] + Math.sin(k / 20 * TAU) * r; if (!paperAt(x, y)) { const q = [p[0] + (x - p[0]) * 1.3, p[1] + (y - p[1]) * 1.3]; if (j) pts.push(q); else pts.unshift(q); return true; } } return false; };
+    const a = reach(0, 0), b = reach(pts.length - 1, 1); if (!a || !b) pts.push(pts[0]);
+    const old = sh.getImageData(0, 0, MW, MH); sh.save(); sh.globalCompositeOperation = 'destination-out'; sh.lineWidth = 2.6; sh.lineCap = sh.lineJoin = 'round'; sh.beginPath(); for (const [x, y] of pts) sh.lineTo(MX + x * MR, MY - y * MR); sh.stroke(); sh.restore();
+    const im = sh.getImageData(0, 0, MW, MH), d = im.data, { lab, size, main } = islands(d, MW, MH, 4); let gone = 0; for (let i = 1; i < size.length; i++) if (i !== main) gone += size[i];
+    if (gone < 60) { sh.putImageData(old, 0, 0); return 0; }
+    let x0 = MW, x1 = 0, y0 = MH, y1 = 0; const near = (i) => { for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) if (lab[i + y * MW + x] === main) return true; return false; };
+    const piece = new ImageData(MW, MH), q = piece.data;
+    for (let i = 0; i < MW * MH; i++) if (d[i * 4 + 3] && lab[i] !== main) { if (lab[i]) { const x = i % MW, y = (i / MW) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; q[i * 4] = d[i * 4]; q[i * 4 + 1] = d[i * 4 + 1]; q[i * 4 + 2] = d[i * 4 + 2]; q[i * 4 + 3] = 255; d[i * 4 + 3] = 0; } else if (!near(i)) d[i * 4 + 3] = 0; }
+    sh.putImageData(im, 0, 0); refresh(); cuts++;
+    const c = canvas(x1 - x0 + 1, y1 - y0 + 1); c.getContext('2d').putImageData(piece, -x0, -y0); const cx = ((x0 + x1) / 2 - MX) / MR, cy = (MY - (y0 + y1) / 2) / MR;
+    scraps.push({ c, x: X0 + cx * R, y: Y0 - cy * R, k: R / MR, vx: cx >= 0 ? rnd(20, 90) : rnd(-90, -20), vy: rnd(-90, -30), a: 0, va: rnd(-2.5, 2.5), t: 0 }); if (scraps.length > 24) scraps.shift();
+    return gone / (MR * MR * half());
+  }
+
+  // ——— Samples ———
+  // Every cut is a polygon that sticks out of the sheet a little, so its edges can be traced from outside to outside.
+  const P = (r, a) => [Math.sin(a) * r, Math.cos(a) * r];
+  function sideCut(hf, s, r, a, d, kind, skew) {
+    const e = P(r, s * hf), t = P(1, s * hf), n = [-s * Math.cos(hf), Math.sin(hf)], at = (u, v) => [e[0] + t[0] * u + n[0] * v, e[1] + t[1] * u + n[1] * v];
+    if (kind === 'round') { const o = [at(-a, -0.03)]; for (let i = 0; i <= 14; i++) { const q = Math.PI - i / 14 * Math.PI; o.push(at(Math.cos(q) * a, Math.sin(q) * d)); } o.push(at(a, -0.03)); return o; }
+    if (kind === 'box') return [at(-a, -0.03), at(-a, 0), at(-a * 0.8, d), at(a * 0.8, d), at(a, 0), at(a, -0.03)];
+    return [at(-a, -0.03), at(-a, 0), at(skew * a, d), at(a, 0), at(a, -0.03)];
+  }
+  function topCut(hf, kind, k) {
+    const w = Math.sin(hf);
+    if (kind === 'spike') return [[P(0.7 + k * 0.12, -hf - 0.03), [0, 1.004], [0, 1.1], [-w - 0.2, 1.1]], [P(0.7 + k * 0.12, hf + 0.03), [0, 1.004], [0, 1.1], [w + 0.2, 1.1]]];
+    if (kind === 'notch') return [[[-w * 0.52, 1.05], [0, 0.76 + k * 0.08], [w * 0.52, 1.05]]];
+    if (kind === 'slant') { const s = k > 0.5 ? 1 : -1; return [[P(0.74, s * (hf + 0.04)), P(1.0, -s * (hf + 0.04)), P(1.15, -s * hf), P(1.2, s * (hf + 0.1))]]; }
+    const o = []; for (let i = 0; i <= 16; i++) { const q = Math.PI + i / 16 * Math.PI; o.push([Math.cos(q) * w * 0.56, 1.03 + Math.sin(q) * (0.17 + k * 0.08)]); } return [o];
+  }
+  const lowMask = (hf, polys) => { paintSheet(lo, LOW, hf, polys, '#fff'); return lo.getImageData(0, 0, LW, LH).data; };
+  function makeSample(n, i, f) {
+    const hf = Math.PI / f / 2, polys = []; let made = 0;
+    const full = lowMask(hf, []), busy = new Uint8Array(LW * LH);
+    // a new cut keeps its distance from the others
+    const add = (list) => {
+      lo.setTransform(1, 0, 0, 1, 0, 0); lo.clearRect(0, 0, LW, LH); lo.setTransform(MR / LOW, 0, 0, MR / LOW, MX / LOW, MY / LOW); lo.fillStyle = lo.strokeStyle = '#fff'; lo.lineWidth = 0.085; lo.lineJoin = 'round';
+      for (const p of list) { lo.beginPath(); p.forEach(([x, y]) => lo.lineTo(x, -y)); lo.closePath(); lo.fill(); lo.stroke(); }
+      const d = lo.getImageData(0, 0, LW, LH).data; for (let k = 0; k < busy.length; k++) if (busy[k] && d[k * 4 + 3] > 128) return false;
+      const c = lowMask(hf, [...polys, ...list]), z = islands(c, LW, LH, 4), extra = z.size.reduce((a, b) => a + b, 0) - z.size[z.main]; if (extra > 6) return false;
+      polys.push(...list); for (let k = 0; k < busy.length; k++) if (full[k * 4 + 3] > 128 && c[k * 4 + 3] <= 128) busy[k] = 1; made++; return true;
+    };
+    if (i < 2 || Math.random() < 0.85) add(topCut(hf, i < 1 ? 'spike' : pick(['spike', 'spike', 'notch', 'slant', 'scoop']), i < 1 ? 0.3 : Math.random()));
+    if (i > 3 && Math.random() < 0.3) add([[[-0.2, 0.13], [0.2, 0.13], [0.2, -0.05], [-0.2, -0.05]]]);
+    for (let t = 0; t < 90 && made < n; t++) {
+      const r = rnd(0.32, 0.84), w = 2 * r * Math.sin(hf), a = rnd(0.055, 0.1) * (i < 3 ? 1.15 : 1), d = Math.min(0.24, w * rnd(0.42, 0.66));
+      if (i > 5 && Math.random() < 0.16 && w > 0.28) { const q = Math.min(0.06, w * 0.2), o = []; for (let k = 0; k < 14; k++) o.push([Math.cos(k / 14 * TAU) * q, r + Math.sin(k / 14 * TAU) * q * 1.25]); add([o]); continue; }
+      add([sideCut(hf, Math.random() < 0.5 ? -1 : 1, r, a, d, pick(['tri', 'tri', 'round', i > 3 ? 'box' : 'round']), i > 3 ? rnd(-1.3, 1.3) : rnd(-0.4, 0.4))]);
+    }
+    return { polys, n: made, fold: f, mask: cutsOf(lowMask(hf, polys), full), pic: null };
+  }
+  const cutsOf = (d, full) => { const o = new Uint8Array(LW * LH); for (let k = 0; k < o.length; k++) o[k] = full[k * 4 + 3] > 128 && d[k * 4 + 3] <= 128 ? 1 : 0; return o; };
+  // distance from every point to the nearest marked one
+  function far(m) {
+    const d = new Float32Array(LW * LH).fill(1e6); for (let k = 0; k < d.length; k++) if (m[k]) d[k] = 0; const D = 1.4142;
+    for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) { const k = y * LW + x; let v = d[k]; if (x) v = Math.min(v, d[k - 1] + 1); if (y) { v = Math.min(v, d[k - LW] + 1); if (x) v = Math.min(v, d[k - LW - 1] + D); if (x < LW - 1) v = Math.min(v, d[k - LW + 1] + D); } d[k] = v; }
+    for (let y = LH - 1; y >= 0; y--) for (let x = LW - 1; x >= 0; x--) { const k = y * LW + x; let v = d[k]; if (x < LW - 1) v = Math.min(v, d[k + 1] + 1); if (y < LH - 1) { v = Math.min(v, d[k + LW] + 1); if (x < LW - 1) v = Math.min(v, d[k + LW + 1] + D); if (x) v = Math.min(v, d[k + LW - 1] + D); } d[k] = v; }
+    return d;
+  }
+  // 1 — the same picture, 0 — nothing in common; a small miss costs little, a missing or a spare cut costs a lot
+  function likeness(mine, want) {
+    const a = far(mine), b = far(want), D = 0.085 * MR / LOW; let bad = 0, area = 0;
+    for (let k = 0; k < mine.length; k++) { if (want[k]) { area++; if (!mine[k]) bad += Math.min(1, a[k] / D); } else if (mine[k]) bad += Math.min(1, b[k] / D); }
+    return area ? clamp(1 - bad / area, 0, 1) : 0;
+  }
+  function judge() {
+    const full = lowMask(half(), []); lo.setTransform(1, 0, 0, 1, 0, 0); lo.clearRect(0, 0, LW, LH); lo.imageSmoothingQuality = 'high'; lo.drawImage(sheet, 0, 0, LW, LH);
+    return likeness(cutsOf(lo.getImageData(0, 0, LW, LH).data, full), target.mask);
+  }
+  // the whole snowflake out of one folded part; u < 1 — still opening
+  function unfold(c, src, x, y, r, f, u = 1) {
+    const k = r / MR, st = Math.PI / f;
+    for (let j = f; j >= 1; j--) for (const s of [1, -1]) { if (j === f && s < 0) continue; petal(c, src, x, y, k, s * j * st * u, j % 2 === 1, j % 2 ? 0.1 : 0); }
+    petal(c, src, x, y, k, 0, false, 0);
+  }
+  function petal(c, src, x, y, k, a, flip, dim) { c.save(); c.translate(x, y); c.rotate(a); c.scale(flip ? -k : k, k); c.drawImage(src, -MX, -MY); if (dim) { c.globalAlpha *= dim; c.drawImage(under, -MX, -MY); } c.restore(); }
+  function flakePic(src, f, size) { const c = canvas(size, size), q = c.getContext('2d'); q.imageSmoothingQuality = 'high'; unfold(q, src, size / 2, size / 2, size / 2 - 3, f); return c; }
+  function samplePic(t) {
+    const tmp = canvas(MW, MH); paintSheet(tmp.getContext('2d'), 1, Math.PI / t.fold / 2, t.polys, '#ffffff'); const keep = canvas(MW, MH); keep.getContext('2d').drawImage(under, 0, 0); un.clearRect(0, 0, MW, MH); un.drawImage(tmp, 0, 0); un.globalCompositeOperation = 'source-atop'; un.fillStyle = '#6f86c8'; un.fillRect(0, 0, MW, MH); un.globalCompositeOperation = 'source-over';
+    const p = flakePic(tmp, t.fold, 420); un.clearRect(0, 0, MW, MH); un.drawImage(keep, 0, 0); return p;
+  }
+
+  // ——— The game ———
+  const cutsFor = (i) => Math.min(6, 2 + Math.floor((i + 1) / 3));
+  function nextOrder() {
+    state = 'play'; show = null; stroke = null; used = false; fold = free ? pick([6, 6, 8, 4]) : order < 4 ? 6 : pick([6, 6, 8, 4]); paper = PAPERS[free ? flakes % PAPERS.length : Math.floor(order / 2) % PAPERS.length]; newSheet(); target = null; memo = peek = 0;
+    if (!free) {
+      target = makeSample(cutsFor(order), order, fold); target.pic = samplePic(target); all = left = Math.round((24 + target.n * 8) * Math.max(0.55, 1 - order * 0.018));
+      if (order >= 7 && order % 3 === 1) { memo = 4 + target.n; if (!told.memo) { told.memo = true; } say('Заказ по памяти!', '#ffd45e', 'запоминай: образец скоро перевернётся', 3.2); }
+      else if (order === 0) say('Вырежи по пунктиру', '#ffffff', 'веди ножницами от края до края', 4.5);
+      else if (order === 3) say('Дальше без пунктира', '#ffd45e', 'смотри на образец, а ✏️ покажет контур', 4);
+      else if (fold !== 6 && !told[fold]) { told[fold] = true; say(fold === 8 ? 'Лист сложен тоньше' : 'Лист сложен толще', '#9fd8ff', fold === 8 ? 'лучей будет восемь' : 'лучей будет четыре'); }
+    }
+    bar();
+  }
+  const guided = () => target && (order < 3 || used);
+  function bar() { $('bar').hidden = state === 'start' || state === 'over'; const off = state !== 'play'; $('fresh').disabled = off || !cuts; $('open').disabled = off || !cuts; $('pencil').hidden = free; $('finish').hidden = !free; $('pencil').disabled = off || guided() || pencils < 1; $('pencils').textContent = pencils; }
+  function begin(f) {
+    unlockAudio(); free = f; $('start').hidden = true; $('over').hidden = true; score = 0; hearts = 3; order = 0; flakes = 0; perfect = 0; streak = 0; pencils = 2; hung = []; scraps = []; msg = null; told = {}; nextOrder();
+    if (free) say('Вырезай что хочешь', '#ffffff', 'потом разверни и повесь на окно', 4);
+  }
+  function fresh() { if (state !== 'play' || !cuts) return; stroke = null; newSheet(); sfx.sheet(); bar(); }
+  function pencil() { if (state !== 'play' || free || guided() || pencils < 1) return; pencils--; used = true; tone(900, 0.1, 'sine', 0.04, 1.4); bar(); }
+  function open() {
+    if (state !== 'play' || (!cuts && left > 0)) return; stroke = null; state = 'show'; if (left > 0 || free) msg = null; const like = free ? 1 : judge(), ok = like >= PASS; let pts = 0;
+    if (!free) {
+      if (ok) {
+        streak = like >= GREAT ? streak + 1 : 0; pts = Math.round(like * 100 * (1 + 0.1 * (target.n - 2))) + Math.ceil(Math.max(0, left)) + Math.min(100, Math.max(0, streak - 1) * 25);
+        score += pts; if (like >= GREAT) perfect++;
+      } else { hearts--; streak = 0; }
+    }
+    if (ok) flakes++;
+    const slot = slots[(flakes - 1 + slots.length) % slots.length], pic = flakePic(sheet, fold, 420); show = { t: 0, like, ok, pts, pic, slot, told: false }; sfx.open(); bar();
+  }
+  function closeShow() {
+    const s = show; if (s.ok) { const i = (flakes - 1) % slots.length; hung = hung.filter((q) => q.i !== i); hung.push({ i, pic: s.pic, r: hash(flakes) * 6, fold }); }
+    if (!free) { order++; if (hearts <= 0) return end(); if (s.ok && flakes % 5 === 0 && pencils < 5) { pencils++; say('Новый карандаш!', '#ffd45e', 'за пять снежинок'); } if (s.ok && flakes % 10 === 0 && hearts < 3) { hearts++; say('Сердечко вернулось!', '#ff8fb0', 'за десять снежинок'); } }
+    const keep = msg; nextOrder(); if (keep && keep.t === 0) msg = msg && msg.t === 0 && msg !== keep ? msg : keep;
+  }
+  function end() {
+    state = 'over'; show = null; sfx.over(); bar();
+    const run = { new_score: score, new_flakes: flakes }, record = score > best;
+    if (record) { best = score; store.set('vyrezalki-best', best); runs.score = run; setTimeout(() => FX.record(), 400); }
+    if (flakes > bestFlakes) { bestFlakes = flakes; store.set('vyrezalki-best-flakes', bestFlakes); runs.flakes = run; }
+    store.set('vyrezalki-runs', JSON.stringify(runs)); if (score) lb.submit(run);
+    $('final').textContent = score; $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score); $('flakesOver').textContent = flakes; $('perfectOver').textContent = perfect;
+    showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 900);
+  }
+  function update(dt) {
+    time += dt; if (msg) { msg.t += dt; if (msg.t > msg.d) msg = null; } peek = Math.max(0, peek - dt);
+    for (const s of scraps) { s.t += dt; s.vy += 420 * dt; s.vx *= 1 - dt; s.x += (s.vx + Math.sin(s.t * 7) * 50) * dt; s.y += Math.min(s.vy, 260) * dt; s.a += s.va * dt; } scraps = scraps.filter((s) => s.y < H + 200);
+    if (state === 'play' && !free && !lb.isOpen()) {
+      const was = left; left -= dt; if (memo > 0) { memo -= dt; if (memo <= 0) { memo = -1; sfx.sheet(); } }
+      if (left < 6 && Math.ceil(left) !== Math.ceil(was) && left > 0) sfx.tick(); if (left <= 0) { left = 0; say('Время вышло', '#ff8a96', null, 1.5); open(); }
+    }
+    if (show) {
+      show.t += dt; if (show.t > 1.05 && !show.told) { show.told = true; if (!free) { if (show.ok) sfx.good(show.like >= GREAT ? 2 : show.like >= 0.75 ? 1 : 0); else sfx.bad(); } else sfx.good(1); if (show.ok && show.like >= GREAT) FX.confetti(free ? 24 : 60); }
+      if (show.t > 3) closeShow();
+    }
+  }
+
+  // ——— Drawing ———
+  function rr(c, x, y, w, h, r) { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); }
+  function text(t, x, y, size, c = '#fff', st = '#101a3c') { g.font = `800 ${size}px Manrope, system-ui`; g.lineWidth = Math.max(3, size * 0.2); g.strokeStyle = st; g.strokeText(t, x, y); g.fillStyle = c; g.fillText(t, x, y); }
+  // a winter night behind the glass, painted once per size of the window
+  function paintBg() {
+    bg = canvas(W * dpr, H * dpr); const c = bg.getContext('2d'); c.scale(dpr, dpr); let q = c.createLinearGradient(0, 0, 0, H); q.addColorStop(0, '#0f1740'); q.addColorStop(0.55, '#2c4a94'); q.addColorStop(0.85, '#7d8fd6'); q.addColorStop(1, '#c4b6ea'); c.fillStyle = q; c.fillRect(0, 0, W, H);
+    for (let i = 0; i < 90; i++) { c.fillStyle = `rgba(255,255,255,${0.2 + hash(i) * 0.6})`; c.beginPath(); c.arc(hash(i * 3) * W, hash(i * 7) * H * 0.6, 0.6 + hash(i * 11), 0, 7); c.fill(); }
+    const mx = W * (wide ? 0.26 : 0.53), my = H * 0.1, mr = Math.min(W, H) * 0.055; q = c.createRadialGradient(mx, my, 0, mx, my, mr * 4); q.addColorStop(0, '#fff4cc90'); q.addColorStop(1, '#fff4cc00'); c.fillStyle = q; c.fillRect(0, 0, W, H); c.fillStyle = '#fff6d8'; c.beginPath(); c.arc(mx, my, mr, 0, 7); c.fill();
+    const hill = (y, a, col, k) => { c.fillStyle = col; c.beginPath(); c.moveTo(0, H); for (let x = 0; x <= W + 20; x += 20) c.lineTo(x, y + Math.sin(x * 0.006 + k) * a + Math.sin(x * 0.013 + k * 3) * a * 0.4); c.lineTo(W + 20, H); c.fill(); };
+    hill(H * 0.74, 22, '#8fa4e2', 1);
+    for (let i = 0; i < 16; i++) { const x = (i + hash(i * 13)) / 16 * W, h = 60 + hash(i * 17) * 80, y = H * 0.8; for (let k = 0; k < 4; k++) { const w = h * (0.32 - k * 0.06), t = y - h * (0.06 + k * 0.22); c.fillStyle = i % 2 ? '#24407c' : '#2c4c8c'; c.beginPath(); c.moveTo(x - w, t); c.lineTo(x, t - h * 0.36); c.lineTo(x + w, t); c.fill(); } }
+    for (let i = 0; i < 4; i++) { const x = W * (0.1 + i * 0.26 + hash(i) * 0.06), y = H * 0.83, s = clamp(W / 16, 34, 74); c.fillStyle = ['#7a4a58', '#5e4a80', '#7a5a4a', '#4a5a86'][i]; c.fillRect(x, y - s * 0.6, s, s * 0.8); c.fillStyle = '#f2f5ff'; c.beginPath(); c.moveTo(x - s * 0.16, y - s * 0.56); c.lineTo(x + s / 2, y - s * 1.12); c.lineTo(x + s * 1.16, y - s * 0.56); c.fill(); c.fillStyle = '#ffd76e'; c.fillRect(x + s * 0.18, y - s * 0.36, s * 0.22, s * 0.26); c.fillRect(x + s * 0.6, y - s * 0.36, s * 0.22, s * 0.26); }
+    hill(H * 0.87, 14, '#dfe6ff', 4);
+    // the frame and the sill
+    const f = clamp(W * 0.014, 7, 16); c.fillStyle = '#f3e9dc'; c.fillRect(0, 0, W, f); c.fillRect(0, 0, f, H); c.fillRect(W - f, 0, f, H); c.fillStyle = '#d8c6b0'; c.fillRect(f, f, W - 2 * f, 3); c.fillRect(f, f, 3, H); c.fillRect(W - f - 3, f, 3, H);
+    q = c.createLinearGradient(0, H - 74, 0, H); q.addColorStop(0, '#c98d5a'); q.addColorStop(1, '#8a5530'); c.fillStyle = q; c.fillRect(0, H - 74, W, 74); c.fillStyle = '#e8b684'; c.fillRect(0, H - 74, W, 5); c.strokeStyle = '#6e401f40'; c.lineWidth = 2; for (let i = 0; i < 6; i++) { c.beginPath(); c.moveTo(0, H - 60 + i * 11); c.bezierCurveTo(W * 0.3, H - 66 + i * 11 + hash(i) * 14, W * 0.6, H - 54 + i * 11 - hash(i * 3) * 10, W, H - 60 + i * 11); c.stroke(); }
+    // frost in the corners
+    for (const [x, y] of [[f, f], [W - f, f], [f, H - 74], [W - f, H - 74]]) { q = c.createRadialGradient(x, y, 0, x, y, Math.min(W, H) * 0.24); q.addColorStop(0, '#ffffff80'); q.addColorStop(1, '#ffffff00'); c.fillStyle = q; c.fillRect(0, 0, W, H - 74); }
+    // the cutting mat
+    const mw = R * 0.3827 + 26, x = X0 - mw, y = Y0 - R - 26, mh = R + 44; c.fillStyle = '#0a103060'; rr(c, x + 4, y + 8, mw * 2, mh, 20); c.fill(); c.fillStyle = '#1f6f6add'; rr(c, x, y, mw * 2, mh, 20); c.fill(); c.save(); c.clip(); c.strokeStyle = '#ffffff1c'; c.lineWidth = 1; const st = R / 10; for (let i = -10; i <= 10; i++) { c.beginPath(); c.moveTo(X0 + i * st, y); c.lineTo(X0 + i * st, y + mh); c.stroke(); } for (let i = -1; i < 12; i++) { c.beginPath(); c.moveTo(x, Y0 - i * st); c.lineTo(x + mw * 2, Y0 - i * st); c.stroke(); } c.restore(); c.strokeStyle = '#a8f0e060'; c.lineWidth = 2; rr(c, x + 6, y + 6, mw * 2 - 12, mh - 12, 15); c.stroke();
+  }
+  function heart(x, y, r, on) { g.fillStyle = on ? '#ff5a7a' : '#ffffff30'; g.beginPath(); g.moveTo(x, y + r * 0.9); g.bezierCurveTo(x - r * 1.7, y - r * 0.2, x - r * 0.8, y - r * 1.3, x, y - r * 0.45); g.bezierCurveTo(x + r * 0.8, y - r * 1.3, x + r * 1.7, y - r * 0.2, x, y + r * 0.9); g.fill(); }
+  function scissors(x, y, a, o, s) {
+    g.save(); g.translate(x, y); g.rotate(a); g.lineCap = 'round'; g.lineJoin = 'round';
+    for (const d of [-1, 1]) { g.save(); g.translate(-s * 0.95, 0); g.rotate(d * o); g.fillStyle = d < 0 ? '#e9eef8' : '#cbd5e8'; g.strokeStyle = '#4a5878'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(-s * 0.1, -s * 0.07 * d); g.lineTo(s, 0); g.lineTo(s * 0.2, s * 0.13 * d); g.lineTo(-s * 0.15, s * 0.1 * d); g.closePath(); g.fill(); g.stroke(); g.strokeStyle = '#ee3f62'; g.lineWidth = s * 0.13; g.beginPath(); g.moveTo(-s * 0.1, 0); g.lineTo(-s * 0.36, -d * s * 0.12); g.stroke(); g.beginPath(); g.ellipse(-s * 0.62, -d * s * 0.22, s * 0.27, s * 0.19, d * 0.4, 0, 7); g.stroke(); g.restore(); }
+    g.fillStyle = '#4a5878'; g.beginPath(); g.arc(-s * 0.95, 0, s * 0.06, 0, 7); g.fill(); g.restore();
+  }
+  function drawSheet() {
+    const k = R / MR, im = (src, dx, dy, a) => { g.save(); g.translate(X0 + dx, Y0 + dy); g.rotate(a); g.scale(k, k); g.drawImage(src, -MX, -MY); g.restore(); };
+    g.globalAlpha = 0.35; g.filter = 'none'; im(under, 6, 9, 0); g.globalAlpha = 1; im(under, 2.5, 3, 0.006); im(under, 1.2, 1.5, 0.003); im(sheet, 0, 0, 0);
+    // rings to measure by, the same as on the sample
+    const hf = half(); g.strokeStyle = '#5a78c828'; g.lineWidth = 1.5; for (const q of [0.25, 0.5, 0.75]) { g.beginPath(); g.arc(X0, Y0, R * q, -Math.PI / 2 - hf, -Math.PI / 2 + hf); g.stroke(); }
+    if (guided()) { g.save(); g.translate(X0, Y0); wedge2(hf); g.clip(); g.setLineDash([8, 6]); g.lineDashOffset = -time * 14; g.lineWidth = 2.5; g.strokeStyle = '#e0355a'; for (const p of target.polys) { g.beginPath(); p.forEach(([x, y]) => g.lineTo(x * R, -y * R)); g.closePath(); g.fillStyle = '#e0355a14'; g.fill(); g.stroke(); } g.setLineDash([]); g.restore(); }
+  }
+  const wedge2 = (hf) => { g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R + 1, -Math.PI / 2 - hf, -Math.PI / 2 + hf); g.closePath(); };
+  function drawSample() {
+    const { x, y, r } = S, u = left / all, hid = !show && memo < 0 && peek <= 0; g.fillStyle = '#131c44d8'; g.beginPath(); g.arc(x, y, r * 1.16, 0, 7); g.fill();
+    g.lineWidth = Math.max(5, r * 0.06); g.strokeStyle = '#ffffff24'; g.beginPath(); g.arc(x, y, r * 1.12, 0, 7); g.stroke(); g.strokeStyle = u > 0.45 ? '#5df2a5' : u > 0.2 ? '#ffd45e' : '#ff5a6e'; g.lineCap = 'round'; g.beginPath(); g.arc(x, y, r * 1.12, -Math.PI / 2, -Math.PI / 2 + TAU * u); g.stroke();
+    if (hid) { text('?', x, y - r * 0.08, r * 0.9, '#9fb4ff'); text('подсмотреть: −4 с', x, y + r * 0.6, clamp(r * 0.13, 11, 16), '#ffd45e'); }
+    else {
+      g.drawImage(target.pic, x - r, y - r, r * 2, r * 2); g.strokeStyle = '#5a78c840'; g.lineWidth = 1; for (const q of [0.25, 0.5, 0.75]) { g.beginPath(); g.arc(x, y, r * q, 0, 7); g.stroke(); }
+      // which part of it lies on the mat
+      const hf = Math.PI / target.fold / 2; g.fillStyle = '#ffd45e30'; g.strokeStyle = '#ffb52e'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y); g.arc(x, y, r, -Math.PI / 2 - hf, -Math.PI / 2 + hf); g.closePath(); g.fill(); g.stroke();
+      if (memo > 0) text(String(Math.ceil(memo)), x + r * 0.85, y - r * 0.85, r * 0.34, '#ffd45e');
+    }
+    text(String(Math.ceil(left)), x, y + r * 1.13, clamp(r * 0.24, 16, 26), u > 0.2 ? '#ffffff' : '#ff8a96');
+  }
+  function drawShow() {
+    const s = show, u = clamp(s.t / 1, 0, 1), e = u * u * (3 - 2 * u), r1 = Math.min(R * 0.52, W * 0.43), cy = Y0 - R * 0.52, fly = s.ok ? clamp((s.t - 2.4) / 0.55, 0, 1) : 0, f = fly * fly * (3 - 2 * fly);
+    let x = X0, y = lerp(Y0, cy, e), r = lerp(R, r1, e); if (!s.ok && s.t > 2.3) { g.globalAlpha = clamp((3 - s.t) / 0.6, 0, 1); y += (s.t - 2.3) * 90; } x = lerp(x, s.slot[0], f); y = lerp(y, s.slot[1], f); r = lerp(r, s.slot[2], f);
+    const sh0 = g.createRadialGradient(X0, cy, r1 * 0.7, X0, cy, r1 * 1.35); sh0.addColorStop(0, `rgba(14,20,54,${0.6 * e * (1 - f)})`); sh0.addColorStop(1, 'rgba(14,20,54,0)'); g.fillStyle = sh0; g.fillRect(0, 0, W, H);
+    if (u < 1) unfold(g, sheet, x, y, r, fold, e); else { const w = r * 210 / 207; g.drawImage(s.pic, x - w, y - w, w * 2, w * 2); }
+    if (s.t > 1.05 && fly < 1) {
+      const p = Math.min(1, (s.t - 1.05) * 5), al = 1 - fly, k = clamp(R / 480, 0.75, 1.2); g.globalAlpha *= al;
+      if (!free) {
+        const c = s.like >= GREAT ? '#5df2a5' : s.ok ? '#ffd45e' : '#ff7a8c'; text(`${Math.round(s.like * 100)}%`, X0, cy + r1 * 0.02, 58 * k * (0.6 + 0.4 * p), c);
+        text(s.like >= GREAT ? 'Точь-в-точь!' : s.like >= 0.75 ? 'Очень похоже!' : s.ok ? 'Похоже!' : 'Совсем не похоже', X0, cy + r1 + 26 * k, 25 * k, c); if (s.ok) text(`+${s.pts}${streak > 1 ? ` · ×${streak}` : ''}`, X0, cy + r1 + 52 * k, 19 * k);
+      } else text('Красота!', X0, cy + r1 + 26 * k, 26 * k, '#5df2a5');
+    } g.globalAlpha = 1;
+  }
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); if (!bg) paintBg(); g.drawImage(bg, 0, 0, W, H); g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+    g.fillStyle = '#ffffffb0'; for (let i = 0; i < 46; i++) { const x = (hash(i) * W + Math.sin(time * 0.5 + i) * 16 + W) % W, y = (hash(i * 3) * H + time * (14 + (i % 5) * 6)) % (H - 74); if (Math.abs(x - X0) < R * 0.3827 + 26 && y > Y0 - R - 26) continue; g.beginPath(); g.arc(x, y, 1 + (i % 3) * 0.6, 0, 7); g.fill(); }
+    for (const q of hung) { const p = slots[q.i]; if (!p) continue; const a = Math.sin(time * 0.9 + q.r) * 0.12; g.strokeStyle = '#ffffff50'; g.lineWidth = 1; g.beginPath(); g.moveTo(p[0], Math.max(0, p[1] - p[2] - 26)); g.lineTo(p[0], p[1] - p[2]); g.stroke(); g.save(); g.translate(p[0], p[1]); g.rotate(a); g.drawImage(q.pic, -p[2], -p[2], p[2] * 2, p[2] * 2); g.restore(); }
+    if (!show) drawSheet();
+    for (const s of scraps) { g.save(); g.translate(s.x, s.y); g.rotate(s.a); g.scale(s.k * Math.cos(s.t * 3) || 0.01, s.k); g.drawImage(s.c, -s.c.width / 2, -s.c.height / 2); g.restore(); }
+    if (target && !free && state !== 'start' && state !== 'over') drawSample();
+    if (stroke && stroke.pts.length) { g.strokeStyle = '#2b3f7c'; g.lineWidth = 3; g.lineCap = 'round'; g.beginPath(); stroke.pts.forEach(([x, y]) => g.lineTo(X0 + x * R, Y0 - y * R)); g.stroke(); }
+    if (show) drawShow();
+    if (state !== 'start') {
+      const [x, y] = SC, k = wide ? 1 : clamp(W / 420, 0.8, 1);
+      if (free) { text(`${flakes}`, x, y, 34 * k); text(flakeWord(flakes), x, y + 27 * k, 15 * k, '#cfe0ff'); }
+      else { text(String(score), x, y, 34 * k); for (let i = 0; i < 3; i++) heart(x + (i - 1) * 25 * k, y + 30 * k, 9.5 * k, i < hearts); text(`Заказ ${order + 1} · ❄ ${flakes}`, x, y + 57 * k, 15 * k, '#cfe0ff'); }
+    }
+    if (msg && state !== 'over' && !(show && show.t > 1)) { g.globalAlpha = Math.min(1, (msg.d - msg.t) * 3, msg.t * 6 + 0.2); const f = Math.min(27, W / 15), y = Y0 - R * (wide ? 0.1 : 0.14) - 20; text(msg.text, X0, y, f, msg.color); if (msg.sub) text(msg.sub, X0, y + f, Math.min(15, W / 24)); g.globalAlpha = 1; }
+    if (state === 'play') { const p = stroke ? stroke.at : mouse; if (p && Math.abs(p[0] - X0) < R * 0.3827 + 40 && p[1] > Y0 - R - 40 && p[1] < Y0 + 26) scissors(p[0], p[1], stroke ? stroke.a : -0.9, stroke ? 0.16 + 0.16 * Math.sin(stroke.len * 0.16) : 0.26, clamp(R * 0.085, 30, 46)); }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; update(dt); draw(); requestAnimationFrame(frame); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr; bg = null; wide = W > H * 1.05; Y0 = H - 98;
+    if (wide) {
+      R = Math.min(H - 98 - 44, W * 0.6); X0 = W / 2; const side = X0 - R * 0.3827 - 34, r = Math.min(side * 0.4, H * 0.22, 170); S = { x: side / 2 + 6, y: Math.min(H * 0.6, H - 100 - r * 1.3), r }; SC = [side / 2 + 6, Math.max(82, S.y - r * 1.2 - 96)];
+      const q = Math.min(side * 0.2, H * 0.115), x = W - side / 2 - 4; slots = [[-0.5, 0], [0.5, 0.28], [-0.5, 0.62], [0.5, 0.9], [-0.5, 1.24], [0.5, 1.52]].map(([a, b]) => [x + a * side * 0.48, 78 + q + b * (H - 170 - q * 2) / 1.55, q]);
+    } else {
+      const r = Math.min(W * 0.2, H * 0.105, 100); X0 = W / 2; S = { x: W * 0.29, y: 66 + r * 1.2, r }; SC = [W * 0.71, 66 + r * 0.62]; R = Math.min(Y0 - (S.y + r * 1.2 + 40), (W - 44) / 0.7654); const q = Math.min(W * 0.085, 44);
+      slots = [[0.12, 0.08], [0.88, 0.08], [0.12, 0.3], [0.88, 0.3]].map(([a, b]) => [W * a, Y0 - R * b - q * 0.4, q]);
+    }
+  }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('flakesStart').textContent = $('flakesBestOver').textContent = bestFlakes; }
+
+  const lb = FreasyLeaderboard({
+    key: 'vyrezalki',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за одну игру.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'flakes', title: 'Снежинки', column: 'best_flakes', order: 'desc', note: 'Больше всего снежинок вырезано по образцу за одну игру.', format: (v) => `${v} ${flakeWord(v)}` },
+    ],
+    bests: () => [runs.score, runs.flakes].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input ———
+  const unit = (x, y) => [(x - X0) / R, (Y0 - y) / R];
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); unlockAudio(); if (lb.isOpen()) return; if (show) { if (show.t > 1.3 && show.t < 2.35) show.t = 2.35; return; } if (state !== 'play' || stroke) return;
+    if (memo < 0 && peek <= 0 && Math.hypot(e.clientX - S.x, e.clientY - S.y) < S.r * 1.15) { peek = 2.5; left = Math.max(0.5, left - 4); sfx.sheet(); return; }
+    stroke = { id: e.pointerId, pts: [unit(e.clientX, e.clientY)], at: [e.clientX, e.clientY], a: -Math.PI / 2, len: 0 }; try { cv.setPointerCapture(e.pointerId); } catch {}
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse') { mouse = [e.clientX, e.clientY]; cv.style.cursor = state === 'play' && Math.abs(mouse[0] - X0) < R * 0.3827 + 26 && mouse[1] > Y0 - R - 26 ? 'none' : ''; } if (!stroke || stroke.id !== e.pointerId) return;
+    for (const q of (e.getCoalescedEvents ? e.getCoalescedEvents() : []).concat(e)) {
+      const [x, y] = stroke.at, d = Math.hypot(q.clientX - x, q.clientY - y); if (d < 3) continue; const a = Math.atan2(q.clientY - y, q.clientX - x); let t = a - stroke.a; t = Math.atan2(Math.sin(t), Math.cos(t)); stroke.a += t * Math.min(1, d / 14); stroke.len += d; stroke.at = [q.clientX, q.clientY]; stroke.pts.push(unit(q.clientX, q.clientY));
+      const p = stroke.pts[stroke.pts.length - 1]; if (stroke.len > snipAt && paperAt(p[0], p[1])) { snipAt = stroke.len + 38; sfx.snip(); }
+    }
+  });
+  const lift = (e) => {
+    if (!stroke || stroke.id !== e.pointerId) return; const s = stroke; stroke = null; snipAt = 0; if (e.type === 'pointercancel' || state !== 'play') return; if (s.len < 8 || !s.pts.some((p) => paperAt(p[0], p[1]))) return;
+    if (snip(s.pts)) { sfx.fall(); if (cuts === 1 && order === 0 && !free) say('Кусочек отпал!', '#5df2a5', 'вырежи всё и нажми «Развернуть»', 3); } else { sfx.no(); say('Ничего не отрезалось', '#ff8a96', 'веди от края до края или обведи кусочек', 2.2); } bar();
+  };
+  cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift);
+  cv.addEventListener('contextmenu', (e) => e.preventDefault());
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.target.closest && e.target.closest('.screen button')) return; if (e.repeat) return;
+    if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); if (!$('start').hidden || !$('over').hidden) begin(false); else open(); } else if (e.code === 'KeyN') fresh(); else if (e.code === 'KeyK') pencil();
+  });
+  $('go').addEventListener('click', () => begin(false)); $('again').addEventListener('click', () => begin(false)); $('free').addEventListener('click', () => begin(true));
+  $('fresh').addEventListener('click', () => { fresh(); $('fresh').blur(); }); $('pencil').addEventListener('click', () => { pencil(); $('pencil').blur(); }); $('open').addEventListener('click', () => { open(); $('open').blur(); });
+  $('finish').addEventListener('click', () => { state = 'start'; free = false; show = null; stroke = null; $('start').hidden = false; bar(); });
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('vyrezalki-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+  addEventListener('resize', resize);
+  resize(); showBests(); newSheet();
+  function deck(n) { for (let i = 0; i < n; i++) { const f = [6, 8, 6, 4, 6, 8][i % 6], t = makeSample(5, 8, f); paintSheet(sh, 1, Math.PI / f / 2, t.polys, PAPERS[i % 6]); refresh(); hung.push({ i, pic: flakePic(sheet, f, 420), r: i, fold: f }); } newSheet(); }
+  deck(slots.length);
+  // #preview: a half-cut sheet with a scrap falling off, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; free = false; order = 9; target = null; fold = 6; state = 'play'; order = 8; nextOrder(); target = makeSample(5, 9, 6); fold = 6; paper = PAPERS[0]; newSheet(); target.pic = samplePic(target); memo = 0; score = 1486; flakes = 8; hearts = 2; left = all * 0.62; msg = null; time = 3; used = false;
+    target.polys.slice(0, -1).forEach((p) => snip([...p, p[0]])); scraps.forEach((s, i) => { s.x = X0 + (i % 2 ? 1 : -1) * R * 0.27; s.y = Y0 - R * [0.44, 0.38, 0.2, 0.14, 0.62][i % 5]; s.a = 0.5 + i; s.t = 0.2; }); const p = target.polys[target.polys.length - 1], q = p.slice(0, Math.ceil(p.length * 0.6)); stroke = { id: -1, pts: q, at: [X0 + q[q.length - 1][0] * R, Y0 - q[q.length - 1][1] * R], a: 0.4, len: 6 }; update = () => {}; bar();
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__vyrezalki = { get state() { return state; }, get target() { return target; }, get score() { return score; }, get hearts() { return hearts; }, get order() { return order; }, set order(v) { order = v; }, get flakes() { return flakes; }, get left() { return left; }, get show() { return show; }, get memo() { return memo; }, get cuts() { return cuts; }, get geo() { return { X0, Y0, R, S, W, H }; }, sheet, cv, snip, judge, open, begin, fresh, pencil, nextOrder, makeSample, draw, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
