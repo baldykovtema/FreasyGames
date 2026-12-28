@@ -1121,5 +1121,14 @@ FreasyI18n.add({
 "Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже восемьдесят три игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Eighty-three games already, with more to come.",
 "Матрёшки 3D": "Matryoshkas 3D",
 "Объёмная лавка с полосатым навесом на снежной ярмарке: точёные матрёшки раскрываются и прячутся друг в друга, семьи прыгают к покупателям — лисам, пандам и совам. Те же правила, рекорды и сохранение, что в 2D.": "A 3D stall with a striped awning at a snowy fair: turned wooden dolls open up and hide inside each other, and whole families hop over to the customers — foxes, pandas and owls. The same rules, records and saved game as in 2D.",
-"Играть: Матрёшки 3D": "Play: Matryoshkas 3D"
+"Играть: Матрёшки 3D": "Play: Matryoshkas 3D",
+"98 бесплатных игр": "98 free games",
+"Хоровод": "Round Dance",
+"Скриншот игры Хоровод: на снежной площади зверята держатся за руки и кружатся вокруг ёлки с гирляндой, лягушонок ждёт, чтобы вбежать между двумя лягушатами, а поросята уносят подарки": "Round Dance screenshot: on a snowy square little animals hold hands and dance around a tree with a garland, a frog waits to run in between two other frogs, and piglets carry presents away",
+"Зверята кружатся вокруг ёлки, а новенькие ждут своей очереди. Поймай нужный промежуток: трое одинаковых рядом получат подарки и уйдут. Дальше — цепочки, Дед Мороз, хитрые волки и круг, который меняет направление.": "Little animals dance around the tree while newcomers wait their turn. Catch the right gap: three of a kind side by side get presents and leave. Later come chains, Father Frost, sly wolves and a circle that changes direction.",
+"Открыть Хоровод в новой вкладке": "Open Round Dance in a new tab",
+"Бесплатные трёхмерные игры прямо в браузере. Без скачивания — открыл и играешь. Уже восемьдесят четыре игры, и будут ещё.": "Free 3D games right in your browser. Nothing to download — just open and play. Eighty-four games already, with more to come.",
+"Куранты 3D": "Tower Chimes 3D",
+"Объёмная часовая башня изнутри: светящийся циферблат, большой колокол, маятник и шестерни из настоящего металла. Собери механизм, чтобы вращение дошло от завода до стрелок, колокола и звезды. Те же уровни и звёзды, что в 2D.": "The inside of a clock tower in 3D: a glowing dial, a big bell, a pendulum and gears of real metal. Put the mechanism together so the motion gets from the motor to the hands, the bell and the star. The same levels and stars as in 2D.",
+"Играть: Куранты 3D": "Play: Tower Chimes 3D"
 });

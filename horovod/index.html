@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<script src="../shared/session.js?v=3"></script>
+<script src="../shared/i18n.js?v=3" data-game="horovod"></script>
+<script src="../shared/fx.js" data-mute="horovod-muted"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111321">
+<title>Хоровод — FreasyGames</title>
+<meta name="description" content="Хоровод на FreasyGames: зверята кружатся вокруг ёлки, а новенькие ждут своей очереди. Поймай момент и пусти гостя в нужный промежуток: трое одинаковых рядом получают подарки и уходят. Цепочки, Дед Мороз, волки и круг, который меняет направление.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/game.css">
+<style>
+  #c { touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud"><a class="back" href="../">← FreasyGames</a><div class="hud-right"><button class="sound" type="button" data-leaders aria-label="Таблица лидеров">🏆</button><button class="sound" id="sound" type="button" aria-label="Звук">🔊</button></div></div>
+
+<div class="screen" id="start">
+  <div class="box">
+    <div class="eyebrow">🎄 Новая игра</div>
+    <h1><span>Хоровод</span></h1>
+    <p>Зверята кружатся вокруг ёлки, а новенькие ждут снизу. Нажми, когда мимо едет нужный промежуток, — гость вбежит туда и возьмёт соседей за руки.</p>
+    <p>Трое одинаковых рядом получают подарки и уходят. Круг смыкается, и может собраться ещё одна тройка! Не давай хороводу вырасти до 15.</p>
+    <p>Рекорд: <b id="bestStart">0</b> · больше всего гостей: <b id="guestsStart">0</b></p>
+    <button class="play" id="go" type="button">В хоровод! ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="hint">Нажми в любом месте — гость побежит · ⇄ меняет его со следующим · 🎅 забирает обоих соседей · клавиши: пробел — бежать, S — поменять, J — Дед Мороз</div>
+  </div>
+</div>
+
+<div class="screen" id="over" hidden>
+  <div class="box">
+    <div class="eyebrow">Стало слишком тесно</div>
+    <div class="big" id="final">0</div>
+    <p id="overText">очков</p>
+    <p>Гостей с подарками: <b id="guestsOver">0</b> · песен: <b id="songsOver">0</b> · лучшая цепочка: <b id="chainOver">0</b></p>
+    <p>Рекорд: <b id="bestOver">0</b> · больше всего гостей: <b id="guestsBest">0</b></p>
+    <button class="play" id="again" type="button">Ещё раз ↗</button>
+    <button class="ghost" type="button" data-leaders>🏆 Таблица лидеров</button>
+    <div class="small" id="onlineNote"></div>
+  </div>
+</div>
+
+<script src="../shared/leaderboard.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const cv = $('c'), g = cv.getContext('2d');
+  const TAU = Math.PI * 2, F = Math.PI / 2; // F — the front of the circle, where newcomers run in
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, u) => a + (b - a) * u, rnd = (a, b) => a + Math.random() * (b - a), pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const mod = (a) => ((a % TAU) + TAU) % TAU;
+  const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const pointsWord = (n) => plural(n, 'очко', 'очка', 'очков'), guestWord = (n) => plural(n, 'гость', 'гостя', 'гостей');
+  const MAX = 15, RUN = 0.3, WOLF = 7, FROST = 8;
+  // c — fur, d — its shade, m — belly and muzzle, s — scarf
+  const KINDS = [
+    { c: '#f6f3ff', d: '#c3bbdd', m: '#ffffff', s: '#e8384f' }, // hare
+    { c: '#ff8b2e', d: '#c9560e', m: '#fff2e2', s: '#2f7fe0' }, // fox
+    { c: '#63cf55', d: '#2f8f34', m: '#d9f7c4', s: '#ffd23f' }, // frog
+    { c: '#ff94bb', d: '#d85a8b', m: '#ffd3e2', s: '#7a4ae0' }, // piglet
+    { c: '#3f63c9', d: '#223a86', m: '#ffffff', s: '#ff7a3c' }, // penguin
+    { c: '#ffdd3a', d: '#dba00c', m: '#fff6bd', s: '#1fa98a' }, // chick
+    { c: '#9a5a32', d: '#653516', m: '#e4bd92', s: '#5fd0f0' }, // bear
+    { c: '#7c879b', d: '#475066', m: '#c9d0dc', s: '#20242f' }, // wolf
+    { c: '#e02f42', d: '#a01528', m: '#ffffff', s: '#ffffff' }, // Father Frost
+  ];
+
+  let best = +store.get('horovod-best', 0) || 0, bestGuests = +store.get('horovod-best-guests', 0) || 0;
+  let runs = {}; try { runs = JSON.parse(store.get('horovod-runs', '{}')) || {}; } catch { runs = {}; }
+  let muted = store.get('horovod-muted', '0') === '1';
+  FX.muted = () => muted || state === 'start';
+  let W = 0, H = 0, dpr = 1, cx = 0, cy = 0, rx = 100, ry = 60, S = 40, bg = null, B = {};
+  // ring: { k kind, a angle, t age }, in the order of the angles; off — the angle of ring[0] when everybody has settled
+  let state = 'start', time = 0, ring = [], off = 0, dir = 1, spin = 0.3, cur = 0, next = [], run = null, pend = null, wait = 0, song = 1, made = 0, score = 0, guests = 0, jokers = 1, groups = 0, streak = 0, bestChain = 0, moves = 0, turnIn = 8, told = {}, joker = false, inT = 1, swapT = 1, lit = 0;
+  let leave = [], pops = [], parts = [], msg = null, overT = 0, shake = 0, beat = 0;
+
+  // ——— Sound: the dance goes to "В лесу родилась ёлочка" (Леонид Бекман, 1903) ———
+  let ac = null;
+  function unlockAudio() { try { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+  function tone(f, d, type = 'triangle', v = 0.05, sl = 1, delay = 0) {
+    if (muted || !ac || state === 'start') return;
+    const t = ac.currentTime + delay, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d);
+    gn.gain.setValueAtTime(v, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d); o.connect(gn).connect(ac.destination); o.start(t); o.stop(t + d + 0.02);
+  }
+  const semi = (s) => 261.6 * Math.pow(2, s / 12);
+  const sfx = {
+    run: () => tone(420, 0.16, 'sine', 0.05, 1.7),
+    join: () => { tone(230, 0.09, 'sine', 0.09, 0.6); tone(1200, 0.04, 'triangle', 0.02); },
+    group: (c) => [0, 4, 7, 12].forEach((s, i) => { tone(semi(12 + s + c * 2), 0.26, 'triangle', 0.06, 1, i * 0.06); tone(semi(24 + s + c * 2), 0.14, 'sine', 0.025, 1, i * 0.06); }),
+    swap: () => { tone(560, 0.06, 'triangle', 0.035); tone(760, 0.07, 'triangle', 0.035, 1, 0.06); },
+    no: () => tone(150, 0.14, 'square', 0.025, 0.8),
+    turn: () => { tone(880, 0.12, 'sine', 0.05); tone(660, 0.16, 'sine', 0.05, 1, 0.12); },
+    wolf: () => tone(300, 0.5, 'sawtooth', 0.02, 1.6),
+    warn: () => { tone(740, 0.08, 'square', 0.02); tone(740, 0.08, 'square', 0.02, 1, 0.14); },
+    song: () => [0, 4, 7, 12, 7, 12, 16].forEach((s, i) => tone(semi(12 + s), 0.28, 'triangle', 0.05, 1, 0.3 + i * 0.1)),
+    over: () => [7, 4, 0, -5].forEach((s, i) => tone(semi(s + 7), 0.26, 'triangle', 0.05, 1, i * 0.14)),
+  };
+  const TUNE = [[7, 1], [16, 1], [16, 1], [14, 1], [16, 1], [12, 1], [7, 1], [7, 1], [7, 1], [16, 1], [16, 1], [17, 1], [14, 1], [19, 3], [19, 1], [9, 1], [9, 1], [17, 1], [17, 1], [16, 1], [14, 1], [12, 1], [7, 1], [16, 1], [16, 1], [14, 1], [16, 1], [12, 3]];
+  let note = 0, noteLeft = 0;
+  const tempo = () => Math.max(0.24, 0.36 - song * 0.012);
+  function music(dt) {
+    noteLeft -= dt; if (noteLeft > 0) return;
+    const [s, n] = TUNE[note++ % TUNE.length], d = tempo() * n; noteLeft = Math.max(0, noteLeft + d);
+    tone(semi(s), d * 1.1, 'triangle', 0.026); tone(semi(s + 12), d * 0.5, 'sine', 0.008); if (note % 2) tone(semi([0, 0, 7, 5][(note >> 2) % 4] - 12), 0.2, 'sine', 0.035, 0.9);
+  }
+  function say(text, color, sub, d = 2.6) { msg = { text, color, sub, t: 0, d }; }
+  const pop = (x, y, text, c, delay = 0, s = 22) => pops.push({ x, y, text, c, t: -delay, s });
+  const spark = (x, y, n, c) => { for (let k = 0; k < n; k++) { const a = rnd(0, TAU), v = rnd(60, 280); parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 90, t: 0, life: rnd(0.5, 1.1), c: Array.isArray(c) ? pick(c) : c, s: rnd(2, 5) }); } };
+
+  // ——— The rules ———
+  const kindsOn = (s) => s <= 1 ? 4 : s <= 3 ? 5 : s <= 5 ? 6 : 7;
+  const goalOf = (s) => Math.min(10, 4 + s);
+  const speedOf = (s) => Math.min(1.35, 0.32 + s * 0.08);
+  const patience = () => Math.max(2.4, 9 - song * 0.7);
+  const wolves = () => ring.filter((m) => m.k === WOLF).length + next.filter((k) => k === WOLF).length;
+  function draw1() {
+    if (song >= 3 && wolves() < 2 && Math.random() < Math.min(0.16, 0.05 + song * 0.012)) return WOLF;
+    // mostly those who already have friends in the circle
+    const have = ring.map((m) => m.k).filter((k) => k < WOLF); return have.length && Math.random() < 0.35 ? pick(have) : Math.floor(rnd(0, kindsOn(song)));
+  }
+  function fill(n) {
+    ring = []; for (let i = 0; i < n; i++) { let k; do { k = Math.floor(rnd(0, kindsOn(song))); } while (i > 0 && ring[i - 1].k === k || i === n - 1 && ring[0].k === k); ring.push({ k, a: 0, t: 0 }); }
+    off = F + Math.PI / n; ring.forEach((m, i) => { m.a = off + i * TAU / n; });
+  }
+  function reset() {
+    state = 'play'; time = 0; song = 1; made = 0; score = 0; guests = 0; jokers = 1; groups = 0; streak = 0; bestChain = 0; moves = 0; turnIn = 9; told = {}; joker = false; run = null; pend = null; wait = 0; leave = []; pops = []; parts = []; dir = 1; spin = speedOf(1); note = 0; noteLeft = 0; overT = 0; shake = 0; inT = 0; lit = 0;
+    fill(6); cur = pick(ring).k; next = [draw1(), draw1()]; say('Песня 1', '#ffffff', 'нажми, когда мимо едет нужный промежуток', 4);
+  }
+  // the circle as seen from the front: who is first behind the angle F after dt seconds
+  function gapAt(dt = 0) {
+    if (!ring.length) return null; let s = 0, m = 9; ring.forEach((q, i) => { const r = mod(q.a + dir * spin * dt - F); if (r < m) { m = r; s = i; } });
+    return { r: s, l: (s - 1 + ring.length) % ring.length };
+  }
+  const settle = () => { const n = ring.length; if (!n) return; let s = 0; ring.forEach((m, i) => { s += m.a - i * TAU / n; }); off = s / n; };
+  // everybody of one kind who stands together around place i
+  function groupAt(i) {
+    const n = ring.length, k = ring[i].k, out = [i]; if (k >= WOLF) return out;
+    let a = i, b = i; while (out.length < n && ring[(a - 1 + n) % n].k === k) { a = (a - 1 + n) % n; out.unshift(a); } while (out.length < n && ring[(b + 1) % n].k === k) { b = (b + 1) % n; out.push(b); }
+    return out;
+  }
+  // what the newcomer would do in the gap that comes next: how many would leave with presents
+  function preview(gp, k) {
+    if (!gp) return 0; const { l, r } = gp, A = groupAt(l), C = groupAt(r);
+    if (k === FROST) return new Set([...(ring[l].k < WOLF ? A : [l]), ...(ring[r].k < WOLF ? C : [r])]).size;
+    if (k === WOLF) return 0; const s = new Set(); if (ring[l].k === k) A.forEach((i) => s.add(i)); if (ring[r].k === k) C.forEach((i) => s.add(i)); return s.size >= 2 ? s.size + 1 : 0;
+  }
+  const hand = () => (joker ? FROST : cur);
+  function go() { if (state !== 'play' || run || pend) return false; run = { k: hand(), t: 0 }; sfx.run(); return true; }
+  function swap() { if (state !== 'play' || run || pend) return false; if (joker) { joker = false; sfx.swap(); return true; } [cur, next[0]] = [next[0], cur]; swapT = 0; sfx.swap(); return true; }
+  function toggleJoker() { if (state !== 'play' || run || pend) return; if (!jokers) { sfx.no(); say('Дед Мороз отдыхает', '#ff9aa6', 'придёт после каждой пятой тройки', 1.8); return; } joker = !joker; swapT = 0; sfx.swap(); }
+  function land() {
+    const k = run.k, gp = gapAt(); run = null; moves++; wait = 0; inT = 0;
+    const me = { k, a: F, t: 0 };
+    if (gp) { const o = []; for (let i = 0; i < ring.length; i++) { const m = ring[(gp.r + i) % ring.length]; m.a = F + mod(m.a - F); o.push(m); } ring = [me, ...o]; } else ring = [me];
+    off = F; sfx.join(); lit = 1;
+    if (k === FROST) { jokers--; joker = false; } else { cur = next.shift(); next.push(draw1()); }
+    let set = null;
+    if (k === FROST) { const n = ring.length, s = new Set([0]); if (n > 1) for (const i of [1, n - 1]) (ring[i].k < WOLF ? groupAt(i) : [i]).forEach((j) => s.add(j)); set = [...s]; }
+    else { const q = groupAt(0); if (q.length >= 3) set = q; }
+    if (set) { pend = { set: set.map((i) => ring[i]), t: 0.24, chain: 1 }; }
+    else { streak = 0; if (k === WOLF) sfx.wolf(); tight(); }
+    if (--turnIn <= 0 && song >= 2) { turnIn = Math.floor(rnd(6, 11)); dir = -dir; sfx.turn(); if (!told.turn) { told.turn = 1; say('Кружим в другую сторону!', '#8fd8ff', null, 2); } else pop(cx, cy - ry * 0.2, dir > 0 ? '↺' : '↻', '#8fd8ff', 0, 54); }
+    return true;
+  }
+  function tight() {
+    const n = ring.length; if (n >= MAX) { state = 'stop'; overT = 0; shake = 1; joker = false; sfx.over(); setTimeout(end, 1700); return; }
+    if (n >= MAX - 3) { sfx.warn(); say('Тесно!', '#ff9aa6', n === MAX - 1 ? 'ещё один — и круг порвётся' : 'собирай тройки', 1.6); }
+  }
+  function burst() {
+    const { set, chain } = pend, n0 = ring.length, gone = new Set(set), frost = set.some((m) => m.k === FROST);
+    // a wolf next to a happy company runs away
+    let scared = 0; ring.forEach((m, i) => { if (m.k === WOLF && !gone.has(m) && (gone.has(ring[(i + 1) % n0]) || gone.has(ring[(i - 1 + n0) % n0]))) { gone.add(m); scared++; } });
+    const idx = ring.findIndex((m, i) => !gone.has(m) && gone.has(ring[(i - 1 + n0) % n0])), seamR = idx >= 0 ? ring[idx] : null;
+    let l = idx; if (idx >= 0) do { l = (l - 1 + n0) % n0; } while (gone.has(ring[l])); const seamL = idx >= 0 ? ring[l] : null;
+    const num = set.filter((m) => m.k < WOLF).length, own = set.filter((m) => m.k === WOLF).length + scared;
+    let sx = 0, sy = 0; for (const m of gone) { const [x, y] = spot(m.a); sx += x; sy += y; leave.push({ k: m.k, x, y, t: -Math.random() * 0.12, vx: (x - cx) / rx * 190 + rnd(-30, 30), gift: m.k < WOLF, wolf: m.k === WOLF }); } sx /= gone.size; sy /= gone.size;
+    // keep the order of the angles when the circle closes
+    if (idx >= 0) { const o = [], b = seamR.a; for (let i = 0; i < n0; i++) { const m = ring[(idx + i) % n0]; if (gone.has(m)) continue; m.a = b + mod(m.a - b); o.push(m); } ring = o; } else ring = []; settle();
+    if (chain === 1) streak++; const c = Math.min(5, chain), big = Math.max(0, num - 3);
+    const p = (10 * num + 15 * big) * c + (num ? Math.min(5, streak - 1) * 10 : 0) + Math.min(2, own) * 30; score += p; guests += num; made++; groups++; bestChain = Math.max(bestChain, chain);
+    sfx.group(chain + Math.min(3, streak)); spark(sx, sy - S * 0.5, 26 + chain * 10, [KINDS[set[0].k].c, '#ffd45e', '#ffffff']); pop(sx, sy - S * 1.15, `+${p}`, '#ffe27a', 0, 24 + chain * 4); lit = 1;
+    if (chain > 1) say(`Цепочка ×${c}!`, '#ffd45e', null, 1.5); else if (num > 4) say(['Пятеро сразу!', 'Шестеро сразу!', 'Целая толпа!'][Math.min(2, num - 5)], '#ffd45e', null, 1.5); else if (scared) say('Волк убежал!', '#5df2a5', null, 1.4); else if (streak === 3 || streak === 6) say('Как по нотам!', '#ffd45e', `троек подряд: ${streak}`, 1.6);
+    if (groups % 5 === 0 && jokers < 3) { jokers++; pop(B.frost[0], B.frost[1] - B.frost[2], '+1', '#ffffff', 0.2); if (!told.frost && !frost) { told.frost = 1; say('Дед Мороз пришёл!', '#ffb3bc', 'нажми на него: заберёт обоих соседей', 3); } }
+    if (!ring.length) { score += 200; pop(cx, cy - ry * 0.3, '+200', '#5df2a5', 0.3, 34); say('Весь круг с подарками!', '#5df2a5', '+200', 2.2); FX.confetti(60); fill(5); ring.forEach((m) => { m.t = -0.35; }); pend = null; }
+    else if (seamL && seamR && seamL !== seamR && seamL.k === seamR.k && groupAt(ring.indexOf(seamR)).length >= 3) pend = { set: groupAt(ring.indexOf(seamR)).map((i) => ring[i]), t: 0.46, chain: chain + 1 };
+    else pend = null;
+    if (made >= goalOf(song)) nextSong();
+  }
+  // with every new song somebody joins the circle without asking
+  function guestIn() {
+    const n = ring.length; if (n < 2 || n > MAX - 4) return; const i = Math.floor(rnd(0, n)), l = ring[i], q = ring[(i + 1) % n], ks = []; for (let k = 0; k < kindsOn(song); k++) if (k !== l.k && k !== q.k) ks.push(k);
+    // a pair that is about to leave must stay together
+    if (pend && pend.set.includes(l) && pend.set.includes(q)) return; const a = l.a + mod(q.a - l.a) / 2; ring.splice(i + 1, 0, { k: pick(ks), a, t: 0 }); settle(); const [x, y] = spot(a); spark(x, y, 12, '#ffffff');
+  }
+  function nextSong() {
+    const b = 50 * Math.min(10, song), had = kindsOn(song); song++; made = 0; score += b; spin = speedOf(song); sfx.song(); FX.confetti(50); note = 0; for (let k = 0; k < (song > 3 ? 3 : 2); k++) guestIn();
+    const sub = song === 2 ? 'теперь круг меняет направление' : song === 3 ? 'к ёлке крадётся волк: собери тройку рядом с ним' : kindsOn(song) > had ? 'пришли новые гости' : `за прошлую песню +${b}`; say(`Песня ${song}`, '#ffffff', sub, 3.4);
+  }
+  function update(dt) {
+    time += dt; if (msg) msg.t += dt; shake = Math.max(0, shake - dt * 1.4); inT = Math.min(1, inT + dt * 4); swapT = Math.min(1, swapT + dt * 6); lit = Math.max(0, lit - dt * 1.5);
+    const live = state === 'play'; beat += dt / tempo();
+    if (live) music(dt); if (state === 'stop' || state === 'over') overT += dt;
+    if (live || state === 'start') {
+      const sp = dir * spin * dt, n = ring.length; off += sp; const e = 1 - Math.exp(-dt * 8); ring.forEach((m, i) => { m.a += sp; m.a += (off + i * TAU / n - m.a) * e; m.t += dt; });
+    }
+    if (live) {
+      if (run && (run.t += dt) >= RUN) land();
+      else if (pend) { if ((pend.t -= dt) <= 0) burst(); }
+      else if (!run && (wait += dt) >= patience()) { if (!told.hurry) { told.hurry = 1; say('Гость не дождался!', '#ffd98a', 'он побежал сам — поторапливайся', 2.2); } go(); }
+    }
+    for (const l of leave) l.t += dt; leave = leave.filter((l) => l.t < 1.5);
+    for (const p of pops) p.t += dt; pops = pops.filter((p) => p.t < 1.2);
+    for (const p of parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 420 * dt; } parts = parts.filter((p) => p.t < p.life);
+  }
+  function end() {
+    if (state !== 'stop') return; state = 'over';
+    const res = { new_score: score, new_guests: guests }, record = score > best;
+    if (record) { best = score; store.set('horovod-best', best); runs.score = res; setTimeout(() => FX.record(), 400); }
+    if (guests > bestGuests) { bestGuests = guests; store.set('horovod-best-guests', bestGuests); runs.guests = res; }
+    store.set('horovod-runs', JSON.stringify(runs)); lb.submit(res);
+    $('final').textContent = score; $('overText').innerHTML = (record ? '<span class="new">Новый рекорд!</span> ' : '') + pointsWord(score);
+    $('guestsOver').textContent = guests; $('songsOver').textContent = song; $('chainOver').textContent = bestChain; showBests(); setTimeout(() => { if (state === 'over') $('over').hidden = false; }, 200);
+  }
+
+  // ——— Drawing ———
+  const spot = (a, r = 1) => [cx + Math.cos(a) * rx * r, cy + Math.sin(a) * ry * r];
+  const depth = (a) => 0.9 + Math.sin(a) * 0.12;
+  function rr(c, x, y, w, h, r) { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth || 800; H = innerHeight || 600; cv.width = W * dpr; cv.height = H * dpr;
+    // from top to bottom: the score, the far dancers, the circle, the near dancers, the newcomer
+    const top = W < 560 ? 138 : H < 520 ? 44 : 78, room = H - top - (H < 520 ? 14 : 26); rx = Math.min(W / 2 / 1.24, room / 2.25, 370); S = rx * 0.43; ry = clamp((room - S * 2.35) / 2, rx * 0.55, rx * (W < 560 ? 0.95 : 0.8));
+    cx = W / 2; const used = S * 2.35 + ry * 2; cy = top + (room - used) / 2 + S + ry;
+    const y = cy + ry + S * 1.33, r = clamp(S * 0.42, 24, 40), side = Math.min(W / 2 - r - 10, S * 1.15 + r * 2.4); B = { me: [cx, y], next: [cx + side - r * 0.15, y - S * 0.3], swap: [cx + side * 0.52, y - S * 0.32, r * 0.62], frost: [cx - side, y - S * 0.3, r], r };
+    paintBack();
+  }
+  function fir(c, x, y, h, col, snow) { for (let k = 0; k < 4; k++) { const w = h * (0.34 - k * 0.065), t = y - h * (0.1 + k * 0.2); c.fillStyle = col; c.beginPath(); c.moveTo(x - w, t); c.quadraticCurveTo(x, t + h * 0.05, x + w, t); c.lineTo(x, t - h * 0.34); c.fill(); c.fillStyle = snow; c.beginPath(); c.moveTo(x - w * 0.42, t - h * 0.2); c.quadraticCurveTo(x - w * 0.15, t - h * 0.13, x, t - h * 0.19); c.quadraticCurveTo(x + w * 0.2, t - h * 0.13, x + w * 0.42, t - h * 0.2); c.lineTo(x, t - h * 0.34); c.fill(); } }
+  // the snowy square: sky, houses with lit windows, firs, the trodden ring round the tree
+  function paintBack() {
+    bg = document.createElement('canvas'); bg.width = W * dpr; bg.height = H * dpr; const c = bg.getContext('2d'); c.scale(dpr, dpr); const hz = Math.max(70, cy - ry - S * 0.55);
+    let q = c.createLinearGradient(0, 0, 0, hz + 20); q.addColorStop(0, '#120f36'); q.addColorStop(0.6, '#3a2a78'); q.addColorStop(1, '#a0589c'); c.fillStyle = q; c.fillRect(0, 0, W, hz + 40);
+    c.fillStyle = '#fff'; for (let i = 0; i < 70; i++) { c.globalAlpha = 0.25 + hash(i) * 0.6; c.beginPath(); c.arc(hash(i * 3) * W, hash(i * 7) * hz * 0.8, 0.6 + hash(i * 5) * 1.1, 0, TAU); c.fill(); } c.globalAlpha = 1;
+    c.fillStyle = '#fff3cf'; c.beginPath(); W < 560 ? c.arc(W * 0.12, 84, 15, 0, TAU) : c.arc(W * 0.8, Math.max(34, hz * 0.3), clamp(hz * 0.13, 14, 34), 0, TAU); c.fill();
+    const u = clamp(hz * 0.42, 60, 150), n = Math.ceil(W / (u * 0.86)) + 1;
+    for (let i = 0; i < n; i++) {
+      const x = i * u * 0.86 + (W - (n - 1) * u * 0.86) / 2, w = u * (0.66 + hash(i * 11) * 0.16), h = u * (0.55 + hash(i * 13) * 0.45), y = hz + 8; c.fillStyle = ['#5b3a72', '#4a3f86', '#6d3b62', '#3e4a82'][i % 4]; c.fillRect(x - w / 2, y - h, w, h);
+      c.fillStyle = '#e9e4ff'; c.beginPath(); c.moveTo(x - w * 0.6, y - h + 2); c.lineTo(x, y - h - w * 0.5); c.lineTo(x + w * 0.6, y - h + 2); c.quadraticCurveTo(x, y - h + 9, x - w * 0.6, y - h + 2); c.fill();
+      for (const a of [-1, 1]) for (let k = 0; k < Math.floor(h / (u * 0.36)); k++) { const wx = x + a * w * 0.22 - w * 0.1, wy = y - h + u * (0.12 + k * 0.34); c.fillStyle = hash(i * 5 + k * 3 + a) > 0.25 ? '#ffcf6e' : '#2a2352'; c.fillRect(wx, wy, w * 0.2, u * 0.18); c.strokeStyle = '#e9e4ff'; c.lineWidth = 1.5; c.strokeRect(wx, wy, w * 0.2, u * 0.18); }
+    }
+    q = c.createLinearGradient(0, hz, 0, H); q.addColorStop(0, '#b9a9e6'); q.addColorStop(0.35, '#d8d2f6'); q.addColorStop(1, '#a9b4ea'); c.fillStyle = q; c.beginPath(); c.moveTo(0, hz + 8); for (let x = 0; x <= W + 20; x += 20) c.lineTo(x, hz + Math.sin(x * 0.02) * 5); c.lineTo(W, H); c.lineTo(0, H); c.fill();
+    for (const [x, y, h] of [[0.03, 0.12, 0.9], [0.13, 0.02, 0.65], [0.97, 0.12, 0.9], [0.88, 0.02, 0.65], [-0.01, 0.5, 1.2], [1.01, 0.5, 1.2]]) { const px = W * x, py = hz + (H - hz) * y + 14; if (Math.abs(px - cx) < rx * 1.2 + S * 0.3) continue; c.fillStyle = '#5a58a030'; c.beginPath(); c.ellipse(px, py, u * h * 0.5, u * h * 0.12, 0, 0, TAU); c.fill(); fir(c, px, py, u * h * 1.35, '#27566e', '#eef0ff'); }
+    // the light of the tree on the snow and the trodden path
+    c.save(); c.translate(cx, cy); c.scale(1, ry / rx); q = c.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx * 1.35); q.addColorStop(0, '#ffe9a8'); q.addColorStop(0.5, '#ffdfae90'); q.addColorStop(1, '#ffdfae00'); c.fillStyle = q; c.beginPath(); c.arc(0, 0, rx * 1.35, 0, TAU); c.fill();
+    c.strokeStyle = '#8f8fce55'; c.lineWidth = S * 0.62; c.beginPath(); c.arc(0, 0, rx, 0, TAU); c.stroke(); c.strokeStyle = '#ffffff70'; c.lineWidth = 3; for (const r of [rx - S * 0.33, rx + S * 0.33]) { c.beginPath(); c.arc(0, 0, r, 0, TAU); c.stroke(); }
+    c.fillStyle = '#7a7cc060'; for (let i = 0; i < 90; i++) { const a = i / 90 * TAU, r = rx + (i % 2 ? 1 : -1) * S * 0.12; c.beginPath(); c.ellipse(Math.cos(a) * r, Math.sin(a) * r, 5, 2.6, a + F, 0, TAU); c.fill(); }
+    c.restore();
+    c.fillStyle = '#8f8fce45'; for (let i = 0; i < 5; i++) { c.beginPath(); c.ellipse(cx + (i % 2 ? 4 : -4), lerp(cy + ry + S * 0.5, B.me[1], i / 4), 6, 3, 0, 0, TAU); c.fill(); }
+  }
+  const BULB = ['#ff5a6e', '#ffd23f', '#5df2a5', '#6fb7ff', '#d08bff', '#ff9d4a'];
+  // the tree: its garland lights up with every company that gets the presents
+  function tree() {
+    const h = ry + S * 0.42, w = Math.min(rx * 0.44, h * 0.46), x = cx, y = cy + S * 0.08, sway = Math.sin(time * 0.8) * 0.012, share = state === 'start' ? 1 : clamp((made + (song > 1 && made === 0 && msg && msg.t < 1.6 ? goalOf(song) : 0)) / goalOf(song), 0, 1);
+    g.save(); g.translate(x, y); g.fillStyle = '#6d6bb045'; g.beginPath(); g.ellipse(0, 0, w * 1.12, w * 0.4, 0, 0, TAU); g.fill();
+    g.fillStyle = '#6b4024'; g.fillRect(-w * 0.09, -h * 0.13, w * 0.18, h * 0.14);
+    for (const [a, c1, c2] of [[-0.55, '#ff5a6e', '#ffd23f'], [0.5, '#6fb7ff', '#ffffff'], [0.1, '#5df2a5', '#e8384f']]) { const b = w * 0.32; g.fillStyle = c1; g.fillRect(a * w - b / 2, -b * 0.62, b, b * 0.8); g.fillStyle = c2; g.fillRect(a * w - b * 0.08, -b * 0.62, b * 0.16, b * 0.8); g.fillRect(a * w - b / 2, -b * 0.3, b, b * 0.13); }
+    g.rotate(sway); const T = 5, bulbs = [];
+    for (let k = 0; k < T; k++) {
+      const u = k / T, bw = w * (1 - u * 0.78), t = -h * (0.1 + u * 0.72), th = h * 0.3, q = g.createLinearGradient(-bw, 0, bw, 0); q.addColorStop(0, '#1d7a55'); q.addColorStop(0.45, '#34a56c'); q.addColorStop(1, '#12543f'); g.fillStyle = q;
+      g.beginPath(); g.moveTo(0, t - th); g.quadraticCurveTo(-bw * 0.35, t - th * 0.4, -bw, t); const m = 7; for (let i = 0; i < m; i++) { const a = -bw + (i + 0.5) / m * bw * 2, b = -bw + (i + 1) / m * bw * 2; g.quadraticCurveTo(a, t + h * 0.055, b, t + (i === m - 1 ? 0 : h * 0.012 * (1 - Math.abs(b / bw)))); } g.quadraticCurveTo(bw * 0.35, t - th * 0.4, 0, t - th); g.fill();
+      g.fillStyle = '#0c3c3050'; g.beginPath(); g.moveTo(-bw * 0.95, t); g.quadraticCurveTo(0, t + h * 0.09, bw * 0.95, t); g.quadraticCurveTo(0, t - h * 0.02, -bw * 0.95, t); g.fill();
+      const nb = 6 - k; for (let i = 0; i < nb; i++) { const v = nb === 1 ? 0 : i / (nb - 1) * 2 - 1; bulbs.push([v * bw * 0.8, t - h * 0.035 + (1 - v * v) * h * 0.035, bulbs.length]); }
+    }
+    const lim = Math.round(bulbs.length * share);
+    for (const [bx, by, i] of bulbs) { const on = i < lim, c = BULB[i % 6], r = w * 0.052; if (on) { g.globalAlpha = 0.35 + 0.3 * Math.sin(time * 4 + i * 1.9) + lit * 0.3; g.fillStyle = c; g.beginPath(); g.arc(bx, by, r * 2.5, 0, TAU); g.fill(); g.globalAlpha = 1; } g.fillStyle = on ? c : '#0d3f36'; g.beginPath(); g.arc(bx, by, r, 0, TAU); g.fill(); if (on) { g.fillStyle = '#ffffffc0'; g.beginPath(); g.arc(bx - r * 0.3, by - r * 0.3, r * 0.32, 0, TAU); g.fill(); } }
+    g.translate(0, -h * 1.12); g.rotate(Math.sin(time) * 0.1); const R = w * 0.2 * (1 + lit * 0.25); g.fillStyle = '#fff2a050'; g.beginPath(); g.arc(0, 0, R * 1.8, 0, TAU); g.fill(); g.fillStyle = '#e8384f'; g.beginPath(); for (let i = 0; i < 10; i++) { const a = -F + i * Math.PI / 5, d = i % 2 ? R * 0.45 : R; g.lineTo(Math.cos(a) * d, Math.sin(a) * d); } g.closePath(); g.fill(); g.strokeStyle = '#ffd23f'; g.lineWidth = Math.max(1.5, R * 0.14); g.lineJoin = 'round'; g.stroke(); g.restore();
+  }
+  // a dancer with the feet at x, y; o.l and o.r — where the hands are
+  function dancer(k, x, y, s, o = {}) {
+    const q = KINDS[k], c = g, ink = '#251a33', E = (a, b, r1, r2, col, rot = 0) => { c.fillStyle = col; c.beginPath(); c.ellipse(a, b, r1, r2, rot, 0, TAU); c.fill(); }, tri = (a, b, w, h, col, rot) => { c.save(); c.translate(a, b); c.rotate(rot); c.fillStyle = col; c.beginPath(); c.moveTo(-w, h * 0.25); c.quadraticCurveTo(-w * 0.4, -h * 0.7, 0, -h); c.quadraticCurveTo(w * 0.4, -h * 0.7, w, h * 0.25); c.fill(); c.restore(); };
+    c.save(); c.translate(x, y); if (o.rot) c.rotate(o.rot); c.scale(s, s); const hop = o.hop || 0;
+    if (!o.air) E(0, 0, 0.27, 0.075, '#4a478a50'); c.translate(0, -hop);
+    // arms go first, so that the body covers the shoulders
+    c.lineCap = 'round'; c.strokeStyle = k === FROST ? q.c : q.d; c.lineWidth = 0.105; for (const [i, p] of [[-1, o.l], [1, o.r]]) { const e = p ? [(p[0] - x) / s, (p[1] - y) / s + hop] : [i * 0.4, -0.52 - (o.wave ? Math.abs(Math.sin(time * 7 + i)) * 0.28 : 0) + 0.18 * (o.wave ? 0 : 1)]; c.beginPath(); c.moveTo(i * 0.16, -0.36); c.quadraticCurveTo((i * 0.16 + e[0]) / 2, (-0.36 + e[1]) / 2 + 0.05, e[0], e[1]); c.stroke(); E(e[0], e[1], 0.062, 0.062, k === FROST ? '#2f7fe0' : q.c); }
+    const step = Math.sin(o.step || 0) * 0.05; for (const i of [-1, 1]) E(i * 0.11, -0.03 - Math.max(0, i * step), 0.105, 0.06, k === 4 || k === 5 ? '#ff9d2e' : k === FROST ? '#3a2a3a' : q.d);
+    if (k === 1 || k === WOLF) { E(0.27, -0.2, 0.17, 0.085, q.d, -0.7); E(0.35, -0.29, 0.07, 0.05, q.m, -0.7); }
+    E(0, -0.27, 0.225, 0.25, q.d); E(-0.012, -0.28, 0.21, 0.24, q.c); if (k !== FROST) E(0, -0.23, 0.135, 0.17, q.m); else { c.fillStyle = '#fff'; c.fillRect(-0.035, -0.5, 0.07, 0.44); E(0, -0.07, 0.2, 0.045, '#fff'); }
+    // ears behind the head
+    if (k === 0) for (const i of [-1, 1]) { E(i * 0.095, -0.96, 0.062, 0.2, q.c, i * 0.14); E(i * 0.095, -0.95, 0.03, 0.14, '#ffb0c4', i * 0.14); }
+    if (k === 1 || k === WOLF) for (const i of [-1, 1]) { tri(i * 0.17, -0.8, 0.095, 0.24, q.c, i * 0.3); tri(i * 0.165, -0.8, 0.05, 0.14, k === 1 ? '#5a2a14' : '#2b3040', i * 0.3); }
+    if (k === 6) for (const i of [-1, 1]) { E(i * 0.19, -0.81, 0.085, 0.085, q.c); E(i * 0.19, -0.81, 0.045, 0.045, q.m); }
+    if (k === 3) for (const i of [-1, 1]) tri(i * 0.18, -0.79, 0.09, 0.17, q.d, i * 0.75);
+    if (k === 2) for (const i of [-1, 1]) { E(i * 0.13, -0.82, 0.092, 0.092, q.c); E(i * 0.13, -0.83, 0.066, 0.068, '#ffffff'); }
+    E(0, -0.62, 0.25, 0.22, q.d); E(-0.01, -0.63, 0.24, 0.215, q.c);
+    if (k === 5) { c.strokeStyle = q.d; c.lineWidth = 0.035; for (const i of [-1, 0, 1]) { c.beginPath(); c.moveTo(0, -0.83); c.quadraticCurveTo(i * 0.03, -0.9, i * 0.08, -0.94 + Math.abs(i) * 0.03); c.stroke(); } }
+    if (k === 4) { E(-0.085, -0.63, 0.12, 0.13, '#fff'); E(0.085, -0.63, 0.12, 0.13, '#fff'); E(0, -0.55, 0.15, 0.09, '#fff'); }
+    if (k === 1) for (const i of [-1, 1]) E(i * 0.13, -0.56, 0.11, 0.09, q.m, i * 0.4);
+    if (k === FROST) { E(0, -0.6, 0.18, 0.16, '#ffd9bd'); E(0, -0.45, 0.2, 0.2, '#fff'); E(-0.07, -0.56, 0.09, 0.045, '#fff', -0.3); E(0.07, -0.56, 0.09, 0.045, '#fff', 0.3); c.fillStyle = q.c; c.beginPath(); c.moveTo(-0.24, -0.72); c.quadraticCurveTo(-0.15, -1.05, 0.02, -1); c.quadraticCurveTo(0.2, -0.95, 0.24, -0.72); c.fill(); rr(c, -0.27, -0.78, 0.54, 0.1, 0.05); c.fillStyle = '#fff'; c.fill(); E(0.03, -1.01, 0.06, 0.06, '#fff'); }
+    // the face
+    const ey = k === 2 ? -0.83 : -0.65, ex = k === 2 ? 0.13 : 0.1, sad = o.sad, blink = (time * 0.4 + x * 0.013) % 1 > 0.965; for (const i of [-1, 1]) { if (blink) { c.strokeStyle = ink; c.lineWidth = 0.02; c.beginPath(); c.moveTo(i * ex - 0.03, ey); c.lineTo(i * ex + 0.03, ey); c.stroke(); } else { E(i * ex, ey, 0.034, 0.043, ink); E(i * ex + 0.011, ey - 0.015, 0.012, 0.013, '#fff'); } if (k !== WOLF && k !== FROST) E(i * 0.165, -0.565, 0.036, 0.024, '#ff6f8f70'); if (k === WOLF) { c.strokeStyle = ink; c.lineWidth = 0.028; c.beginPath(); c.moveTo(i * 0.16, -0.745); c.lineTo(i * 0.055, -0.7); c.stroke(); } }
+    c.strokeStyle = ink; c.lineWidth = 0.018;
+    if (k === 4 || k === 5) { c.fillStyle = '#ff9d2e'; c.beginPath(); c.moveTo(-0.055, -0.59); c.quadraticCurveTo(0, -0.63, 0.055, -0.59); c.lineTo(0, -0.52); c.fill(); }
+    else if (k === 3) { E(0, -0.575, 0.08, 0.058, q.d); for (const i of [-1, 1]) E(i * 0.03, -0.575, 0.014, 0.02, '#8a2a50'); }
+    else if (k === 2) { c.lineWidth = 0.022; c.beginPath(); c.arc(0, sad ? -0.48 : -0.64, 0.12, sad ? Math.PI + 0.5 : 0.35, sad ? TAU - 0.5 : Math.PI - 0.35); c.stroke(); }
+    else if (k !== FROST) { if (k !== 1) E(0, -0.56, 0.09, 0.065, q.m); E(0, -0.595, 0.032, 0.024, k === 0 ? '#ff7f9f' : ink); c.beginPath(); c.arc(0, sad ? -0.51 : -0.565, 0.035, sad ? Math.PI + 0.3 : 0.2, sad ? TAU - 0.3 : Math.PI - 0.2); c.stroke(); if (k === 0) { c.fillStyle = '#fff'; c.fillRect(-0.018, -0.535, 0.036, 0.035); } if (k === WOLF) { c.fillStyle = '#fff'; for (const i of [-1, 1]) { c.beginPath(); c.moveTo(i * 0.05 - 0.014, -0.545); c.lineTo(i * 0.05 + 0.014, -0.545); c.lineTo(i * 0.05, -0.505); c.fill(); } } }
+    else E(0, -0.575, 0.036, 0.03, '#ff8a80');
+    if (k !== FROST) { c.fillStyle = q.s; rr(c, -0.17, -0.475, 0.34, 0.085, 0.042); c.fill(); c.save(); c.translate(0.1, -0.42); c.rotate(-0.15 + Math.sin(time * 5 + x) * 0.08); rr(c, -0.04, 0, 0.08, 0.19, 0.03); c.fill(); c.restore(); }
+    if (o.gift) { const b = 0.2; c.fillStyle = BULB[k % 6 === 0 ? 3 : (k + 2) % 6]; rr(c, -b, -0.4, b * 2, b * 1.7, 0.03); c.fill(); c.fillStyle = '#fff'; c.fillRect(-0.03, -0.4, 0.06, b * 1.7); c.fillRect(-b, -0.27, b * 2, 0.05); for (const i of [-1, 1]) E(i * 0.06, -0.43, 0.065, 0.035, '#fff', i * 0.5); }
+    c.restore();
+  }
+  function button(p, label) { const [x, y, r] = p; g.fillStyle = '#1b1440d8'; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); g.strokeStyle = '#ffffff50'; g.lineWidth = 2; g.stroke(); if (label) { g.fillStyle = '#fff'; g.font = `800 ${r * 1.1}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, x, y + r * 0.04); } }
+  function badge([x, y, r], n) { g.fillStyle = '#5df2a5'; g.beginPath(); g.arc(x + r * 0.72, y - r * 0.68, r * 0.38, 0, TAU); g.fill(); g.fillStyle = '#12202a'; g.font = `800 ${r * 0.5}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), x + r * 0.72, y - r * 0.65); }
+  function text(t, x, y, s, c) { g.font = `800 ${s}px Manrope, system-ui`; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; g.lineWidth = Math.max(4, s * 0.24); g.strokeStyle = '#1a1238'; g.strokeText(t, x, y); g.fillStyle = c; g.fillText(t, x, y); }
+  function draw() {
+    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(bg, 0, 0); g.setTransform(dpr, 0, 0, dpr, shake ? Math.sin(time * 60) * shake * 8 * dpr : 0, 0);
+    const play = state === 'play', n = ring.length, fall = state === 'stop' || state === 'over', k = hand(), gp = play && !pend ? gapAt(run ? RUN - run.t : RUN) : null, win = gp ? preview(gp, k) : 0, bt = Math.abs(Math.sin(beat * Math.PI / 2));
+    // under the feet: who will take the newcomer by the hands
+    if (gp && n > 1) for (const i of [gp.l, gp.r]) { const m = ring[i], [x, y] = spot(m.a); g.strokeStyle = win ? '#2fe08c' : m.k === k ? '#ffd23f' : '#ffffff'; g.lineWidth = win ? 5 : 3; g.globalAlpha = win || m.k === k ? 0.95 : 0.6; g.beginPath(); g.ellipse(x, y, S * 0.36, S * 0.13, 0, 0, TAU); g.stroke(); g.globalAlpha = 1; }
+    if (gp && !run) { const u = (time * 1.6) % 1; for (let i = 0; i < 3; i++) { const v = (i + u) / 3, y = lerp(B.me[1] - S * 1.12, cy + ry + S * 0.14, v), w = S * 0.13; g.globalAlpha = Math.sin(v * Math.PI) * 0.9; g.strokeStyle = win ? '#1fc878' : '#6a5ac0'; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(cx - w, y + w * 0.6); g.lineTo(cx, y - w * 0.2); g.lineTo(cx + w, y + w * 0.6); g.stroke(); } g.globalAlpha = 1; }
+    const P = ring.map((m, i) => { const [x, y] = spot(m.a), age = clamp(m.t / 0.3, 0, 1); return { m, i, x, y, s: S * depth(m.a) * (m.t < 0 ? 0.001 : 1), hop: (0.02 + 0.075 * Math.abs(Math.sin(beat * Math.PI / 2 + (i % 2) * 0.35))) + Math.sin(age * Math.PI) * 0.12 }; });
+    const going = pend && pend.t < 0.24 ? new Set(pend.set) : null, order = P.slice().sort((a, b) => a.y - b.y); let drawn = false;
+    for (const p of order) {
+      if (!drawn && p.y > cy) { tree(); drawn = true; }
+      const f = (q) => { if (!q || q === p) return null; const dx = q.x - p.x, dy = q.y - p.y; return Math.hypot(dx, dy * rx / ry) < rx * 0.92 ? [p.x + dx / 2, p.y + dy / 2 - (p.s + q.s) / 2 * (0.36 + bt * 0.1)] : null; }, a = f(P[(p.i - 1 + n) % n]), b = n > 2 ? f(P[(p.i + 1) % n]) : null;
+      const [l, r] = !a || !b ? (a || b) && (a || b)[0] < p.x ? [a || b, null] : [null, a || b] : a[0] < b[0] ? [a, b] : [b, a];
+      if (going && going.has(p.m)) { g.fillStyle = '#fff6b0a0'; g.beginPath(); g.arc(p.x, p.y - p.s * 0.45, p.s * 0.62, 0, TAU); g.fill(); }
+      if (fall) { const u = clamp(overT * 2.6 - (p.i % 5) * 0.12, 0, 1), sd = Math.cos(p.m.a) >= 0 ? 1 : -1; dancer(p.m.k, p.x + sd * u * S * 0.16, p.y, p.s, { rot: sd * u * u * 1.35, sad: true, hop: Math.sin(u * Math.PI) * 0.25 }); }
+      else dancer(p.m.k, p.x, p.y, p.s, { l, r, hop: p.hop, step: beat * Math.PI + p.i, wave: n < 3 });
+    }
+    if (!drawn) tree();
+    // those who go home with presents
+    for (const l of leave) { const t = Math.max(0, l.t), u = t / 1.5; g.globalAlpha = clamp((1.5 - t) * 3, 0, 1); dancer(l.k, l.x + l.vx * t * (l.wolf ? 1.9 : 1.1), l.y - (l.wolf ? 0 : Math.sin(Math.min(1, u * 1.25) * Math.PI) * S * 1.5) + u * S * 0.4, S * (1 - u * 0.25), { gift: l.gift, air: !l.wolf, hop: l.wolf ? Math.abs(Math.sin(t * 16)) * 0.14 : 0, rot: l.wolf ? 0 : Math.sin(t * 7) * 0.16, step: t * 20 }); g.globalAlpha = 1; }
+    if (state !== 'start') hand2(play, k);
+    for (const p of parts) { g.globalAlpha = clamp(1 - p.t / p.life, 0, 1); g.fillStyle = p.c; g.beginPath(); g.arc(p.x, p.y, p.s, 0, TAU); g.fill(); } g.globalAlpha = 1;
+    g.fillStyle = '#ffffffd0'; for (let i = 0; i < 60; i++) { g.beginPath(); g.arc((hash(i) * W + Math.sin(time * 0.6 + i) * 18 + W) % W, (hash(i * 3) * H + time * (22 + i % 5 * 9)) % H, 1.1 + i % 4 * 0.6, 0, TAU); g.fill(); }
+    if (state !== 'start') hud();
+  }
+  // the newcomer, the next one and the helpers
+  function hand2(play, k) {
+    const [mx, my] = B.me, e = 1 - Math.pow(1 - inT, 3), sw = Math.sin(swapT * Math.PI);
+    if (run) { const u = run.t / RUN, v = u * u * (3 - 2 * u); dancer(run.k, mx, lerp(my, cy + ry, v), S * lerp(1.08, depth(F), v), { hop: Math.sin(u * Math.PI) * 0.5, wave: true, step: u * 14 }); }
+    else if (state === 'play') {
+      const u = wait / patience(); g.lineWidth = Math.max(4, S * 0.07); g.strokeStyle = '#1b144040'; g.beginPath(); g.ellipse(mx, my, S * 0.46, S * 0.16, 0, 0, TAU); g.stroke(); g.strokeStyle = u > 0.7 ? '#ff4a5e' : '#7b5cf0'; g.beginPath(); g.ellipse(mx, my, S * 0.46, S * 0.16, 0, -F, -F + TAU * (1 - u)); g.stroke();
+      dancer(k, lerp(B.next[0], mx, e), my, S * lerp(0.6, 1.08, e) * (1 - sw * 0.12), { wave: true, hop: u > 0.7 ? Math.abs(Math.sin(time * 14)) * 0.08 : Math.abs(Math.sin(beat * Math.PI / 2)) * 0.05 });
+    }
+    if (!play) return; const r = B.r; button([B.next[0], B.next[1], r]); dancer(joker ? cur : next[0], B.next[0], B.next[1] + r * 0.8, r * 1.72, { air: true }); if (!joker) { g.globalAlpha = 0.9; dancer(next[1], B.next[0] + r * 1.0, B.next[1] + r * 1.12, r * 0.95, { air: true }); g.globalAlpha = 1; } button(B.swap, '⇄');
+    g.globalAlpha = jokers ? 1 : 0.45; if (joker) { g.fillStyle = '#ffe27a'; g.beginPath(); g.arc(B.frost[0], B.frost[1], r + 5, 0, TAU); g.fill(); } button(B.frost); dancer(FROST, B.frost[0], B.frost[1] + r * 0.82, r * 1.68, { air: true }); badge(B.frost, jokers); g.globalAlpha = 1;
+  }
+  function hud() {
+    const low = H < 520, ty = W < 560 ? 86 : 38, n = ring.length, hot = n >= MAX - 3;
+    if (low) { text(String(score), W * 0.13, 84, 28, '#fff'); text(`Песня ${song} · 🎁 ${made}/${goalOf(song)}`, W * 0.13, 106, 13, '#ffe0ea'); text(`В кругу ${n}/${MAX}`, W * 0.13, 126, 13, hot ? '#ff8a96' : '#cfe4ff'); }
+    else { text(String(score), W / 2, ty, 30, '#fff'); text(`Песня ${song} · 🎁 ${made}/${goalOf(song)}`, W / 2 - 74, ty + 24, 14, '#ffe0ea'); text(`В кругу ${n}/${MAX}`, W / 2 + 74, ty + 24, 14, hot ? (Math.sin(time * 9) > 0 ? '#ff6a76' : '#ffd0d5') : '#cfe4ff'); }
+    for (const p of pops) if (p.t > 0) { const u = p.t / 1.2; g.globalAlpha = 1 - u * u; text(p.text, clamp(p.x, 40, W - 40), p.y - u * 36, p.s, p.c); } g.globalAlpha = 1;
+    if (msg && msg.t < msg.d) { g.globalAlpha = Math.min(1, (msg.d - msg.t) * 3, msg.t * 7); const y = H - B.me[1] > 74 ? B.me[1] + 44 : cy - ry * 0.28, f = Math.min(30, W / 15); text(msg.text, cx, y, f, msg.color); if (msg.sub) text(msg.sub, cx, y + 22, Math.min(15, W / 26), '#ffffff'); g.globalAlpha = 1; }
+  }
+  let last = performance.now();
+  function frame(now) { const dt = clamp((now - last) / 1000, 0, 0.05); last = now; if (!lb.isOpen()) update(dt); draw(); requestAnimationFrame(frame); }
+  function showBests() { $('bestStart').textContent = $('bestOver').textContent = best; $('guestsStart').textContent = $('guestsBest').textContent = bestGuests; }
+
+  const lb = FreasyLeaderboard({
+    key: 'horovod',
+    boards: [
+      { id: 'score', title: 'Очки', column: 'best_score', order: 'desc', note: 'Больше всего очков за один праздник.', format: (v) => `${v} ${pointsWord(v)}` },
+      { id: 'guests', title: 'Гости', column: 'best_guests', order: 'desc', note: 'Больше всего гостей ушло с подарками за один праздник.', format: (v) => `${v} ${guestWord(v)}` },
+    ],
+    bests: () => [runs.score, runs.guests].filter(Boolean),
+    onStatus: (text) => { $('onlineNote').textContent = text; },
+  });
+
+  // ——— Input: a tap anywhere sends the newcomer, except on the buttons ———
+  const on = (p, r, x, y) => Math.hypot(x - p[0], y - p[1]) < r * 1.25;
+  const what = (x, y) => on(B.swap, B.swap[2] * 1.2, x, y) || on(B.next, B.r, x, y) ? 'swap' : on(B.frost, B.r, x, y) ? 'frost' : '';
+  cv.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); if (state !== 'play' || lb.isOpen()) return; const w = what(e.clientX, e.clientY); if (w === 'swap') swap(); else if (w === 'frost') toggleJoker(); else go(); });
+  cv.addEventListener('pointermove', (e) => { cv.style.cursor = state === 'play' ? 'pointer' : ''; });
+  cv.addEventListener('contextmenu', (e) => e.preventDefault());
+  addEventListener('keydown', (e) => {
+    if (lb.isOpen()) { if (e.key === 'Escape') lb.close(); return; }
+    if (e.repeat || (e.target.closest && e.target.closest('.screen button'))) return; const ok = e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowUp';
+    if (state === 'play') { if (ok) { e.preventDefault(); unlockAudio(); go(); } else if (e.code === 'KeyS' || e.code === 'ArrowRight' || e.code === 'ArrowLeft') swap(); else if (e.code === 'KeyJ' || e.code === 'ArrowDown') toggleJoker(); return; }
+    if (ok && (!$('start').hidden || !$('over').hidden)) { e.preventDefault(); begin(); }
+  });
+  function begin() { unlockAudio(); $('start').hidden = true; $('over').hidden = true; reset(); }
+  $('go').addEventListener('click', begin);
+  $('again').addEventListener('click', begin);
+  document.querySelectorAll('[data-leaders]').forEach((b) => b.addEventListener('click', () => lb.open()));
+  $('sound').textContent = muted ? '🔇' : '🔊';
+  $('sound').addEventListener('click', () => { muted = !muted; store.set('horovod-muted', muted ? '1' : '0'); $('sound').textContent = muted ? '🔇' : '🔊'; $('sound').blur(); });
+
+  addEventListener('resize', resize);
+  song = 5; fill(12); song = 1; resize(); showBests();
+  // #preview: a full circle, a company that gets its presents and Father Frost ready to help, for the site's screenshot.
+  if (location.hash === '#preview') {
+    $('start').hidden = true; reset(); song = 4; made = 5; score = 2860; jokers = 2; msg = null; time = 3; beat = 0.6; wait = 2; inT = 1; lit = 1;
+    ring = [2, 5, 1, 4, 0, 3, 7, 6, 5, 0, 1, 2].map((k, i) => ({ k, a: F + 0.26 + i * TAU / 12, t: 9 })); off = F + 0.26; cur = 2; next = [1, 6];
+    [[-0.95, 1.25], [0.92, 1.28]].forEach(([a, b], i) => leave.push({ k: 3, x: cx + a * rx * 1.12, y: cy - ry * 0.05 + i * 8, t: 0.45, vx: 0, gift: true })); pop(cx + rx * 0.95, cy - ry * 0.75, '+90', '#ffe27a', -0.2, 32); spark(cx + rx, cy - S, 30, BULB); parts.forEach((p) => { p.x += p.vx * 0.2; p.y += p.vy * 0.2; }); update = () => {};
+  }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.__horovod = { get state() { return state; }, get ring() { return ring; }, set ring(v) { ring = v; settle(); }, get cur() { return cur; }, set cur(v) { cur = v; }, get next() { return next; }, get jokers() { return jokers; }, get joker() { return joker; }, get run() { return run; }, get pend() { return pend; }, get wait() { return wait; }, get song() { return song; }, set song(v) { song = v; }, get score() { return score; }, get guests() { return guests; }, get bestChain() { return bestChain; }, get moves() { return moves; }, get B() { return B; }, RUN, FROST, patience, gapAt, preview, go, swap, toggleJoker, begin, draw, cv, tick: (dt) => update(dt) };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="../shared/chat-boot.js?v=5"></script>
+</body>
+</html>
